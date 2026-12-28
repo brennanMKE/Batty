@@ -112,6 +112,10 @@ newline is refused (exit 1). Capture `batty new`'s exit status separately from i
 straight into `tail -1` (or any consumer) discards the exit code and hides a
 failure, including the case below where stdout is legitimately empty.
 
+In a remote terminal `batty new [<folder>]` opens a Session with a shell of that server, in a folder there.
+It prints the Session's id, then the terminal's. Close it with `batty tab close --tab <terminal id>`.
+`--no-wait` is refused there.
+
 **What `batty new` can answer:**
 
 - **Exit `0`, no stdout:** there is no connection to Batty (the broker's Login
@@ -912,6 +916,14 @@ This works in a remote terminal too, for a Pane that `pane split` opened there
 (`tab close --tab` for a Tab): it ends the terminal and closes its Tab on the
 user's Mac. Exit `0` with a line on stderr means that the Pane stays, for
 example because Batty on that Mac is older than 1.6.11; the user closes it.
+
+There `tab close --tab` with the id of any other Tab of the same server in your
+Session (from `batty list --json`), `tab close --self` and `session close
+--self` only disconnect the user's Mac: what runs there goes on running. Close a
+Tab that the user opened only when they ask. Exit `4` means that the Tab isn't
+one of those, that the Session also has other Tabs, or that the focus would go
+to a terminal on another computer. `bell list`, `bell clear` and `bell jump`
+work there for the same Tabs.
 
 A status view works there too: `batty pane split --view git-status --unique`
 shows the server's repository beside the terminal, and `pane close --pane`

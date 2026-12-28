@@ -120,16 +120,17 @@ nonisolated struct RemotePane {
         }
     }
 
-    // MARK: - Split and new Tab
+    // MARK: - Split, new Tab and new Session
 
     /// Where the new terminal is shown.
     enum Place: Equatable {
         case right, down
         /// The last Tab of the Pane.
         case tab(isBackground: Bool)
+        case session
     }
 
-    /// `pane split`, or `tab new`: the two differ only in the place.
+    /// `pane split`, `tab new` or `new`: they differ only in the place.
     struct Split {
         var command: String?
         var cwd: String?
@@ -143,11 +144,24 @@ nonisolated struct RemotePane {
         /// Why the options can't be used here.
         var problem: String?
 
-        var isTab: Bool { if case .tab = place { true } else { false } }
         /// What opens, in texts.
-        var noun: String { isTab ? "Tab" : "Pane" }
+        var noun: String {
+            switch place {
+            case .right, .down: "Pane"
+            case .tab: "Tab"
+            case .session: "Session"
+            }
+        }
         /// How `pane wait`, `pane state` name it.
-        var idFlag: String { isTab ? "--tab" : "--pane" }
+        var idFlag: String { noun == "Pane" ? "--pane" : "--tab" }
+        /// After a Batty that doesn't know the verb was named.
+        var updateHint: String {
+            switch place {
+            case .right, .down: ""
+            case .tab: " Update it there, or use `pane split`."
+            case .session: " Update it there."
+            }
+        }
 
         /// `pane` is the id that goes out.
         func request(for id: String, pane: String?) -> (verb: ChannelVerb, args: [String: ChannelJSON]) {
@@ -163,6 +177,7 @@ nonisolated struct RemotePane {
             case .right: (.terminalShow, ["ids": ids, "placement": .string("right"), "reason": reason])
             case .down: (.terminalShow, ["ids": ids, "placement": .string("down"), "reason": reason])
             case .tab(let isBackground): (.tabNew, ["ids": ids, "background": .bool(isBackground), "reason": reason])
+            case .session: (.sessionNew, ["ids": ids, "reason": reason])
             }
         }
     }
@@ -236,7 +251,7 @@ nonisolated struct RemotePane {
             throw unknownOutcome(id, split: split)
         case .failure(var failure):
             explainPane(&failure)
-            if split.isTab, failure.status == ChannelStatus.unsupported.rawValue { failure.message += " Update it there, or use `pane split`." }
+            if failure.status == ChannelStatus.unsupported.rawValue { failure.message += split.updateHint }
             throw try giveUp(failure, id: id, withdrawal: withdrawal, split: split)
         }
     }
@@ -381,14 +396,21 @@ nonisolated struct RemotePane {
         // With `--json` the wait prints everything as one object at its end.
         let watches = shown.role == "controller" ? nil
             : "the \(split.noun) can only watch for now; \(split.command == nil ? "the shell" : "the command") starts when the user clicks Take Control there"
-        if split.waitSeconds == nil || !split.json { printID(id, split: split, answer: answer, role: shown.role, message: watches) }
+        if split.waitSeconds == nil || !split.json { printID(id, split: split, answer: answer, shown: shown, message: watches) }
         if let watches { report("batty: \(watches)") }
     }
 
-    private func printID(_ id: String, split: Split, answer: ChannelAnswer? = nil, status: String? = nil, role: String? = nil, message: String? = nil) {
-        guard split.json else { return output(id) }
+    private func printID(_ id: String, split: Split, answer: ChannelAnswer? = nil, status: String? = nil, shown: ChannelTerminalsShown.Terminal? = nil,
+                         message: String? = nil) {
+        guard split.json else {
+            // Two lines, as locally.
+            if let session = shown?.sessionID { output(session.uuidString) }
+            return output(id)
+        }
         var fields = createdFields(id, answer: answer)
-        fields["role"] = role.map { .string($0) }
+        fields["role"] = shown?.role.map { .string($0) }
+        fields["sessionID"] = shown?.sessionID.map { .string($0.uuidString) }
+        fields["focused"] = shown?.focused.map { .bool($0) }
         // `batty mcp` gives an agent only this, not stderr.
         fields["message"] = message.map { .string($0) }
         fields["status"] = status.map { .string($0) }
@@ -696,17 +718,62 @@ nonisolated struct RemotePane {
         if outcome.status != 0 { throw ExitCode(outcome.status) }
     }
 
-    /// `pane close` and `tab close`. It ends the terminal first, so that nothing goes on running
-    /// without its Pane.
-    func close(pane: String?, tab: String?, isSelf: Bool, force: Bool, json: Bool) throws {
+    func closePane(_ pane: String?, isSelf: Bool, force: Bool, json: Bool) throws {
         guard !isSelf else {
             throw fail("`--self` can't be used in a remote terminal; pass the id that `pane split` or `tab new` printed", json: json)
         }
-        let id = try target(pane: pane, tab: tab, verb: tab == nil ? "pane close" : "tab close", json: json)
-        guard let terminal = try readIfKnown(id, json: json) else {
-            guard tab == nil else { throw fail(Self.notOurs, status: "notFound", exitCode: XPCExitCode.requestFailed, json: json) }
-            return try closeView(id, json: json)
+        let id = try target(pane: pane, tab: nil, verb: "pane close", json: json)
+        guard let terminal = try readIfKnown(id, json: json) else { return try closeView(id, json: json) }
+        try end(terminal, id: id, force: force, json: json)
+    }
+
+    /// A Tab that this terminal opened goes with its terminal. Any other on this server, also this
+    /// one's own, which nil means, only disconnects.
+    func closeTab(_ tab: String?, force: Bool, json: Bool) throws {
+        guard let tab else { return try disconnect(nil, force: force, json: json) }
+        if ChannelRequest.isTerminalID(tab), UUID(uuidString: tab) == nil { return try disconnect(tab, force: force, json: json) }
+        let id = try target(pane: nil, tab: tab, verb: "tab close", json: json)
+        switch client.terminals() {
+        case .failure(let problem): throw fail(failure(problem), json: json)
+        case .success(let terminals):
+            guard let terminal = find(id, in: terminals) else { return try disconnect(id.uuidString, force: force, json: json) }
+            try end(terminal, id: id, force: force, json: json)
         }
+    }
+
+    static let noSuchTab = "this terminal's Session has no Tab with that id on this server"
+    static let keepsRunning = "closed, not ended: what still runs there goes on running on this server"
+
+    private func disconnect(_ tab: String?, force: Bool, json: Bool) throws {
+        var args: [String: ChannelJSON] = [:]
+        if let tab { args["tab"] = .array([.string(tab)]) }
+        if force { args["force"] = .bool(true) }
+        switch RemoteChannelClient.exchange(
+            verb: .tabClose, args: args, without: nil, context: context, transport: channel, wait: wait,
+            waitingText: "batty: waiting for the Batty showing this terminal to close the Tab…") {
+        case .success(let answer):
+            guard let closed = answer.result(as: ChannelTabClosed.self) else {
+                throw fail("It isn't known whether the Tab closed.", status: "unknown", exitCode: XPCExitCode.sessionTerminated, json: json)
+            }
+            guard json else { return report("batty: \(Self.keepsRunning)") }
+            output(RemoteChannelClient.jsonText(.object([
+                "tabID": .string(closed.tabID.uuidString), "closedTabIDs": .array([.string(closed.tabID.uuidString)]),
+                "ended": .bool(false), "closed": .bool(true),
+                "paneClosed": .bool(closed.paneClosed), "sessionClosed": .bool(closed.sessionClosed),
+            ])))
+        case .failure(var failure):
+            let isUnsupported = failure.status == ChannelStatus.unsupported.rawValue
+            // An older Batty closes only what this terminal opened, and there it would be found above.
+            if tab != nil, isUnsupported || (failure.status == ChannelStatus.invalid.rawValue && failure.field == "tab") {
+                throw fail(Self.noSuchTab, status: "notFound", exitCode: XPCExitCode.requestFailed, json: json)
+            }
+            if isUnsupported { failure.message += " Update it there." }
+            throw fail(failure, json: json)
+        }
+    }
+
+    /// Ends the terminal first, so that nothing goes on running without its Pane.
+    private func end(_ terminal: BelfryTerminal, id: UUID, force: Bool, json: Bool) throws {
         let isRunning = if case .exited = terminal.state { false } else { true }
         let runsCommand = isRunning && isCommand(terminal) && terminal.wasControlled
         guard force || !runsCommand else {

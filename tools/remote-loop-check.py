@@ -1044,6 +1044,106 @@ def focus(s):
     s.reply("terminated")
 
 
+def session_new(s):
+    made = inside(s, "created")
+    ids = s.load("ids.json")
+    s.check("one-id", [made.get(k) for k in ("paneID", "terminalID", "created")], [ids.get("made")] * 2 + [True], needed=True)
+    refused = s.load("no-wait.json")
+    s.check("no-wait-refused", [refused.get("exit"), "--no-wait" in str(refused.get("stderr"))], [1, True])
+    before, during, left = (s.reply(stem) for stem in ("before", "during", "left"))
+    of = lambda tree: [[one.get("id") for one in rows(w.get("sessions"))] for w in rows(tree.get("windows"))]
+    home = next((n for n, w in enumerate(rows(before.get("windows"))) if ids.get("tab") in tab_ids({"windows": [w]})), 0)
+    s.check("last-in-the-asking-window", of(during), [[*one, made.get("sessionID")] if n == home else one for n, one in enumerate(of(before))])
+    mine = inside_session(during, made.get("sessionID"))
+    s.check("one-tab", tab_ids({"windows": [{"sessions": mine}]}), [ids.get("madeTab")])
+    s.check("one-tab-more", tab_ids(during), sorted([*tab_ids(before), ids.get("madeTab")]))
+    s.check("controlled-here", terminals(s.reply("during-remote")).get(ids.get("made"), {}).get("controlledHere"), True)
+    s.check("in-the-folder", str(s.reply("on-server").get("workingDirectory")).endswith(str(ids.get("folder")).rsplit("/", 1)[-1]), True)
+    front = [w.get("selectedSessionID") for w in rows(during.get("windows"))]
+    moved = [made.get("sessionID") if n == home else one for n, one in enumerate(fronts(before))]
+    s.check("focused-is-true", front, moved if made.get("focused") is True else fronts(before))
+    s.check("asked-nobody", [b for tab in (ids.get("tab"), ids.get("madeTab")) for b in bells_of(s, "bells", tab)], [])
+    s.check("closed", inside(s, "closed").get("closed"), True)
+    s.check("session-gone", [of(left), tab_ids(left)], [of(before), tab_ids(before)])
+    s.reply("close")
+    s.reply("terminated")
+
+
+def closes(s):
+    ids = s.load("ids.json")
+    s.check("one-id", inside(s, "created").get("paneID"), ids.get("made"), needed=True)
+    s.reply("during-remote")
+    before, still, after, left = (s.reply(stem) for stem in ("before", "still", "after-own", "left"))
+    s.check("beside-a-local-tab", bool(ids.get("home")), True, needed=True)
+    local, unknown = (refused_inside(s, stem, "notFound", 4) for stem in ("local", "unknown"))
+    s.check("a-local-tab-reads-as-unknown", local, unknown)
+    mixed = refused_inside(s, "mixed", "failed", 4)
+    s.check("says-why", "also has other Tabs" in str(mixed.get("message")), True)
+    s.check("nothing-closed", tab_ids(still), tab_ids(before))
+    running = lambda stem: "running" in str(s.reply(stem).get("state"))
+    # The new Tab gets the focus or not, depending on where the user types. Behind it the asking one can go.
+    behind = ids.get("tab") not in [p.get("activeTabID") for p in panes(still)]
+    if behind:
+        own = inside(s, "own")
+        s.check("own-only-disconnects", [own.get(k) for k in ("closed", "ended", "tabID")], [True, False, ids.get("tab")])
+        gone = ids.get("tab")
+    else:
+        own = refused_inside(s, "own", "failed", 4)
+        s.check("typing-stays", "another computer" in str(own.get("message")), True)
+        s.check("own-stays", tab_ids(after), tab_ids(before))
+        other = inside(s, "other")
+        s.check("other-only-disconnects", [other.get(k) for k in ("closed", "ended", "tabID")], [True, False, ids.get("madeTab")])
+        s.check("other-runs-on", running("other-on-server"), True)
+        gone = ids.get("madeTab")
+    s.check("own-runs-on", running("own-on-server"), True)
+    s.check("one-tab-gone", tab_ids(left), [tab for tab in tab_ids(before) if tab != gone])
+    s.check("asked-nobody", [b for tab in (ids.get("tab"), ids.get("madeTab")) for b in bells_of(s, "bells", tab)], [])
+    s.reply("terminated-made")
+    alone = s.load("session-ids.json")
+    s.reply("emptied")
+    before, left = s.reply("session-before"), s.reply("session-left")
+    s.check("alone-in-its-session", tab_ids({"windows": [{"sessions": inside_session(before, alone.get("session"))}]}), [alone.get("tab")], needed=True)
+    closed = inside(s, "session-closed")
+    s.check("session-only-disconnects", [closed.get(k) for k in ("sessionID", "closedTabIDs", "ended")], [alone.get("session"), [alone.get("tab")], False])
+    s.check("session-gone", [tab_ids(left), inside_session(left, alone.get("session"))], [[tab for tab in tab_ids(before) if tab != alone.get("tab")], []])
+    s.check("front-stays", fronts(left), fronts(before))
+    s.check("session-runs-on", running("session-on-server"), True)
+    s.reply("closed-front")
+    s.reply("terminated")
+
+
+def bells(s):
+    ids = s.load("ids.json")
+    made, tab = ids.get("madeTab"), ids.get("tab")
+    s.check("one-id", inside(s, "created").get("paneID"), ids.get("made"), needed=True)
+    s.reply("during-remote")
+    s.check("rang", inside(s, "notify").get("tabID"), made)
+    listed, during = inside(s, "listed"), s.reply("during")
+    mine = [b for b in rows(listed.get("entries")) if b.get("tabID") == made]
+    s.check("listed", [[b.get("title"), b.get("body"), b.get("seen")] for b in mine], [["Remote loop", "first row", False]])
+    s.check("only-its-own-tabs", [b.get("tabID") for b in rows(listed.get("entries")) if b.get("tabID") not in (tab, made)], [])
+    home = next((one.get("id") for w in rows(during.get("windows")) for one in rows(w.get("sessions"))
+                 if tab in tab_ids({"windows": [{"sessions": [one]}]})), None)
+    of_session = [b for b in rows(s.reply("all").get("entries")) if b.get("sessionID") == home]
+    s.check("others-are-counted", listed.get("others"), len([b for b in of_session if b.get("tabID") not in (tab, made)]))
+    refused_inside(s, "other-session", "invalid", 4)
+    s.check("cleared", inside(s, "cleared").get("marked"), 1)
+    unread = lambda stem: sorted(str(b.get("id")) for b in rows(s.reply(stem).get("entries")) if not b.get("seen"))
+    s.check("only-that-row-is-read", unread("after-clear"), [one for one in unread("all") if one not in [b.get("id") for b in mine]])
+    inside(s, "notify-again")
+    before, after = s.reply("before-jump"), s.reply("after-jump")
+    answer = s.load("jump.json")
+    in_front = lambda tree: sorted(str(p.get("activeTabID")) for p in panes(tree))
+    if answer.get("exit") == 0:
+        s.check("jumped", [inside(s, "jump").get("tabID"), made in in_front(after)], [made, True])
+    else:
+        refused_inside(s, "jump", "failed", 4)
+        s.check("jump-stays", [in_front(after), fronts(after)], [in_front(before), fronts(before)])
+    s.check("closed", inside(s, "closed").get("closed"), True)
+    s.reply("close")
+    s.reply("terminated")
+
+
 def tab_new(s):
     front = inside(s, "front")
     back = inside(s, "back")
@@ -2020,7 +2120,7 @@ def left_out(root, name, pid):
 STAND_IN = {"servers": servers, "list": list_, "refused": refused, "attach": attach, "observe": observe, "detach": detach, "off": off}
 REAL = {"create": create, "drop": drop, "half-open": half_open, "half-open-path": half_open_path, "relaunch": relaunch, "relaunch-quick": relaunch_quick, "requests": requests, "changes": changes,
         "no-client": no_client, "close-keeps": close_keeps, "child-request": child_request,
-        "show": show, "split": split, "split-wait": split_wait, "tab-new": tab_new, "view": view, "focus": focus,
+        "show": show, "split": split, "split-wait": split_wait, "tab-new": tab_new, "view": view, "focus": focus, "session-new": session_new, "closes": closes, "bells": bells,
         "unshown": unshown, "unshown-elsewhere": unshown_elsewhere, "unshown-ended": unshown_ended, "unshown-many": unshown_many, "child": child, "modes-late": modes_late, "control-named": control_named,
         "needs-you": needs_you, "needs-you-alone": needs_you_alone, "ended": ended,
         "server-back": server_back, "project-save": project_save, "project-open": project_open, "project-start": project_start, "project-again": project_again, "project-relaunch": project_relaunch,

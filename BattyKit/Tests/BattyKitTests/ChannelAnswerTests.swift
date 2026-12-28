@@ -115,8 +115,21 @@ nonisolated struct ChannelAnswerTests {
         case .paneClose: #expect(try roundTrip(ChannelPaneClosed(closed: true)))
         case .paneFocus, .tabFocus, .sessionFocus, .paneHide, .paneShow:
             #expect(try roundTrip(ChannelPaneEdit(sessionID: ChannelFixture.session, paneID: ChannelFixture.id, tabID: ChannelFixture.tab, changed: true)))
+        case .tabClose: #expect(try roundTrip(ChannelTabClosed(tabID: ChannelFixture.tab, paneClosed: true, sessionClosed: false)))
+        case .sessionClose:
+            #expect(try roundTrip(ChannelSessionClosed(sessionID: ChannelFixture.session, closedPaneIDs: [ChannelFixture.id], closedTabIDs: [ChannelFixture.tab])))
+        case .bellList:
+            #expect(try roundTrip(ChannelBellFeed(
+                entries: [.init(id: ChannelFixture.id, time: "2026-12-28T10:00:00Z", firstTime: "2026-12-28T09:00:00Z", paneID: ChannelFixture.session,
+                                tabID: ChannelFixture.tab, path: "Desk / 1 / zsh", title: "Done", body: "0 errors", textWithheld: nil, source: "osc",
+                                repeatCount: 2, seen: true)],
+                sessionID: ChannelFixture.session, unreadOnly: true, others: 3)))
+        case .bellClear: #expect(try roundTrip(ChannelBellsCleared(marked: 2, sessionID: ChannelFixture.session, tabID: ChannelFixture.tab)))
+        case .bellJump:
+            #expect(try roundTrip(ChannelBellJump(jumped: true, id: ChannelFixture.id, sessionID: ChannelFixture.session, paneID: ChannelFixture.id, tabID: ChannelFixture.tab)))
+            #expect(try roundTrip(ChannelBellJump(jumped: false)))
         case .paneSplit: #expect(try roundTrip(ChannelPaneCreated(paneID: ChannelFixture.tab, created: true)))
-        case .terminalShow, .tabNew:
+        case .terminalShow, .tabNew, .sessionNew:
             #expect(try roundTrip(ChannelTerminalsShown(terminals: [
                 .init(terminalID: "t1", tabID: ChannelFixture.tab, paneID: ChannelFixture.session, role: "observer", isNew: true),
                 .init(terminalID: "t2", notShown: .ended, message: "that terminal has ended"),

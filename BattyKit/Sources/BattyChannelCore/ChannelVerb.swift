@@ -27,6 +27,7 @@ public nonisolated enum ChannelVerb: String, CaseIterable, Sendable {
     case sessionUnmute = "session.unmute"
     case terminalShow = "terminal.show"
     case tabNew = "tab.new"
+    case sessionNew = "session.new"
     case paneClose = "pane.close"
     case paneSplit = "pane.split"
     case paneFocus = "pane.focus"
@@ -34,6 +35,11 @@ public nonisolated enum ChannelVerb: String, CaseIterable, Sendable {
     case sessionFocus = "session.focus"
     case paneHide = "pane.hide"
     case paneShow = "pane.show"
+    case bellList = "bell.list"
+    case bellClear = "bell.clear"
+    case bellJump = "bell.jump"
+    case tabClose = "tab.close"
+    case sessionClose = "session.close"
 
     public enum Kind: Sendable, Equatable {
         /// Tells or notifies, or closes a Tab or view that the asking terminal opened; done without asking.
@@ -49,27 +55,33 @@ public nonisolated enum ChannelVerb: String, CaseIterable, Sendable {
 
     public var kind: Kind {
         switch self {
-        case .hello, .id, .list, .sessionInfo, .notify, .projectList, .backgroundList, .reminderList, .paneClose: .tell
+        case .hello, .id, .list, .sessionInfo, .notify, .projectList, .backgroundList, .reminderList, .paneClose, .bellList: .tell
         case .sessionRename, .sessionSet, .tabRename, .backgroundApply, .sessionRemind, .reminderCancel,
              .sessionMute, .sessionUnmute, .projectCreate, .projectEdit, .projectOpen, .paneSplit,
-             .paneFocus, .tabFocus, .sessionFocus, .paneHide, .paneShow: .edit
-        case .terminalShow, .tabNew: .show
+             .paneFocus, .tabFocus, .sessionFocus, .paneHide, .paneShow,
+             .bellClear, .bellJump, .tabClose, .sessionClose: .edit
+        case .terminalShow, .tabNew, .sessionNew: .show
         }
     }
 
     public var savesProject: Bool { self == .projectCreate || self == .projectEdit }
 
-    public var movesFocus: Bool { self == .paneFocus || self == .tabFocus || self == .sessionFocus }
+    public var movesFocus: Bool {
+        switch self {
+        case .paneFocus, .tabFocus, .sessionFocus, .bellJump: true
+        default: false
+        }
+    }
 
     /// The verb as typed after `batty`.
     public var commandPath: String {
-        rawValue.replacingOccurrences(of: ".", with: " ")
+        self == .sessionNew ? "new" : rawValue.replacingOccurrences(of: ".", with: " ")
     }
 
     /// The only arguments the verb takes, named as in `batty capabilities`.
     public var fields: [ChannelField] {
         switch self {
-        case .hello, .id, .projectList:
+        case .hello, .id, .projectList, .bellJump:
             []
         case .list, .sessionInfo, .reminderList, .sessionMute, .sessionUnmute:
             [ChannelField("session", .id)]
@@ -153,6 +165,11 @@ public nonisolated enum ChannelVerb: String, CaseIterable, Sendable {
                 Self.oneID("pane"),
                 ChannelField("reason", .text(ChannelLimits.showReason)),
             ]
+        case .sessionNew:
+            [
+                ChannelField("ids", .terminalIDs(max: 1), required: true),
+                ChannelField("reason", .text(ChannelLimits.showReason)),
+            ]
         case .paneClose:
             [ChannelField("ids", .terminalIDs(max: 1), required: true)]
         case .paneSplit:
@@ -174,6 +191,14 @@ public nonisolated enum ChannelVerb: String, CaseIterable, Sendable {
             [Self.oneID("pane")]
         case .paneShow:
             [Self.oneID("id", required: true)]
+        case .bellList:
+            [ChannelField("session", .id), ChannelField("unread", .flag)]
+        case .bellClear:
+            [ChannelField("session", .id), ChannelField("tab", .id)]
+        case .tabClose:
+            [Self.oneID("tab"), ChannelField("force", .flag)]
+        case .sessionClose:
+            [ChannelField("session", .id), ChannelField("force", .flag)]
         }
     }
 

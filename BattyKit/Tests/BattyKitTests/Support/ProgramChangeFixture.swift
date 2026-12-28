@@ -99,15 +99,23 @@ final class ProgramChangeFixture {
     func receive(_ body: Data, from tab: TabRuntime, to store: AppStateStore) throws {
         let request = try ChannelRequest.validate(body)
         lastRequestID = request.id
-        store.receiveProgramRequest(.success(request), from: tab.id, policy: .allow, mac: "Test MacBook") { [weak self] data in
-            guard let answer = try? ChannelAnswer.decode(data) else {
-                Issue.record("unreadable answer")
-                return
+        store.receiveProgramRequest(
+            .success(request), from: tab.id, policy: .allow, mac: "Test MacBook",
+            confirmed: { [weak self] data, sent in
+                self?.note(data)
+                sent(true)
             }
-            self?.bytes.append(data)
-            self?.answers.append(answer)
-            self?.arrivals.put(answer)
+        ) { [weak self] data in self?.note(data) }
+    }
+
+    private func note(_ data: Data) {
+        guard let answer = try? ChannelAnswer.decode(data) else {
+            Issue.record("unreadable answer")
+            return
         }
+        bytes.append(data)
+        answers.append(answer)
+        arrivals.put(answer)
     }
 
     /// The server gives up on the request sent last: nobody can be answered any more.

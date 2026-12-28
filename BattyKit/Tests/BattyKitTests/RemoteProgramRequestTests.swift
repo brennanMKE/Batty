@@ -588,8 +588,8 @@ struct RemoteProgramRequestTests {
         let hello = try #require(try ask(.hello, store, tab).result(as: ChannelHello.self))
         #expect(hello.verbs.map(\.verb) == [
             "hello", "id", "list", "session.info", "notify", "project.create", "project.edit", "project.list", "project.open", "session.rename", "session.set", "tab.rename", "background.apply", "background.list",
-            "session.remind", "reminder.list", "reminder.cancel", "session.mute", "session.unmute", "terminal.show", "tab.new", "pane.close", "pane.split",
-            "pane.focus", "tab.focus", "session.focus", "pane.hide", "pane.show",
+            "session.remind", "reminder.list", "reminder.cancel", "session.mute", "session.unmute", "terminal.show", "tab.new", "session.new", "pane.close", "pane.split",
+            "pane.focus", "tab.focus", "session.focus", "pane.hide", "pane.show", "bell.list", "bell.clear", "bell.jump", "tab.close", "session.close",
         ])
         #expect(hello.verbs.allSatisfy { !$0.asks })
         for verb in ChannelVerb.allCases {
@@ -606,7 +606,7 @@ struct RemoteProgramRequestTests {
         let store = makeStore([session([PaneRuntime(tabs: [tab])])])
         var bodies = [
             Data("junk".utf8),
-            ChannelFixture.body(verb: "session.close"),
+            ChannelFixture.body(verb: "window.close"),
             ChannelFixture.body(verb: "list", args: #"{"path":"/x"}"#),
             ChannelFixture.body(verb: "list", args: #"{"session":"\#(UUID())"}"#),
         ]
@@ -646,7 +646,7 @@ struct RemoteProgramRequestTests {
         let app = RemoteTerminalBridge.appName
         #expect(try answer(ChannelFixture.body(verb: "list", args: #"{"path":"/x"}"#))
             == ChannelAnswer(id: ChannelFixture.id, status: .invalid, field: "path", app: app, mac: Self.mac))
-        #expect(try answer(ChannelFixture.body(verb: "session.close"))
+        #expect(try answer(ChannelFixture.body(verb: "window.close"))
             == ChannelAnswer(id: ChannelFixture.id, status: .unsupported, app: app, mac: Self.mac))
         #expect(try answer(Data("junk".utf8))
             == ChannelAnswer(id: nil, status: .invalid, field: "body", app: app, mac: Self.mac))

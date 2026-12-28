@@ -177,7 +177,7 @@ public nonisolated struct GatewayRelay: Sendable {
         case .create, .terminate, .forget, .runStart, .runEnd, .runRestartSlot, .runRemoveSlot:
             .onlyIfNothingWasSent
         case .servers, .rename, .remove, .setDefault, .pairStart, .pairSubmitPIN, .pairCancel, .dataRequest, .networkChanged,
-             .discoveryStart, .discoveryStop, .tailnetCandidates, .signOut:
+             .discoveryStart, .discoveryStop, .tailnetCandidates, .signOut, .streamFlush:
             .notRelayed
         }
     }
@@ -225,6 +225,8 @@ public nonisolated struct GatewayRelay: Sendable {
             return .failure(.other("discovery calls are handled by the gateway service"))
         case .signOut:
             return .failure(.other("sign-out is handled by the gateway service"))
+        case .streamFlush:
+            return .failure(.other("streams are handled by the gateway service"))
         default:
             break
         }
@@ -444,7 +446,7 @@ public nonisolated struct GatewayRelay: Sendable {
     private func run(_ call: GatewayCall, on client: any BelfryServerCalling) async throws -> GatewayReply {
         switch call {
         case .servers, .rename, .remove, .setDefault, .pairStart, .pairSubmitPIN, .pairCancel, .dataRequest, .networkChanged,
-             .discoveryStart, .discoveryStop, .tailnetCandidates, .signOut:
+             .discoveryStart, .discoveryStop, .tailnetCandidates, .signOut, .streamFlush:
             return .servers(store.servers())
         case .info:
             return .info(try await client.info())

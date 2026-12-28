@@ -123,6 +123,15 @@ nonisolated struct GatewayCallCodingTests {
         #expect(try roundTrip(newer) == newer)
     }
 
+    @Test func anAckWithoutTheFlagConfirmsNoSends() throws {
+        let json = #"{"protocolVersion":12,"gatewayVersion":"1339.1","pid":7,"key":{"failed":{"reason":"locked"}},"passesRestartGuards":true}"#
+        #expect(try !BelfryJSON.decoder().decode(GatewayHelloAck.self, from: Data(json.utf8)).confirmsSends)
+        let newer = GatewayHelloAck(protocolVersion: 12, gatewayVersion: "t", pid: 7, key: .failed(reason: "locked"), confirmsSends: true)
+        #expect(try roundTrip(newer) == newer)
+        let call = GatewayCall.streamFlush(streamID: 7)
+        #expect(try roundTrip(call) == call)
+    }
+
     @Test func aRestartKeepsItsGuards() throws {
         let call = GatewayCall.runRestartSlot(Self.target, projectID: "p", slot: "a", RunRestartRequest(commandsHash: "h", requestID: "r1", replaces: "t1", client: "batty", columns: 132, rows: 43))
         #expect(try roundTrip(call) == call)

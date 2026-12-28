@@ -104,6 +104,30 @@ nonisolated struct RemoteTerminalBridgeProgramRequestTests {
                                   ClientRequestReply(id: "r1", answer: .done, body: #"{"status":"ok"}"#)])
     }
 
+    /// What waits for an answer that is on its way hears of it once, and of one that wasn't sent too.
+    @MainActor
+    @Test func whetherAnAnswerWentOutIsSaid() async throws {
+        for confirms in [false, true] {
+            let harness = Harness()
+            harness.channel.setStatus(.connected(GatewayHelloAck(
+                protocolVersion: GatewayProtocolVersion.current, gatewayVersion: "t", pid: 1, key: GatewayChannelTests.readyKey, confirmsSends: confirms)))
+            let open = try await harness.live()
+            #expect(harness.bridge.confirmsProgramAnswers == confirms)
+            guard confirms else { continue }
+            let heard = AsyncMailbox<Bool>()
+            for (id, wentOut) in [("r1", true), ("r2", false)] {
+                let key = try harness.claimed(id, on: open)
+                harness.bridge.answerProgramRequest(key, Data("{}".utf8)) { heard.put($0) }
+                #expect(replies(open).last == ClientRequestReply(id: id, answer: .done, body: "{}"))
+                #expect(heard.buffered.isEmpty)
+                open.handle.flushes.put(wentOut)
+                #expect(await heard.next() == wentOut)
+                harness.bridge.answerProgramRequest(key, Data("again".utf8)) { heard.put($0) }
+                #expect(await heard.next() == false)
+            }
+        }
+    }
+
     @Test func aRequestWithoutProceedReachesNoHandler() async throws {
         let harness = Harness()
         let open = try await harness.live()

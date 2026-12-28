@@ -262,13 +262,13 @@ event_seen() { events "$1" | /usr/bin/grep -aqE "$2"; }
 wait_event() { wait_for "$1" "$2" event_seen "$3" "$4"; }
 terminal_ended() { ! kill -0 "$1" 2>/dev/null; }
 
-# new_terminal <name>: `remote open` with the terminal program. Sets term, tab and dir.
+# new_terminal <name> [<pane>]: `remote open` with the terminal program. Sets term, tab and dir.
 new_terminal() {
   local deadline=$(( SECONDS + 90 ))
   dir="$STATE/terminals/$1"
   /bin/mkdir -p "$dir/in" "$dir/work"
   # A limit refuses before anything is made, so only that is asked again.
-  while record open remote open --cwd "$dir/work" --json -- /usr/bin/python3 -I "$HELPER" terminal "$dir"
+  while record open remote open ${2:+--pane} ${2:-} --cwd "$dir/work" --json -- /usr/bin/python3 -I "$HELPER" terminal "$dir"
         test_json open 'd["error"]["category"] == "limitReached"'; do
     (( SECONDS < deadline )) || err "timeout: the server's limits allow a new terminal"
     sleep 2
@@ -596,6 +596,134 @@ view_pane() {
     # A view has no Tab for the runner to close, so none is left behind here.
     tmo 20 "$CLI" pane close --pane "$view" --json < /dev/null > /dev/null 2>&1
   fi
+  record close tab close --tab "$tab" --json
+  drop_terminal
+}
+tab_of() {  # tab_of <terminal> <name>: the Tab that shows it in the `remote list` of that name, or -
+  MADE=$1 /usr/bin/python3 -I -c 'import json,os,sys
+tabs = {t["id"]: t.get("openTabID") for t in json.load(open(sys.argv[1]))["terminals"]}
+print(tabs.get(os.environ["MADE"]) or "-")' "$D/$2.json"
+}
+
+# Closes from the asking terminal. A Tab named by Batty's own id isn't one that `tab new` printed, so
+# closing it only disconnects. `--self` works if no other computer's terminal would get the keys.
+closing() {
+  local made made_tab home
+  new_terminal "closes-$EPOCHSECONDS" || err "remote open made no terminal: $(/usr/bin/head -c 200 "$D/open.json")"
+  wait_mine 20 mine
+  creating tell created "$dir" run "$CLI" tab new --command "sleep 200" --json
+  made=$(split_id created)
+  [[ -n "$made" ]] || return 0
+  record before list --json
+  record during-remote remote list --json
+  made_tab=$(tab_of "$made" during-remote)
+  [[ "$made_tab" != - ]] || return 0
+  opened "$made_tab"
+  home=$(TAB=$tab /usr/bin/python3 -I -c 'import json,os,sys
+def panes(node):
+    if isinstance(node, list): return [p for one in node for p in panes(one)]
+    if not isinstance(node, dict): return []
+    return [node] if "tabs" in node else [p for one in node.values() for p in panes(one)]
+for window in json.load(open(sys.argv[1]))["windows"]:
+    for session in window["sessions"]:
+        ids = [t["id"] for p in panes(session["root"]) for t in p["tabs"]]
+        if os.environ["TAB"] in ids: print(next((i for i in ids if i not in sys.argv[2:]), ""))' "$D/before.json" "$tab" "$made_tab")
+  print -r -- "{\"terminal\": \"$term\", \"tab\": \"$tab\", \"made\": \"$made\", \"madeTab\": \"$made_tab\", \"home\": \"$home\"}" > "$D/ids.json"
+  [[ -z "$home" ]] || inside local "$dir" tab close --tab "$home" --force --json
+  inside unknown "$dir" tab close --tab "$(/usr/bin/uuidgen)" --json
+  [[ -z "$home" ]] || inside mixed "$dir" session close --self --force --json
+  record still list --json
+  inside own "$dir" tab close --self --json
+  record after-own list --json
+  record_belfry own-on-server info "$term" --json
+  [[ -z "$(TAB=$tab /usr/bin/python3 -I -c 'import os,sys; print("there" if os.environ["TAB"] in open(sys.argv[1]).read() else "")' "$D/after-own.json")" ]] || {
+    inside other "$dir" tab close --tab "$made_tab" --json
+    record_belfry other-on-server info "$made" --json
+  }
+  record left list --json
+  record bells bell list --json
+  record terminated-made remote terminate "$made" --json
+  drop_terminal
+}
+# A Session whose only Tab is the asking one, behind another Session, closes itself. The run makes
+# both Sessions, so no Tab of the user's is in them.
+closing_session() {
+  local front_tab first pane
+  session_in_front
+  first=$front_tab
+  pane=$(TAB=$first /usr/bin/python3 -I -c 'import json,os,sys
+def panes(node):
+    if isinstance(node, list): return [p for one in node for p in panes(one)]
+    if not isinstance(node, dict): return []
+    return [node] if "tabs" in node else [p for one in node.values() for p in panes(one)]
+print(next((p["id"] for p in panes(json.load(open(sys.argv[1]))["windows"]) if os.environ["TAB"] in [t["id"] for t in p["tabs"]]), ""))' "$D/front.json")
+  [[ -n "$pane" ]] || err "the new Session has no Pane"
+  new_terminal "closes-session-$EPOCHSECONDS" "$pane" || err "remote open made no terminal: $(/usr/bin/head -c 200 "$D/open.json")"
+  wait_mine 20 mine
+  # The folder of the next Session has the second in its name.
+  sleep 1
+  session_in_front
+  record emptied tab close --tab "$first" --json
+  record session-before list --json
+  print -r -- "{\"session\": \"$(field open sessionID)\", \"tab\": \"$tab\"}" > "$D/session-ids.json"
+  inside session-closed "$dir" session close --self --json
+  record session-left list --json
+  record_belfry session-on-server info "$term" --json
+  record closed-front tab close --tab "$front_tab" --json
+  drop_terminal
+}
+
+# The Bell Feed from the asking terminal: a row of its own new Tab behind the others, read and cleared.
+own_bells() {
+  local made made_tab
+  new_terminal "bells-$EPOCHSECONDS" || err "remote open made no terminal: $(/usr/bin/head -c 200 "$D/open.json")"
+  wait_mine 20 mine
+  creating tell created "$dir" run "$CLI" tab new --background --command "sleep 200" --json
+  made=$(split_id created)
+  [[ -n "$made" ]] || return 0
+  record during-remote remote list --json
+  made_tab=$(tab_of "$made" during-remote)
+  [[ "$made_tab" != - ]] || return 0
+  opened "$made_tab"
+  print -r -- "{\"terminal\": \"$term\", \"tab\": \"$tab\", \"made\": \"$made\", \"madeTab\": \"$made_tab\"}" > "$D/ids.json"
+  inside notify "$dir" notify --tab "$made_tab" --title "Remote loop" --body "first row" --json
+  inside listed "$dir" bell list --json
+  record all bell list --json
+  record during list --json
+  inside other-session "$dir" bell list --session "$(/usr/bin/uuidgen)" --json
+  inside cleared "$dir" bell clear --tab "$made_tab" --json
+  record after-clear bell list --json
+  inside notify-again "$dir" notify --tab "$made_tab" --title "Remote loop" --body "second row" --json
+  record before-jump list --json
+  inside jump "$dir" bell jump --json
+  record after-jump list --json
+  inside closed "$dir" tab close --tab "$made" --json
+  record close tab close --tab "$tab" --json
+  drop_terminal
+}
+
+# A Session with a shell of the server, made and closed from the asking terminal.
+new_session() {
+  local work_dir made made_tab
+  new_terminal "session-new-$EPOCHSECONDS" || err "remote open made no terminal: $(/usr/bin/head -c 200 "$D/open.json")"
+  wait_mine 20 mine
+  work_dir="$STATE/terminals/session-in-$EPOCHSECONDS"
+  /bin/mkdir -p "$work_dir"
+  record before list --json
+  inside no-wait "$dir" new "$work_dir" --no-wait
+  creating tell created "$dir" run "$CLI" new "$work_dir" --json
+  made=$(split_id created)
+  [[ -n "$made" ]] || return 0
+  record during list --json
+  # Whether it is controlled is a result here, so this wait ends quietly.
+  WANT=$made unshown_until 20 during-remote "t(want).get('controlledHere')" record remote list --json || :
+  made_tab=$(tab_of "$made" during-remote)
+  [[ "$made_tab" == - ]] || opened "$made_tab"
+  print -r -- "{\"terminal\": \"$term\", \"tab\": \"$tab\", \"made\": \"$made\", \"madeTab\": \"$made_tab\", \"folder\": \"$work_dir\"}" > "$D/ids.json"
+  record_belfry on-server info "$made" --json
+  record bells bell list --json
+  inside closed "$dir" tab close --tab "$made" --json
+  record left list --json
   record close tab close --tab "$tab" --json
   drop_terminal
 }
@@ -2187,6 +2315,9 @@ print(next((t.get("openTabID") or "" for t in json.load(open(sys.argv[1]))["term
   tab-new) tab_new ;;
   view) view_pane ;;
   focus) focus_panes ;;
+  session-new) new_session ;;
+  closes) closing; closing_session ;;
+  bells) own_bells ;;
   unshown) unshown ;;
   unshown-elsewhere) unshown_elsewhere ;;
   unshown-ended) unshown_ended ;;

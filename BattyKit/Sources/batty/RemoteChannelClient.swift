@@ -232,7 +232,7 @@ nonisolated enum RemoteChannelClient {
         switch status {
         case .waiting: XPCExitCode.awaitingUser
         // As when that Batty takes no requests at all: asking again can't help.
-        case .unsupported where verb == .terminalShow || verb == .tabNew || verb == .paneSplit: ExitCode.failure.rawValue
+        case .unsupported where verb == .terminalShow || verb == .tabNew || verb == .sessionNew || verb == .paneSplit: ExitCode.failure.rawValue
         default: XPCExitCode.requestFailed
         }
     }

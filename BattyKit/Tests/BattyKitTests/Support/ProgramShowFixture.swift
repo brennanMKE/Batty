@@ -28,6 +28,10 @@ final class ProgramShowFixture {
     let store: AppStateStore
     private(set) var answers: [ChannelAnswer] = []
     private(set) var bytes: [Data] = []
+    /// Whether an answer that a change waits for goes out. Nil: an older helper, which can't say.
+    var delivers: Bool? = true
+    /// Runs as an answer arrives.
+    var onAnswer: () -> Void = {}
 
     init(server: RemoteServerRef = server, data: any RemoteDataSubscribing = GatewayRemoteData.shared, remoteViews: Bool = false) {
         func local() -> TabRuntime { TabRuntime(workingDirectory: "/Users/me", hostBridgeFactory: .disabled) }
@@ -131,15 +135,27 @@ final class ProgramShowFixture {
 
     @discardableResult
     func send(_ request: ValidatedChannelRequest, policy: RemoteProgramRequestPolicy = .allow) throws -> UUID {
-        store.receiveProgramRequest(.success(request), from: tab.id, policy: policy, mac: "Test MacBook") { [weak self] data in
-            guard let answer = try? ChannelAnswer.decode(data) else {
-                Issue.record("unreadable answer")
-                return
+        var confirmed: ProgramAnswerConfirmer?
+        if let delivers {
+            confirmed = { [weak self] data, sent in
+                self?.note(data)
+                sent(delivers)
             }
-            self?.bytes.append(data)
-            self?.answers.append(answer)
+        }
+        store.receiveProgramRequest(.success(request), from: tab.id, policy: policy, mac: "Test MacBook", confirmed: confirmed) { [weak self] data in
+            self?.note(data)
         }
         return request.id
+    }
+
+    private func note(_ data: Data) {
+        guard let answer = try? ChannelAnswer.decode(data) else {
+            Issue.record("unreadable answer")
+            return
+        }
+        bytes.append(data)
+        answers.append(answer)
+        onAnswer()
     }
 
     /// Everything the last lookup leads to has happened after this.

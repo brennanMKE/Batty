@@ -342,6 +342,135 @@ public nonisolated struct ChannelPaneEdit: Codable, Sendable, Equatable {
     }
 }
 
+/// `tab.close`. Closing disconnects: the terminal goes on running on its server.
+public nonisolated struct ChannelTabClosed: Codable, Sendable, Equatable {
+    public let tabID: UUID
+    /// The Tab was its Pane's only one, and that Pane its Session's.
+    public let paneClosed: Bool
+    public let sessionClosed: Bool
+
+    public init(tabID: UUID, paneClosed: Bool, sessionClosed: Bool) {
+        self.tabID = tabID
+        self.paneClosed = paneClosed
+        self.sessionClosed = sessionClosed
+    }
+}
+
+/// `session.close`, which disconnects every Tab of the Session.
+public nonisolated struct ChannelSessionClosed: Codable, Sendable, Equatable {
+    public let sessionID: UUID
+    public let closedPaneIDs: [UUID]
+    public let closedTabIDs: [UUID]
+    /// Always false: the terminals go on running.
+    public let ended: Bool
+
+    public init(sessionID: UUID, closedPaneIDs: [UUID], closedTabIDs: [UUID]) {
+        ended = false
+        self.sessionID = sessionID
+        self.closedPaneIDs = closedPaneIDs
+        self.closedTabIDs = closedTabIDs
+    }
+}
+
+/// `bell.list`: the Bell Feed's rows for the Tabs that `list` gives, newest first.
+public nonisolated struct ChannelBellFeed: Codable, Sendable, Equatable {
+    public struct Row: Codable, Sendable, Equatable {
+        public let id: UUID
+        /// ISO 8601 UTC.
+        public let time: String
+        public let firstTime: String
+        public let paneID: UUID
+        public let tabID: UUID
+        /// Made only of what `list` gives.
+        public let path: String
+        public let title: String?
+        public let body: String?
+        /// True when the text isn't known to come from the asking server.
+        public let textWithheld: Bool?
+        /// A `BellSource`; a string, so that one added later still decodes.
+        public let source: String
+        public let repeatCount: Int
+        public let seen: Bool
+
+        public init(
+            id: UUID, time: String, firstTime: String, paneID: UUID, tabID: UUID, path: String, title: String?, body: String?,
+            textWithheld: Bool?, source: String, repeatCount: Int, seen: Bool
+        ) {
+            self.id = id
+            self.time = time
+            self.firstTime = firstTime
+            self.paneID = paneID
+            self.tabID = tabID
+            self.path = path
+            self.title = title
+            self.body = body
+            self.textWithheld = textWithheld
+            self.source = source
+            self.repeatCount = repeatCount
+            self.seen = seen
+        }
+    }
+
+    public let entries: [Row]
+    public let sessionID: UUID
+    public let unreadOnly: Bool
+    /// How many rows the Session's Tabs on this Mac and on other servers have.
+    public let others: Int
+    /// How many of the oldest rows `fitted` left out.
+    public let omitted: Int?
+
+    public init(entries: [Row], sessionID: UUID, unreadOnly: Bool, others: Int, omitted: Int? = nil) {
+        self.entries = entries
+        self.sessionID = sessionID
+        self.unreadOnly = unreadOnly
+        self.others = others
+        self.omitted = omitted
+    }
+
+    /// The newest rows that fit an answer of `maxBytes`.
+    public func fitted(maxBytes: Int = ChannelLimits.maxBytes) -> ChannelBellFeed {
+        var left = maxBytes - ChannelLimits.envelopeBytes
+        let kept = entries.prefix { row in
+            // One more for the comma.
+            left -= ((try? ChannelJSON.compactData(row).count) ?? left) + 1
+            return left >= 0
+        }
+        guard kept.count < entries.count else { return self }
+        return ChannelBellFeed(entries: Array(kept), sessionID: sessionID, unreadOnly: unreadOnly, others: others, omitted: entries.count - kept.count)
+    }
+}
+
+/// `bell.clear`: how many rows it marked read.
+public nonisolated struct ChannelBellsCleared: Codable, Sendable, Equatable {
+    public let marked: Int
+    public let sessionID: UUID
+    public let tabID: UUID?
+
+    public init(marked: Int, sessionID: UUID, tabID: UUID?) {
+        self.marked = marked
+        self.sessionID = sessionID
+        self.tabID = tabID
+    }
+}
+
+/// `bell.jump`: the row whose Tab has the focus now. Without an unread one `jumped` is false and
+/// there are no ids.
+public nonisolated struct ChannelBellJump: Codable, Sendable, Equatable {
+    public let jumped: Bool
+    public let id: UUID?
+    public let sessionID: UUID?
+    public let paneID: UUID?
+    public let tabID: UUID?
+
+    public init(jumped: Bool, id: UUID? = nil, sessionID: UUID? = nil, paneID: UUID? = nil, tabID: UUID? = nil) {
+        self.jumped = jumped
+        self.id = id
+        self.sessionID = sessionID
+        self.paneID = paneID
+        self.tabID = tabID
+    }
+}
+
 /// `pane.close`. `closed` is false when the requesting terminal opened no view with that id and no
 /// Tab for that terminal, whatever the reason.
 public nonisolated struct ChannelPaneClosed: Codable, Sendable, Equatable {
@@ -350,7 +479,7 @@ public nonisolated struct ChannelPaneClosed: Codable, Sendable, Equatable {
     public init(closed: Bool) { self.closed = closed }
 }
 
-/// `terminal.show` and `tab.new`: what became of each terminal, in the order of the request.
+/// `terminal.show`, `tab.new` and `session.new`: what became of each terminal, in the order of the request.
 public nonisolated struct ChannelTerminalsShown: Codable, Sendable, Equatable {
     public struct Terminal: Codable, Sendable, Equatable {
         public enum State: String, Sendable {
@@ -373,20 +502,27 @@ public nonisolated struct ChannelTerminalsShown: Codable, Sendable, Equatable {
         /// Only for `notShown`, as is `message`, Batty's words for it.
         public let reason: String?
         public let message: String?
+        /// The new Session, and whether it was brought to the front of its Window. Only for `session.new`.
+        public let sessionID: UUID?
+        public let focused: Bool?
 
-        public init(terminalID: String, tabID: UUID, paneID: UUID, role: String, isNew: Bool) {
+        public init(
+            terminalID: String, tabID: UUID, paneID: UUID, role: String, isNew: Bool, sessionID: UUID? = nil, focused: Bool? = nil
+        ) {
             self.terminalID = terminalID
             state = (isNew ? State.opened : .shown).rawValue
             self.tabID = tabID
             self.paneID = paneID
             self.role = role
             (reason, message) = (nil, nil)
+            self.sessionID = sessionID
+            self.focused = focused
         }
 
         public init(terminalID: String, notShown reason: Reason, message: String) {
             self.terminalID = terminalID
             state = State.notShown.rawValue
-            (tabID, paneID, role) = (nil, nil, nil)
+            (tabID, paneID, role, sessionID, focused) = (nil, nil, nil, nil, nil)
             self.reason = reason.rawValue
             self.message = message
         }

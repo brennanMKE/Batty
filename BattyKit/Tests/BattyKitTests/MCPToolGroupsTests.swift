@@ -172,7 +172,7 @@ struct MCPToolGroupsTests {
         let own = Set(RemoteVerbTableTests.channelClient.union(RemoteVerbTableTests.paneClient).map { $0.replacingOccurrences(of: " ", with: "_") })
         #expect(names(remoteListing(all, channel: true)).subtracting(names(remoteListing(all))) == own)
         let core: Set<String> = ["id", "list", "session_info", "session_rename", "session_set", "tab_rename",
-                                 "pane_split", "pane_close", "pane_wait", "pane_state", "pane_output", "tab_new", "tab_close",
+                                 "pane_split", "pane_close", "pane_wait", "pane_state", "pane_output", "tab_new", "tab_close", "new", "session_close", "bell_list",
                                  "pane_focus", "tab_focus", "session_focus", "pane_hide", "pane_show"]
         #expect(names(remoteListing(channel: true)).subtracting(names(remoteListing())) == core)
         #expect(remoteListing(channel: true).offered == MCPToolGroup.allCases)
@@ -249,12 +249,11 @@ struct MCPToolGroupsTests {
         #expect(tool.description.contains("`pane_split`"))
     }
 
-    @Test func aRemoteCloseTakesOnlyAnID() throws {
-        for (name, id) in [("pane_close", "pane"), ("tab_close", "tab")] {
+    @Test func aRemoteCloseTakesOnlyWhatIsItsOwn() throws {
+        for (name, keys) in [("pane_close", ["pane"]), ("tab_close", ["tab", "self"]), ("session_close", ["self"])] {
             let tool = try #require(remoteListing(channel: true).listedTools.first { $0.name == name })
             guard case let .object(properties)? = tool.inputSchema["properties"] else { throw CancellationError() }
-            #expect(Set(properties.keys) == [id, "force"])
-            #expect(!tool.description.contains("self"))
+            #expect(Set(properties.keys) == Set(keys + ["force"]))
         }
     }
 
@@ -295,8 +294,8 @@ struct MCPToolGroupsTests {
         }
     }
 
-    /// Measured about 13,620 and 33,410 bytes. The five `pane_…` tools for a command take about 5,390 of them, `tab_new` 830, `tab_close` 280, focus, hide and show 1,690, and with every group `terminal_show` 1,134, and `project_list` and `project_open` 700.
-    @Test(arguments: [(false, 13_660), (true, 33_460)])
+    /// Measured about 14,910 and 35,260 bytes. The five `pane_…` tools for a command take about 5,390 of them, `tab_new` 830, `tab_close` 440, `new` 500, `session_close` and `bell_list` 660, focus, hide and show 1,690, and with every group `terminal_show` 1,134, and `project_list` and `project_open` 700.
+    @Test(arguments: [(false, 14_960), (true, 35_310)])
     func remoteChannelListStaysWithinByteBudget(allGroups: Bool, budget: Int) throws {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]

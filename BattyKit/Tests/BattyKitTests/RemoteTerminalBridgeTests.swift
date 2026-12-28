@@ -20,6 +20,9 @@ nonisolated final class FakeRemoteHandle: RemoteStreamHandle, @unchecked Sendabl
         sent.put(frame)
     }
     func close() { closed.put(true) }
+    /// Gives what a test puts in `flushes`.
+    let flushes = AsyncMailbox<Bool>()
+    func flushed() async -> Bool { await flushes.next() ?? false }
 }
 
 /// Plays the gateway channel: records each open and call; the test drives

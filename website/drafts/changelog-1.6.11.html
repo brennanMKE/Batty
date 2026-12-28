@@ -31,6 +31,18 @@
                 <code>--level</code> work, and <code>batty pane close</code> closes a view that was opened from the same
                 terminal. The view reads the server, never your Mac, and the program isn&rsquo;t told what it shows. It needs
                 Batty 1.6.11 on the server and on your Mac. (#1049)</li>
+                <li><strong><code>batty new</code> works in a remote terminal.</strong> It opens a Session with a shell of
+                that server, in the folder you name there. The Session is selected only if the focus of the
+                window is in a terminal or view of the same server. It needs Batty 1.6.11 on the server and on your Mac. (#1339)</li>
+                <li><strong><code>batty tab close</code> and <code>batty session close</code> close more in a remote
+                terminal.</strong> A program can close each Tab of its own server in its Session, its own Tab with
+                <code>--self</code>, and its Session if everything in it is of that server. What it didn&rsquo;t open itself
+                only disconnects and goes on running on the server. It needs Batty 1.6.11 on the server and on your Mac.
+                (#1339)</li>
+                <li><strong><code>batty bell list</code>, <code>batty bell clear</code> and <code>batty bell jump</code> work in
+                a remote terminal.</strong> They see the Bell Feed rows of that server&rsquo;s Tabs in the terminal&rsquo;s own
+                Session, and nothing of your Mac, other servers or other Sessions but how many other rows this Session has.
+                It needs Batty 1.6.11 on the server and on your Mac. (#1339)</li>
                 <li><strong><code>--pane</code> works in a remote terminal.</strong> <code>batty pane split</code> and
                 <code>batty tab new</code> open beside, or in, a Pane that the same terminal opened. It needs Batty 1.6.11 on
                 the server and on your Mac. (#1339)</li>

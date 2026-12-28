@@ -13,17 +13,17 @@ nonisolated struct RemoteVerbTableTests {
     static let channelClient: Set<String> = ["id", "list", "session info", "session rename", "session set", "tab rename", "background list", "background apply",
                                              "project create", "project edit", "project list", "project open",
                                              "session remind", "reminder list", "reminder cancel", "session mute", "session unmute", "terminal show",
-                                             "session focus", "pane focus", "tab focus", "pane hide", "pane show"]
+                                             "session focus", "pane focus", "tab focus", "pane hide", "pane show",
+                                             "session close", "bell list", "bell clear", "bell jump"]
     static let unbuiltClient: Set<String> = []
     /// Done with the server's Belfry, and shown by the Batty that controls the terminal.
-    static let paneClient: Set<String> = ["pane split", "tab new", "pane close", "tab close", "pane wait", "pane state", "pane output"]
+    static let paneClient: Set<String> = ["pane split", "tab new", "new", "pane close", "tab close", "pane wait", "pane state", "pane output"]
     static let host: Set<String> = [
         "status", "ping", "server start", "server share", "server serve", "server list", "server stop",
         "server restart", "server unshare", "server tailnet", "server wait",
     ]
     static let local: Set<String> = ["capabilities", "mcp", "agent install", "agent context"]
     static let refused: Set<String> = [
-        "new", "session close", "bell list", "bell clear", "bell jump",
         "remote servers", "remote list", "remote output", "remote usage", "remote open", "remote attach", "remote set", "remote terminate",
     ]
 
@@ -102,7 +102,6 @@ nonisolated struct RemoteVerbTableTests {
         }
         let newTerminal = "Ask the user to select this terminal in Batty on their Mac and choose File > New Remote Terminal (then this server, if it lists several)."
         let opens = "it would open in \(app) on cameron, where the user isn't looking. \(newTerminal)"
-        let paneInstead = "`\(cli) pane split` opens a Pane beside this terminal instead, and `\(cli) tab new` a Tab in its Pane. Or: \(newTerminal)"
         let backgrounds = "backgrounds belong to the Batty the user is looking at on another Mac."
         let notify = "To get the user's attention, use `\(cli) notify --title <text>`."
         let acts = "it would act on \(app) on cameron, not on what the user is looking at. \(notify)"
@@ -127,7 +126,7 @@ nonisolated struct RemoteVerbTableTests {
             "background list": "\(backgrounds) Ask the user to select this terminal in Batty on their Mac and choose Pane > Background Images…, which lists them.",
             "background apply": "\(backgrounds) Ask the user to set it there: right-click this terminal's Session in the Sidebar (View > Toggle Sidebar if it is hidden) and choose Set Session Background…, right-click its Tab and choose Background…, or select it and choose Pane > Background Images… for its Pane.",
             "terminal show": "this terminal has no way to reach the Batty the user is looking at. Ask the user to choose Window > Show Remote Terminals in Batty on their Mac.",
-            "new": "it would open a Session in \(app) on cameron, where the user isn't looking. \(paneInstead)",
+            "new": opens,
             "session focus": acts,
             "session close": acts,
             "pane close": acts,

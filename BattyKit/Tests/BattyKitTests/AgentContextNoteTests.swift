@@ -347,7 +347,7 @@ extension AgentContextNoteTests {
         for verb in verbs {
             #expect(RemoteVerbTable.rules[verb] != nil, "\(verb) isn't in the table")
             let expected: RemoteTerminalPlace = switch verb {
-            case "notify", "session remind", "pane split", "pane wait", "pane close": .client
+            case "notify", "session remind", "pane split", "pane wait", "pane close", "new": .client
             case "capabilities": .local
             case _ where verb.hasPrefix("server "): .host
             default: .refused

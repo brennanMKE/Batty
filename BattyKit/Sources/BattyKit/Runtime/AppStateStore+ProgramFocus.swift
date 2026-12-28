@@ -58,7 +58,12 @@ extension AppStateStore {
     /// is typed in `pane` goes to that server already, and not from a text field or another computer's
     /// terminal that has the Window's keys, also when the Window isn't key: it gets them back.
     func programMayTakeKeys(from pane: PaneRuntime, pin: String, in window: WindowRuntime) -> Bool {
-        guard pane.kind == .terminal, Self.computer(of: pane) == pin else { return false }
+        pane.kind == .terminal && Self.computer(of: pane) == pin && keysAreOnServer(pin, whileFocusedIs: pane, in: window)
+    }
+
+    /// Whether what has the keys of `window` is no text field and no other computer's terminal, while
+    /// `pane` has the focus in the model.
+    func keysAreOnServer(_ pin: String, whileFocusedIs pane: PaneRuntime, in window: WindowRuntime) -> Bool {
         // In a Session that isn't selected, the focus moves no keys.
         guard window.selectedSession?.focusedPaneAnyKind === pane, let nsWindow = nsWindow(for: window.id) else { return true }
         return switch keyboardHolder(nsWindow) {
@@ -120,24 +125,14 @@ extension AppStateStore {
     }
 
     /// Whether a program of the server with `pin` may move the focus of `window` to something else of
-    /// that server: while the user types there, and while the user is in another app or Window, if the
-    /// keys go there on coming back. Not while a popover or sheet of this Window has the keys. The same
-    /// turn as for `keyboardIsOnServer`.
+    /// that server: while each key the user presses goes there, and while the user is in another app or
+    /// Window, if the keys go there on coming back. Not while a text field, sheet, picker or popover of
+    /// this Window has them. It holds only for the current turn of the main queue: check and move in the
+    /// same turn, and check the target's computer too.
     func programMayMoveFocus(_ pin: String, in window: WindowRuntime) -> Bool {
         guard let nsWindow = nsWindow(for: window.id), focusIsOnServer(pin, in: window, nsWindow) else { return false }
         guard isBattyActiveProvider(), let key = keyWindowProvider() else { return true }
         return key === nsWindow || Self.topLevelWindow(from: key) !== nsWindow
-    }
-
-    /// True only if each key the user presses now goes to a terminal of the server with `pin` in
-    /// `window`, or to one of its views, which takes no text. So a program of that server may then move
-    /// the focus to something else of the same server without getting a key meant for another computer.
-    /// False when another app or window has the keyboard, a sheet or picker is there or on its way, or a
-    /// text field is being edited. It holds only for the current turn of the main queue: check and move
-    /// in the same turn, and check the target's computer too.
-    func keyboardIsOnServer(_ pin: String, in window: WindowRuntime) -> Bool {
-        guard isBattyActiveProvider(), let key = keyWindowProvider(), key === nsWindow(for: window.id) else { return false }
-        return focusIsOnServer(pin, in: window, key)
     }
 
     /// Whether the keys that `nsWindow` gets when it is key go to the server with `pin`, or to one of its views.
@@ -176,7 +171,7 @@ extension AppStateStore {
             guard tree.visiblePanes.count > 1 else { return .failed("it is the Session's only visible Pane") }
             if tree.focusedPaneID == paneID, let next = tree.focusSuccessor(hiding: paneID).flatMap(tree.root.findPane(id:)),
                next.kind == .terminal, Self.computer(of: next) != typedFor(pane, at: location) {
-                return .failed("the user's typing would go to another computer")
+                return .failed(Self.programTypingMoves)
             }
         }
         let done = result(changed: true)
@@ -207,7 +202,7 @@ extension AppStateStore {
     }
 
     /// A Tab on the asking Tab's server in its Session.
-    private func programTab(_ id: String?, at location: WindowRuntime.BellLocation, byTabID: Bool = true) -> ProgramPlace? {
+    func programTab(_ id: String?, at location: WindowRuntime.BellLocation, byTabID: Bool = true) -> ProgramPlace? {
         guard let id else { return ProgramPlace(pane: location.pane, tab: location.tab) }
         guard let pin = location.tab.remote?.server.pin else { return nil }
         let places = location.session.tree.allPanes.flatMap { pane in

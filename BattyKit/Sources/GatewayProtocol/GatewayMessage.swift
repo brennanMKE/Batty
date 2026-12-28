@@ -85,10 +85,14 @@ public nonisolated struct GatewayHelloAck: Codable, Sendable, Equatable {
     /// The gateway passes a slot restart's `requestID` and `replaces` on to the server. As for
     /// `passesStartIDs`: with an older one a repeated restart could run the Tab's command twice.
     public var passesRestartGuards: Bool
+    /// The gateway takes `GatewayCall.streamFlush`. As for `readsRawOutput`, it must not be sent to
+    /// an older one.
+    public var confirmsSends: Bool
 
     public init(protocolVersion: Int, gatewayVersion: String, pid: Int32, key: GatewayKeyStatus, readsRawOutput: Bool = false,
                 passesCreateIDs: Bool = false, takesRunCalls: Bool = false, passesStartIDs: Bool = false,
-                passesInputNotTyped: Bool = false, passesRestartGuards: Bool = false) {
+                passesInputNotTyped: Bool = false, passesRestartGuards: Bool = false,
+                confirmsSends: Bool = false) {
         self.protocolVersion = protocolVersion
         self.gatewayVersion = gatewayVersion
         self.pid = pid
@@ -99,11 +103,12 @@ public nonisolated struct GatewayHelloAck: Codable, Sendable, Equatable {
         self.passesStartIDs = passesStartIDs
         self.passesInputNotTyped = passesInputNotTyped
         self.passesRestartGuards = passesRestartGuards
+        self.confirmsSends = confirmsSends
     }
 
     private enum CodingKeys: String, CodingKey {
         case protocolVersion, gatewayVersion, pid, key, readsRawOutput, passesCreateIDs, takesRunCalls, passesStartIDs, passesInputNotTyped,
-             passesRestartGuards
+             passesRestartGuards, confirmsSends
     }
 
     public init(from decoder: any Decoder) throws {
@@ -118,6 +123,7 @@ public nonisolated struct GatewayHelloAck: Codable, Sendable, Equatable {
         passesStartIDs = try container.decodeIfPresent(Bool.self, forKey: .passesStartIDs) ?? false
         passesInputNotTyped = try container.decodeIfPresent(Bool.self, forKey: .passesInputNotTyped) ?? false
         passesRestartGuards = try container.decodeIfPresent(Bool.self, forKey: .passesRestartGuards) ?? false
+        confirmsSends = try container.decodeIfPresent(Bool.self, forKey: .confirmsSends) ?? false
     }
 }
 

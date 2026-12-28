@@ -45,9 +45,11 @@ nonisolated enum ChannelFixture {
             ]
             if verb == .projectEdit { sets.append(with(["no-shared": .bool(true)], without: "shared")) }
             return sets
-        case .hello, .id, .list, .sessionInfo, .notify, .projectList, .projectOpen, .backgroundList, .reminderList, .reminderCancel, .sessionMute, .sessionUnmute, .terminalShow, .tabNew, .paneClose,
-             .paneFocus, .tabFocus, .sessionFocus, .paneHide, .paneShow:
+        case .hello, .id, .list, .sessionInfo, .notify, .projectList, .projectOpen, .backgroundList, .reminderList, .reminderCancel, .sessionMute, .sessionUnmute, .terminalShow, .tabNew, .sessionNew, .paneClose,
+             .paneFocus, .tabFocus, .sessionFocus, .paneHide, .paneShow, .bellList, .bellJump, .tabClose, .sessionClose:
             return [full]
+        case .bellClear:
+            return [full, ["session": .string(session.uuidString)]]
         case .paneSplit:
             return [
                 full,
@@ -71,7 +73,7 @@ nonisolated enum ChannelFixture {
     /// The first of `argSets`: as many fields of the verb as go together.
     static func fullArgs(_ verb: ChannelVerb) -> [String: ChannelJSON] {
         switch verb {
-        case .hello, .id, .projectList:
+        case .hello, .id, .projectList, .bellJump:
             [:]
         case .list, .sessionInfo, .reminderList, .sessionMute, .sessionUnmute:
             ["session": .string(session.uuidString)]
@@ -112,6 +114,8 @@ nonisolated enum ChannelFixture {
         case .terminalShow:
             ["ids": .array([.string("Ab9._-")]), "mode": .string("observe"), "placement": .string("down"), "reason": .string("wants to edit files"),
              "pane": .array([.string("Cd.1")])]
+        case .sessionNew:
+            ["ids": .array([.string("Ab9._-")]), "reason": .string("wants to edit files")]
         case .tabNew:
             ["ids": .array([.string("Ab9._-")]), "background": .bool(true), "reason": .string("wants to edit files"), "pane": .array([.string("Cd.1")])]
         case .paneClose:
@@ -125,6 +129,14 @@ nonisolated enum ChannelFixture {
             ["pane": .array([.string("Cd.1")])]
         case .sessionFocus:
             ["id": .string(session.uuidString)]
+        case .bellList:
+            ["session": .string(session.uuidString), "unread": .bool(true)]
+        case .bellClear:
+            ["tab": .string(tab.uuidString)]
+        case .tabClose:
+            ["tab": .array([.string("Cd.1")]), "force": .bool(true)]
+        case .sessionClose:
+            ["session": .string(session.uuidString), "force": .bool(true)]
         }
     }
 
@@ -157,6 +169,7 @@ nonisolated enum ChannelFixture {
         case .reminderCancel: .reminderCancel(id: tab)
         case .sessionMute, .sessionUnmute: .sessionMute(ChannelSessionMute(muted: verb == .sessionMute, session: session))
         case .terminalShow: .terminalShow(ChannelTerminalShow(terminalIDs: ["Ab9._-"], mode: .observe, placement: .down, reason: "wants to edit files", pane: "Cd.1"))
+        case .sessionNew: .sessionNew(ChannelSessionNew(terminalID: "Ab9._-", reason: "wants to edit files"))
         case .tabNew: .tabNew(ChannelTabNew(terminalID: "Ab9._-", isBackground: true, reason: "wants to edit files", pane: "Cd.1"))
         case .paneClose: .paneClose(terminalID: "Ab9._-")
         case .paneSplit:
@@ -165,6 +178,11 @@ nonisolated enum ChannelFixture {
         case .paneFocus: .focus(.pane("Cd.1"))
         case .tabFocus: .focus(.tab("Cd.1"))
         case .sessionFocus: .focus(.session(session))
+        case .bellList: .bellList(ChannelBellList(unreadOnly: true, session: session))
+        case .bellClear: .bellClear(ChannelBellClear(tab: tab, session: nil))
+        case .bellJump: .bellJump
+        case .tabClose: .tabClose(ChannelTabClose(tab: "Cd.1", force: true))
+        case .sessionClose: .sessionClose(ChannelSessionClose(session: session, force: true))
         case .paneHide, .paneShow: .paneVisibility(ChannelPaneVisibility(isHidden: verb == .paneHide, pane: "Cd.1"))
         }
     }
@@ -423,7 +441,7 @@ nonisolated struct ChannelRequestTests {
                 ChannelFixture.invalid("path")
             ),
             (
-                ChannelRequest(id: ChannelFixture.id, verb: "session.close"),
+                ChannelRequest(id: ChannelFixture.id, verb: "window.close"),
                 ChannelRefusal(id: ChannelFixture.id, status: .unsupported, field: nil)
             ),
             (
@@ -437,7 +455,7 @@ nonisolated struct ChannelRequestTests {
     }
 
     @Test func anUnknownVerbIsUnsupportedAndKeepsTheID() {
-        for verb in ["session.close", "session info", "Hello", ""] {
+        for verb in ["window.close", "session info", "Hello", ""] {
             #expect(ChannelFixture.refusal(ChannelFixture.body(verb: verb, args: #"{"path":"/tmp"}"#))
                 == ChannelRefusal(id: ChannelFixture.id, status: .unsupported, field: nil))
         }
@@ -523,6 +541,17 @@ nonisolated struct ChannelRequestTests {
     }
 
     /// Nor anything else that names a place or a command.
+    /// A Session can't be given a folder of this Mac, a place or another Session.
+    @Test func sessionNewTakesOnlyATerminal() throws {
+        #expect(ChannelVerb.sessionNew.fields.map(\.name) == ["ids", "reason"])
+        for name in ["path", "window", "session", "pane", "command", "cwd"] {
+            #expect(ChannelFixture.refusal(ChannelFixture.body(verb: "session.new", args: #"{"ids":["a"],"\#(name)":"x"}"#)) == ChannelFixture.invalid(name))
+        }
+        for args in ["{}", #"{"ids":["a","b"]}"#] {
+            #expect(ChannelFixture.refusal(ChannelFixture.body(verb: "session.new", args: args)) == ChannelFixture.invalid("ids"))
+        }
+    }
+
     @Test func tabNewRefusesAPlacement() {
         for name in ["pane", "tab", "session", "command", "cwd", "server"] {
             #expect(ChannelFixture.refusal(ChannelFixture.body(verb: "tab.new", args: #"{"ids":["a"],"\#(name)":"x"}"#)) == ChannelFixture.invalid(name))

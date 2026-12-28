@@ -584,6 +584,19 @@ public final class WindowRuntime {
         sessions.append(session)
     }
 
+    /// Adds a Session with one Tab that is ready, at the end. It starts no shell and looks up nothing
+    /// for a folder of this Mac, so that a server learns nothing from its name, color or symbol.
+    func addSession(tab: TabRuntime, selects: Bool) -> SessionRuntime {
+        let session = SessionRuntime(
+            title: String(localized: "Session \(sessions.count + 1)"),
+            tree: SplitTree(root: .leaf(PaneRuntime(tabs: [tab]))),
+            colorIndex: nextColorIndex()
+        )
+        sessions.append(session)
+        if selects { selectedSessionID = session.id }
+        return session
+    }
+
     /// Adds and selects a Session built from a Project: titled with the
     /// Project name (`titleOverride` pinned, so cwd auto-naming leaves it
     /// alone) and colored with the Project color via `setSessionColor`. Does

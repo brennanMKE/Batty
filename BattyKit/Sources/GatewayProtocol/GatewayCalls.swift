@@ -246,6 +246,10 @@ public nonisolated enum GatewayCall: Codable, Sendable, Equatable {
     case tailnetCandidates(statusJSON: Data, port: UInt16)
     /// Gateway-only: drops the gateway's cached token for the account. Answered with `.done`.
     case signOut(issuer: String, audience: String)
+    /// Answered with `.done` once every frame sent on the stream before this call has been handed
+    /// to the server's connection, and with a failure if one of them wasn't. Closing a stream drops
+    /// frames that are still waiting. Only for a gateway whose hello says `confirmsSends`.
+    case streamFlush(streamID: UInt64)
 
     /// For logs: never the arguments.
     public var kind: String {
@@ -282,6 +286,7 @@ public nonisolated enum GatewayCall: Codable, Sendable, Equatable {
         case .discoveryStop: "discoveryStop"
         case .tailnetCandidates: "tailnetCandidates"
         case .signOut: "signOut"
+        case .streamFlush: "streamFlush"
         }
     }
 
@@ -309,7 +314,7 @@ public nonisolated enum GatewayCall: Codable, Sendable, Equatable {
     public var target: GatewayServerTarget? {
         switch self {
         case .servers, .rename, .remove, .setDefault, .pairStart, .pairSubmitPIN, .pairCancel, .dataRequest, .networkChanged,
-             .discoveryStart, .discoveryStop, .tailnetCandidates, .signOut: nil
+             .discoveryStart, .discoveryStop, .tailnetCandidates, .signOut, .streamFlush: nil
         case .info(let target), .device(let target), .terminals(let target, _), .create(let target, _),
              .terminate(let target, _), .forget(let target, _), .terminalStatuses(let target, _), .output(let target, _, _),
              .rawOutput(let target, _, _),

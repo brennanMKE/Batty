@@ -8,20 +8,24 @@ import OSLog
 
 nonisolated private let logger = Logger(subsystem: Logging.subsystem, category: "AppStateStore+ProgramShow")
 
-/// `terminal.show` and `tab.new`: a program in a remote terminal shows other terminals of the same
+/// `terminal.show`, `tab.new` and `session.new`: a program in a remote terminal shows other terminals of the same
 /// server, without a question, as a local `pane split` opens at once. The program names only ids;
 /// who controls each terminal comes from the server. It never takes control from anybody: a
 /// terminal that somebody controls opens to watch, and so does one that needs a sign-in.
-/// `pane.close` closes again what `pane split` or `tab new` opened for it.
+/// `pane.close` closes again what `pane split`, `tab new` or `new` opened for it.
 extension AppStateStore {
     private static let noAnswerText = "couldn't ask the server about it"
     /// The user closed or moved it during the lookup.
     private static let noPaneText = "that Pane is no longer there"
+    /// A Session is only for a terminal that nobody else has, so that none is pulled into one.
+    private static let notNewText = "that terminal isn't a new one that this terminal started"
 
     /// Where a program's own new terminal opens.
     enum ProgramTerminalPlace: Equatable {
         case pane(SplitDirection)
         case tab(isBackground: Bool)
+        /// The last Session of the asking Tab's Window.
+        case session
     }
 
     /// Opens what the request names, or says why not. The server is asked again right before it opens
@@ -36,6 +40,7 @@ extension AppStateStore {
         let offers = remote.requestOffers
         let (tabID, server) = (location.tab.id, remote.server)
         let known = show.terminalIDs.compactMap { knownEntry($0, at: location) }
+        if place == .session, !known.isEmpty { return answer(.outcome(.failed(Self.notNewText))) }
         if known.count == show.terminalIDs.count { return answer(.outcome(ProgramShowPlan.outcome(known))) }
 
         /// Finds the Tab again: it may be in another Session by now. Nil when the request ended, or nothing may be answered.
@@ -61,11 +66,12 @@ extension AppStateStore {
                    isOwnNewTerminal(terminal, asking: location.tab) {
                     if case .watch(let reason) = access, let why = reason.neverStartsText { return finish(offers, .failed(why)) }
                     // The creator is this Mac, which may control it.
-                    if access == .type || access == .watch(.signIn) {
+                    if access == .type || access == .watch(.signIn) || place == .session {
                         guard let beside = programPlace(show.pane, forTab: show.placement == .tab, at: location) else { return finish(offers, .failed(Self.noPaneText)) }
                         return finish(offers, openProgramTerminal(terminal, access, place, beside: beside, for: location, clock: offers.clock))
                     }
                 }
+                if place == .session { return finish(offers, .failed(Self.notNewText)) }
                 offers.lookUpAgain(requestID) {
                     self.lookUp(plan.openIDs, on: server, for: offers) { [weak self, weak offers] now in
                         guard let self, let offers, let location = stillAsking(self, offers) else { return }
@@ -131,13 +137,14 @@ extension AppStateStore {
         if let seconds = programSplitWait(for: 1, pin: server.pin, clock: clock) { return Self.tooManySplits(seconds) }
         let terminal = found.terminal
         var spec = remoteTabSpecFactory(server, .attach(terminalID: terminal.id, role: access.role))
-        (spec.isAgreed, spec.isAgreedToControl) = (true, true)
+        (spec.isAgreed, spec.isAgreedToControl) = (true, access.leavesTakeControl)
         spec.knownDescription = terminal.description
         spec.knownFolder = terminal.workingDirectory
         spec.holdsAfterExit = terminal.labels[ChannelPane.label] == ChannelPane.Kind.command.rawValue
         spec.openedFor = Self.opener(of: terminal, asking: location.tab)
         spec = stampingRemoteControl(spec)
         let (pane, tab): (PaneRuntime, TabRuntime)
+        var (sessionID, isFocused): (UUID?, Bool?)
         switch place {
         case .pane(let direction):
             tab = TabRuntime(remote: spec)
@@ -151,12 +158,21 @@ extension AppStateStore {
             let takesKeys = location.session.tree.focusedPaneID == pane.id
             guard let new = pane.addRemoteTab(spec, select: !isBackground && (!takesKeys || programMayTakeKeys(from: pane, pin: server.pin, in: window))) else { return .failed(nil) }
             tab = new
+        case .session:
+            tab = TabRuntime(remote: spec)
+            let selects = programMayMoveFocus(server.pin, in: window) && admitsProgramFocus(pin: server.pin, clock: clock)
+            let session = window.addSession(tab: tab, selects: selects)
+            TerminalHostStore.shared.startTerminal(for: tab, windowID: window.id, seed: .sibling(tabID: location.tab.id))
+            pane = session.focusedPaneAnyKind
+            (sessionID, isFocused) = (session.id, selects)
+            let event = WatchEventPayload(type: "session_created", sessionID: session.id, fromCli: true)
+            AppEventWatcher.shared.send(eventType: event.type, payload: event)
         }
         wireRemoteTab(tab, spec: spec)
         noteProgramSplits(1, pin: server.pin, clock: clock)
         logger.notice("program terminal: tab=\(location.tab.id, privacy: .public) opened tab=\(tab.id, privacy: .public)")
         return ProgramShowPlan.outcome([.init(terminalID: terminal.id, item: .shown(
-            .init(tabID: tab.id, paneID: pane.id, role: access.role, isNew: true)))])
+            .init(tabID: tab.id, paneID: pane.id, role: access.role, isNew: true, sessionID: sessionID, isFocused: isFocused)))])
     }
 
     /// Opens all that the plan says and the server still lists, or nothing when that is too many.

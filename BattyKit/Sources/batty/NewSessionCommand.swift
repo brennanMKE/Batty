@@ -246,6 +246,15 @@ struct NewSessionCommand: ParsableCommand {
 
 extension NewSessionCommand: RemoteTargetCommand {}
 
+extension NewSessionCommand: RemotePaneCommand {
+    /// The Session starts on the server, in a folder there.
+    nonisolated func run(in remote: RemotePane) throws {
+        try remote.split(.init(
+            command: nil, cwd: path, place: .session, json: json,
+            problem: noWait ? "`--no-wait` can't be used in a remote terminal, because the answer decides whether the new terminal stays" : nil))
+    }
+}
+
 extension NewSessionCommand: CapabilitiesDescribable {
     nonisolated static var capabilitiesInputSchema: CapabilitiesInputSchemaPayload {
         CapabilitiesInputSchemaPayload(

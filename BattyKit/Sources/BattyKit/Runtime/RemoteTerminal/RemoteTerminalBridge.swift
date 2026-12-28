@@ -21,7 +21,9 @@ nonisolated extension InMemoryTerminalSession: RemoteSurfaceSink {}
 
 nonisolated protocol RemoteStreamHandle: Sendable {
     func send(_ frame: StreamFrame)
-    /// Detaches; no `ended` event follows.
+    /// Whether every frame sent so far has been handed to the server's connection.
+    func flushed() async -> Bool
+    /// Detaches; no `ended` event follows, and frames that still wait are dropped.
     func close()
 }
 
@@ -457,6 +459,7 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
     /// The helper passes on what a server says about modes and typed input. One
     /// from before Belfry 0.4 drops it, and silence then means nothing.
     private var helperPassesModes = false
+    private var helperConfirmsSends = false
     /// The current stream's `refusal` frame, read by the `ended` that follows.
     private var streamRefusal: StreamRefusal?
     private var streamSentSavedOffset = false
@@ -2288,6 +2291,7 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
             lock.withLock {
                 if case .ready(let key) = ack.key { myKeyHash = key.pin }
                 helperPassesModes = ack.takesRunCalls
+                helperConfirmsSends = ack.confirmsSends
             }
         }
         open(role: role, ifUncontrolled: ifUncontrolled, connected: connected)
@@ -3273,7 +3277,25 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
 
     /// Sends the one answer to a claimed request; nothing once its stream is gone, Belfry withdrew
     /// it or its time was up.
-    func answerProgramRequest(_ key: UUID, _ body: Data) {
+    func answerProgramRequest(_ key: UUID, _ body: Data) { sendProgramAnswer(key, body) }
+
+    /// Whether the helper can say that an answer went out. An older one can't, and there a close
+    /// right after an answer could drop it.
+    var confirmsProgramAnswers: Bool { lock.withLock { helperConfirmsSends } }
+
+    /// As `answerProgramRequest`, then says on the main actor whether the answer has gone to the server.
+    /// Never true when nothing was sent.
+    func answerProgramRequest(_ key: UUID, _ body: Data, sent: @escaping @MainActor (Bool) -> Void) {
+        guard let handle = sendProgramAnswer(key, body) else {
+            Task { @MainActor in sent(false) }
+            return
+        }
+        Task { @MainActor in sent(await handle.flushed()) }
+    }
+
+    /// The stream it was sent on; nil when nothing was sent.
+    @discardableResult
+    private func sendProgramAnswer(_ key: UUID, _ body: Data) -> (any RemoteStreamHandle)? {
         let taken = lock.withLock { () -> (any RemoteStreamHandle, String, Duration?)? in
             let age = programRequests.age(of: key, uptime: clock.uptime)
             guard controlsLiveStreamLocked(nil), let handle = streamHandle, let id = programRequests.answer(key) else { return nil }
@@ -3281,10 +3303,11 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
         }
         guard let (handle, id, age) = taken else {
             logger.notice("\(self.logLabel, privacy: .public) program request had its answer already or was withdrawn; nothing sent")
-            return
+            return nil
         }
         logger.notice("\(self.logLabel, privacy: .public) program request answered \(Self.seconds(age), privacy: .public) s after received")
         handle.send(.clientReply(ClientRequestReply(id: id, answer: .done, body: String(decoding: body, as: UTF8.self))))
+        return handle
     }
 
     /// Under the lock, when the stream goes. Belfry answers the programs itself, so nothing is sent.

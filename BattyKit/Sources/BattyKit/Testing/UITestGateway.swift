@@ -343,7 +343,7 @@ nonisolated final class UITestGatewayFixture: @unchecked Sendable {
             }, remaining: [])))
         case .rawOutput:
             return .success(.rawOutput(GatewayRawOutput(bytes: Data(), truncated: false)))
-        case .networkChanged, .discoveryStart, .discoveryStop, .signOut, .setDefault:
+        case .networkChanged, .discoveryStart, .discoveryStop, .signOut, .setDefault, .streamFlush:
             return .success(.done)
         case .forget(_, let id):
             lock.withLock { terminals.removeAll { $0.id == id && $0.state != .running } }
@@ -467,7 +467,7 @@ nonisolated final class UITestGatewayConnection: @unchecked Sendable {
         switch message {
         case .hello:
             let key = GatewayKeyInfo(protection: .software, fallbackReason: nil, pin: UITestGatewayFixture.deviceKeyHash)
-            send(.helloAck(GatewayHelloAck(protocolVersion: GatewayProtocolVersion.current, gatewayVersion: "uitest", pid: getpid(), key: .ready(key), readsRawOutput: true, takesRunCalls: true)))
+            send(.helloAck(GatewayHelloAck(protocolVersion: GatewayProtocolVersion.current, gatewayVersion: "uitest", pid: getpid(), key: .ready(key), readsRawOutput: true, takesRunCalls: true, confirmsSends: true)))
         case .request(let request):
             if case .run = request.call, fixture.options.projectRun == .slow {
                 queue.asyncAfter(deadline: .now() + UITestGatewayOptions.ProjectRun.slowAnswer) { [weak self] in

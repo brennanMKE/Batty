@@ -41,8 +41,12 @@ nonisolated struct RemoteVerbChannelTests {
                 #expect(!type.configuration.shouldDisplay, "\(type)")
                 continue
             }
-            // The one verb that is sent in only one of its forms.
-            let arguments = path == "project create" ? ["--from-session"] : RemoteTerminalRouterTests.arguments[path] ?? []
+            // The verbs that aren't sent in every form.
+            let arguments = switch path {
+            case "project create": ["--from-session"]
+            case "bell clear": [String]()
+            default: RemoteTerminalRouterTests.arguments[path] ?? []
+            }
             let command = try #require(try BattyCLI.parseAsRoot(path.split(separator: " ").map(String.init) + arguments) as ParsableCommand?)
             let isSent = switch RemoteVerbTable.rules[path] {
             case .client(.channel), .client(.terminalOutput): true

@@ -29,7 +29,7 @@ public nonisolated enum RemoteOperation: String, Sendable {
         case .pairStart, .pairSubmitPIN, .pairCancel: self = .pair
         case .dataRequest, .networkChanged: self = .data
         case .discoveryStart, .discoveryStop, .tailnetCandidates: self = .list
-        case .signOut: self = .info
+        case .signOut, .streamFlush: self = .info
         }
     }
 

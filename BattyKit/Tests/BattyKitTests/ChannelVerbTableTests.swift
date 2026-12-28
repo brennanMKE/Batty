@@ -21,7 +21,7 @@ struct ChannelVerbTableTests {
             // `terminal show` names these as `remote attach` does.
             let fields = verb.fields.map(\.name).map { verb == .terminalShow ? ["mode": "observe", "placement": "split"][$0] ?? $0 : $0 }
             // `pane split` sends `terminal.show` too, with its `pane`. `tab new` makes the terminal that it names, and the reason; `pane close` calls it `pane`.
-            let own: [ChannelVerb: [String]] = [.tabNew: ["ids", "reason"], .paneClose: ["ids"], .terminalShow: ["pane"]]
+            let own: [ChannelVerb: [String]] = [.tabNew: ["ids", "reason"], .sessionNew: ["ids", "reason"], .paneClose: ["ids"], .terminalShow: ["pane"]]
             #expect(fields.filter { !known.contains($0) } == own[verb] ?? [], "\(verb)")
         }
     }
@@ -41,10 +41,10 @@ struct ChannelVerbTableTests {
 
     @Test func eachVerbHasItsKindAndNoneAsks() {
         func verbs(_ kind: ChannelVerb.Kind) -> [ChannelVerb] { ChannelVerb.allCases.filter { $0.kind == kind } }
-        #expect(verbs(.tell) == [.hello, .id, .list, .sessionInfo, .notify, .projectList, .backgroundList, .reminderList, .paneClose])
-        #expect(verbs(.show) == [.terminalShow, .tabNew])
-        #expect(verbs(.edit) == [.projectCreate, .projectEdit, .projectOpen, .sessionRename, .sessionSet, .tabRename, .backgroundApply, .sessionRemind, .reminderCancel, .sessionMute, .sessionUnmute,
-                                  .paneSplit, .paneFocus, .tabFocus, .sessionFocus, .paneHide, .paneShow])
+        #expect(verbs(.tell) == [.hello, .id, .list, .sessionInfo, .notify, .projectList, .backgroundList, .reminderList, .paneClose, .bellList])
+        #expect(verbs(.show) == [.terminalShow, .tabNew, .sessionNew])
+        #expect(verbs(.edit) == [.projectCreate, .projectEdit, .projectOpen, .sessionRename, .sessionSet, .tabRename, .backgroundApply, .sessionRemind, .reminderCancel, .sessionMute, .sessionUnmute, .paneSplit,
+                                  .paneFocus, .tabFocus, .sessionFocus, .paneHide, .paneShow, .bellClear, .bellJump, .tabClose, .sessionClose])
         #expect(ChannelHello(handled: ChannelVerb.allCases).verbs.allSatisfy { !$0.asks })
     }
 }

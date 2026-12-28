@@ -16,7 +16,13 @@ enum ProgramChangePreparation {
     /// It can't be done now. Why, in Batty's words: never anything the program didn't send.
     case failed(String)
     case perform(ProgramChangePerformer)
+    /// The change takes the Tab that the answer goes out on, so it comes after the answer. The
+    /// closure says whether it was made.
+    case answerFirst(ChannelJSON?, then: @MainActor () -> Bool)
 }
+
+/// Sends an answer, then says whether it has gone to the server.
+typealias ProgramAnswerConfirmer = @MainActor (Data, @escaping @MainActor (Bool) -> Void) -> Void
 
 /// Calls back once: at once, or when a picture has been downloaded.
 typealias ProgramChangePerformer = @MainActor (@escaping @MainActor (RemoteRequestOutcome) -> Void) -> Void
@@ -29,8 +35,9 @@ extension AppStateStore {
     nonisolated static let programRequestVerbs: [ChannelVerb] = [
         .hello, .id, .list, .sessionInfo, .notify, .projectCreate, .projectEdit, .projectList, .projectOpen, .sessionRename, .sessionSet, .tabRename,
         .backgroundApply, .backgroundList, .sessionRemind, .reminderList, .reminderCancel,
-        .sessionMute, .sessionUnmute, .terminalShow, .tabNew, .paneClose, .paneSplit,
+        .sessionMute, .sessionUnmute, .terminalShow, .tabNew, .sessionNew, .paneClose, .paneSplit,
         .paneFocus, .tabFocus, .sessionFocus, .paneHide, .paneShow,
+        .bellList, .bellClear, .bellJump, .tabClose, .sessionClose,
     ]
 
     /// Given for every Session name that the user or a Project didn't set.
@@ -79,9 +86,16 @@ extension AppStateStore {
                 logger.notice("program request: tab=\(tab.id, privacy: .public) ended before it was looked at")
                 return
             }
+            var confirmed: ProgramAnswerConfirmer?
+            if bridge.confirmsProgramAnswers {
+                confirmed = { [weak bridge] data, sent in
+                    guard let bridge else { return sent(false) }
+                    bridge.answerProgramRequest(request.key, data, sent: sent)
+                }
+            }
             receiveProgramRequest(
                 request.message, from: tab.id, key: request.key,
-                policy: RemoteHostRequestPolicyStore.programPolicy(pin: pin, defaults: preferences)
+                policy: RemoteHostRequestPolicyStore.programPolicy(pin: pin, defaults: preferences), confirmed: confirmed
             ) { [weak bridge] data in bridge?.answerProgramRequest(request.key, data) }
         case .cancelled(let key):
             cancelProgramRequest(id: key, from: tab.id)
@@ -94,7 +108,8 @@ extension AppStateStore {
     /// Takes a request that arrived on `tabID`'s stream. Every verb is done or answered without a
     /// question.
     /// `answer` runs at most once, and never when nothing may be sent; the bridge may have answered
-    /// by then. `key` is what `cancelProgramRequest` names it by; without one, the request's own
+    /// by then. `confirmed` answers instead where the change comes after the answer; without it such a
+    /// change is refused. `key` is what `cancelProgramRequest` names it by; without one, the request's own
     /// id. Event-origin only.
     func receiveProgramRequest(
         _ request: Result<ValidatedChannelRequest, ChannelRefusal>,
@@ -102,6 +117,7 @@ extension AppStateStore {
         key: UUID? = nil,
         policy: RemoteProgramRequestPolicy,
         mac: String = ServerShortName.thisMacName(),
+        confirmed: ProgramAnswerConfirmer? = nil,
         answer: @escaping @MainActor (Data) -> Void
     ) {
         guard case .success(let validated) = request,
@@ -115,13 +131,23 @@ extension AppStateStore {
 
         let verb = validated.action.verb
         let macName = RemoteTerminalBridge.shownMacName(mac)
-        func send(_ status: ChannelStatus, field: String? = nil, result: ChannelJSON? = nil, message: String? = nil) {
+        func encoded(_ status: ChannelStatus, field: String? = nil, result: ChannelJSON? = nil, message: String? = nil) -> Data? {
             let reply = status == .off
                 ? ChannelAnswer(id: validated.id, status: .off)
                 : ChannelAnswer(id: validated.id, status: status, field: field, result: result, message: message,
                                 ignored: validated.ignored.isEmpty ? nil : validated.ignored,
                                 app: RemoteTerminalBridge.appName, mac: macName)
-            if let data = Self.encodedProgramAnswer(reply, verb: verb, tabID: tabID) { answer(data) }
+            return Self.encodedProgramAnswer(reply, verb: verb, tabID: tabID)
+        }
+        func send(_ status: ChannelStatus, field: String? = nil, result: ChannelJSON? = nil, message: String? = nil) {
+            if let data = encoded(status, field: field, result: result, message: message) { answer(data) }
+        }
+        /// False when there were too many, which it has answered then.
+        func isAdmitted() -> Bool {
+            guard let seconds = admitProgramChange(verb, pin: remote.server.pin, clock: remote.requestOffers.clock) else { return true }
+            let what = verb.savesProject ? "Projects saved" : verb.movesFocus ? "focus changes" : "changes"
+            send(.failed, message: "too many \(what) from this server; try again in \(seconds) s")
+            return false
         }
 
         func pass(_ reply: RemoteRequestReply) {
@@ -145,6 +171,8 @@ extension AppStateStore {
         case .tabNew(let new):
             return showForProgram(new.show, opening: .tab(isBackground: new.isBackground),
                                   requestID: key ?? validated.id, at: location, answer: { pass($0) })
+        case .sessionNew(let new):
+            return showForProgram(new.show, opening: .session, requestID: key ?? validated.id, at: location, answer: { pass($0) })
         default: break
         }
 
@@ -154,11 +182,21 @@ extension AppStateStore {
         case .unchanged(let result): send(.ok, result: result)
         case .failed(let why): send(.failed, message: why)
         case .perform(let perform):
-            if let seconds = admitProgramChange(verb, pin: remote.server.pin, clock: remote.requestOffers.clock) {
-                let what = verb.savesProject ? "Projects saved" : verb.movesFocus ? "focus changes" : "changes"
-                return send(.failed, message: "too many \(what) from this server; try again in \(seconds) s")
-            }
+            guard isAdmitted() else { return }
             perform { pass(.outcome($0)) }
+        case .answerFirst(let result, then: _):
+            guard let confirmed else { return send(.failed, message: Self.programCloseUnconfirmed) }
+            guard isAdmitted(), let data = encoded(.ok, result: result) else { return }
+            confirmed(data) { [weak self] isSent in
+                // The user may have changed anything since, so all of it is looked at again, and only what the
+                // answer says is closed.
+                guard let self, isSent, let location = controllingLocation(ofTab: tabID), let pin = location.tab.remote?.server.pin,
+                      case .answerFirst(let now, let change) = preparation(of: validated, requestID: key ?? validated.id, at: location, pin: pin), now == result, change()
+                else {
+                    logger.notice("program request: verb=\(verb.rawValue, privacy: .public) tab=\(tabID, privacy: .public) not done after its answer, sent=\(isSent, privacy: .public)")
+                    return
+                }
+            }
         }
     }
 
@@ -292,12 +330,16 @@ extension AppStateStore {
             guard case .posted(let reply) = recordCLINotification(
                 tabID: notify.tab ?? location.tab.id, title: notify.title, body: notify.body, playSound: notify.sound)
             else { return answer(.failed) }
+            if let bellID = reply.bellID { noteProgramBell(bellID, from: server.pin) }
             result = try? ChannelJSON(encoding: reply)
+        case .bellList(let list):
+            result = try? ChannelJSON(encoding: programBellList(list, of: session, pin: server.pin).fitted())
         case .paneClose(let terminalID):
             result = try? ChannelJSON(encoding: ChannelPaneClosed(
                 closed: closeProgramTerminal(terminalID, openedBy: location.tab) || closeProgramView(terminalID, openedBy: location.tab)))
         case .projectCreate, .projectEdit, .projectOpen, .sessionRename, .sessionSet, .tabRename, .backgroundApply, .sessionRemind, .reminderCancel,
-             .sessionMute, .terminalShow, .tabNew, .paneSplit, .focus, .paneVisibility:
+             .sessionMute, .terminalShow, .tabNew, .sessionNew, .paneSplit, .focus, .paneVisibility,
+             .bellClear, .bellJump, .tabClose, .sessionClose:
             return answer(.unsupported)
         }
         guard let result else { return answer(.failed) }
@@ -350,7 +392,7 @@ extension AppStateStore {
     /// Batty chooses an automatic name, color or symbol by looking folders up on this Mac, and the
     /// server can choose the folder. So only what the user or a Project set is given. Everything
     /// else gets one fixed answer, because an answer that varied would tell what was found.
-    private func channelName(of session: SessionRuntime, pin: String) -> String {
+    func channelName(of session: SessionRuntime, pin: String) -> String {
         session.titleOverride && lookIsGiven(.name, of: session, to: pin) ? session.title : Self.withheldSessionName
     }
 
@@ -379,7 +421,7 @@ extension AppStateStore {
 
     /// The chip's title without an AI name. Those are made by reading the reported folder on this
     /// Mac, and the server chooses which folder it reports.
-    private static func channelTitle(of tab: TabRuntime) -> String {
+    static func channelTitle(of tab: TabRuntime) -> String {
         TabTitleFormatter.chipTitle(for: tab, usesSuggestedName: false)
     }
 

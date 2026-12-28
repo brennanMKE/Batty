@@ -145,7 +145,7 @@ nonisolated struct GatewayRunCallTests {
         peer.send(.helloAck(GatewayHelloAck(protocolVersion: GatewayProtocolVersion.current, gatewayVersion: "1291.1", pid: 1, key: GatewayChannelTests.readyKey,
                                             readsRawOutput: true, passesCreateIDs: true)))
         _ = await client.awaitConnected()
-        for call in Self.every {
+        for call in Self.every + [.streamFlush(streamID: 1)] {
             let failure = await awaitBoundedValue { () -> GatewayCallError? in
                 do throws(GatewayCallError) { _ = try await client.call(call) } catch { return error }
                 return nil

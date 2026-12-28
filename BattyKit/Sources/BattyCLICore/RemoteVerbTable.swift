@@ -77,6 +77,11 @@ public nonisolated enum RemoteVerbTable {
         "tab focus": change(actsOnHost, without: "Ask the user to select it in Batty on their Mac."),
         "pane hide": change(actsOnHost, without: "Ask the user to click the eye beside the Pane in the Sidebar of Batty on their Mac."),
         "pane show": change(actsOnHost, without: "Ask the user to click the eye beside the Pane in the Sidebar of Batty on their Mac."),
+        "session close": change(actsOnHost, without: "Ask the user to close it in Batty on their Mac."),
+        "bell list": change(bellFeed, without: "Ask the user to look at the Bell Feed in Batty on their Mac."),
+        "bell clear": change(bellFeed, without: "Ask the user to mark them read in the Bell Feed of Batty on their Mac."),
+        "bell jump": change(bellFeed, without: "Ask the user to click the row in the Bell Feed of Batty on their Mac."),
+        "new": .client(.pane(newTerminal("it would open in {app} on {host}, where the user isn't looking"))),
         "tab new": .client(.pane(newTerminal("it would open in {app} on {host}, where the user isn't looking"))),
         "pane split": .client(.pane(newTerminal("it would open in {app} on {host}, where the user isn't looking"))),
         "pane close": .client(.pane(actsOnHost)),
@@ -123,11 +128,6 @@ public nonisolated enum RemoteVerbTable {
         "agent install": .local,
         "agent context": .local,
 
-        "new": .refused(newSession),
-        "session close": .refused(actsOnHost),
-        "bell list": .refused(bellFeed),
-        "bell clear": .refused(bellFeed),
-        "bell jump": .refused(bellFeed),
         "remote servers": .refused(pairedServers("`belfry hosts` lists the servers `belfry` on this computer is paired with, and `belfry list` the terminals on this server.")),
         "remote list": .refused(pairedServers("For the terminals on this server, use `belfry list`.")),
         "remote output": .refused(pairedServers("To read a terminal on this server, use `belfry output <id>`.")),
@@ -190,10 +190,6 @@ public nonisolated enum RemoteVerbTable {
     private static func newTerminal(_ because: String) -> RemoteRefusal {
         RemoteRefusal(because, instead: askForNewTerminal)
     }
-
-    private static let newSession = RemoteRefusal(
-        "it would open a Session in {app} on {host}, where the user isn't looking",
-        instead: "`{cli} pane split` opens a Pane beside this terminal instead, and `{cli} tab new` a Tab in its Pane. Or: \(askForNewTerminal)")
 
     /// Not the Belfry verb of the same name: `belfry attach` starts a terminal on another machine.
     private static func pairedServers(_ instead: String) -> RemoteRefusal {

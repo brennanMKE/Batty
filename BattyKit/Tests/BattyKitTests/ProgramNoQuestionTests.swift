@@ -26,9 +26,11 @@ struct ProgramNoQuestionTests {
         case .reminderCancel: ["id": .string(try #require(p.mine.reminder).id.uuidString)]
         case .terminalShow: ["ids": ProgramShowFixture.ids("shown")]
         case .tabNew: ["ids": ProgramShowFixture.ids("made")]
+        case .sessionNew: ["ids": ProgramShowFixture.ids("session")]
         case .paneClose: ["ids": ProgramShowFixture.ids("made")]
         case .paneSplit: ["view": .string("system-metrics")]
         case .paneShow: ["id": ProgramShowFixture.ids(p.mine.tree.allPanes[0].id.uuidString)]
+        case .tabClose: ["tab": ProgramShowFixture.ids("shown")]
         default: [:]
         }
     }
@@ -41,8 +43,10 @@ struct ProgramNoQuestionTests {
         let calls = GatedGatewayCalls()
         var made = ProgramShowFixture.terminal("made", parent: "t1")
         made.labels = [ChannelPane.label: ChannelPane.Kind.shell.rawValue]
+        var session = ProgramShowFixture.terminal("session", parent: "t1")
+        session.labels = made.labels
         calls.answer("terminals", with: .success(.terminals([
-            ProgramShowFixture.terminal("shown"), made,
+            ProgramShowFixture.terminal("shown"), made, session,
         ])))
         calls.answer("device", with: .success(.device(DeviceInfo(deviceName: "This Mac", keyHash: ProgramShowFixture.myKey, permissions: ["controlOwn"]))))
         calls.answer("info", with: .success(.info(ServerInfo(
@@ -53,15 +57,15 @@ struct ProgramNoQuestionTests {
 
         for verb in ChannelVerb.allCases {
             let answer = try await p.f.answer(after: { try p.f.send(verb, try args(verb, p), from: p.tab, to: p.store) })
-            // Nobody types there, so the focus stays; that is an answer too.
-            #expect(answer.status == (verb.movesFocus ? .failed : .ok), "\(verb): \(answer.status) \(answer.message ?? "")")
+            // Nobody types there, so the focus stays; that is an answer too. `bell.clear` left no row to jump to.
+            #expect(answer.status == (verb.movesFocus && verb != .bellJump ? .failed : .ok), "\(verb): \(answer.status) \(answer.message ?? "")")
             #expect(p.tab.remote?.notice == nil && p.tab.remote?.pendingLinkOffer == nil, "\(verb)")
-            #expect(p.store.bellFeed.entries.count == (verb == .hello || verb == .id || verb == .list || verb == .sessionInfo ? 0 : 1), "\(verb)")
+            #expect(p.store.bellFeed.entries.count == (verb == .hello || verb == .id || verb == .list || verb == .sessionInfo || verb == .sessionClose ? 0 : 1), "\(verb)")
             if verb == .hello { #expect(answer.result(as: ChannelHello.self)?.verbs.contains { $0.asks } == false) }
         }
         #expect(p.f.answers.count == ChannelVerb.allCases.count)
         #expect(p.mine.title == "Billing" && p.projects.map(\.name) == ["Help Desk"])
         #expect(p.mine.tree.allPanes.map(\.kind) == [.terminal, .systemMetrics])
-        #expect(p.store.remoteTabs().compactMap { $0.remote?.terminalID }.sorted() == ["shown", "t1"])
+        #expect(p.store.remoteTabs().compactMap { $0.remote?.terminalID } == ["session"], "`session.close` came last")
     }
 }

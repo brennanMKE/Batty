@@ -83,6 +83,9 @@ struct ProgramShowPlan {
         var paneID: UUID
         var role: TerminalRole
         var isNew = false
+        /// Only for a new Session.
+        var sessionID: UUID?
+        var isFocused: Bool?
     }
 
     enum Item {
@@ -163,7 +166,8 @@ struct ProgramShowPlan {
             switch entry.item {
             case .open: nil
             case .shown(let shown):
-                .init(terminalID: entry.terminalID, tabID: shown.tabID, paneID: shown.paneID, role: shown.role.rawValue, isNew: shown.isNew)
+                .init(terminalID: entry.terminalID, tabID: shown.tabID, paneID: shown.paneID, role: shown.role.rawValue, isNew: shown.isNew,
+                      sessionID: shown.sessionID, focused: shown.isFocused)
             case .refused(let refusal): .init(terminalID: entry.terminalID, notShown: refusal.reason, message: refusal.programText)
             }
         }))

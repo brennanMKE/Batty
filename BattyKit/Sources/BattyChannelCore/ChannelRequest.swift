@@ -229,6 +229,9 @@ public nonisolated struct ChannelRequest: Sendable, Equatable {
             return .tabNew(ChannelTabNew(
                 terminalID: terminalID, isBackground: values["background"]?.flag ?? false, reason: values["reason"]?.text,
                 pane: values["pane"]?.texts?.first))
+        case .sessionNew:
+            guard let terminalID = values["ids"]?.texts?.first else { throw .invalid("ids", id: id) }
+            return .sessionNew(ChannelSessionNew(terminalID: terminalID, reason: values["reason"]?.text))
         case .paneClose:
             guard let terminalID = values["ids"]?.texts?.first else { throw .invalid("ids", id: id) }
             return .paneClose(terminalID: terminalID)
@@ -249,6 +252,17 @@ public nonisolated struct ChannelRequest: Sendable, Equatable {
             return .focus(.tab(values["id"]?.texts?.first))
         case .sessionFocus:
             return .focus(.session(values["id"]?.id))
+        case .bellList:
+            return .bellList(ChannelBellList(unreadOnly: isSet(values["unread"]), session: values["session"]?.id))
+        case .bellClear:
+            try check(verb, values, alternatives: [["session"], ["tab"]], orNone: true, id: id)
+            return .bellClear(ChannelBellClear(tab: values["tab"]?.id, session: values["session"]?.id))
+        case .bellJump:
+            return .bellJump
+        case .tabClose:
+            return .tabClose(ChannelTabClose(tab: values["tab"]?.texts?.first, force: isSet(values["force"])))
+        case .sessionClose:
+            return .sessionClose(ChannelSessionClose(session: values["session"]?.id, force: isSet(values["force"])))
         case .paneHide:
             return .paneVisibility(ChannelPaneVisibility(isHidden: true, pane: values["pane"]?.texts?.first))
         case .paneShow:
@@ -428,11 +442,17 @@ public nonisolated enum ChannelAction: Sendable, Equatable {
     case sessionMute(ChannelSessionMute)
     case terminalShow(ChannelTerminalShow)
     case tabNew(ChannelTabNew)
+    case sessionNew(ChannelSessionNew)
     /// The Tab that shows this terminal, or the view with this Pane id, which the requesting one opened.
     case paneClose(terminalID: String)
     case paneSplit(ChannelPaneSplit)
     /// `pane.focus`, `tab.focus` and `session.focus`.
     case focus(ChannelFocus)
+    case bellList(ChannelBellList)
+    case bellClear(ChannelBellClear)
+    case bellJump
+    case tabClose(ChannelTabClose)
+    case sessionClose(ChannelSessionClose)
     /// `pane.hide` and `pane.show`.
     case paneVisibility(ChannelPaneVisibility)
 
@@ -458,11 +478,17 @@ public nonisolated enum ChannelAction: Sendable, Equatable {
         case .sessionMute(let mute): mute.muted ? .sessionMute : .sessionUnmute
         case .terminalShow: .terminalShow
         case .tabNew: .tabNew
+        case .sessionNew: .sessionNew
         case .paneClose: .paneClose
         case .paneSplit: .paneSplit
         case .focus(.pane): .paneFocus
         case .focus(.tab): .tabFocus
         case .focus(.session): .sessionFocus
+        case .bellList: .bellList
+        case .bellClear: .bellClear
+        case .bellJump: .bellJump
+        case .tabClose: .tabClose
+        case .sessionClose: .sessionClose
         case .paneVisibility(let change): change.isHidden ? .paneHide : .paneShow
         }
     }
@@ -578,6 +604,28 @@ public nonisolated enum ChannelFocus: Sendable, Equatable {
     case pane(String?), tab(String?), session(UUID?)
 }
 
+public nonisolated struct ChannelBellList: Sendable, Equatable {
+    public let unreadOnly: Bool
+    public let session: UUID?
+}
+
+/// Without a Tab, every row that `bell.list` gives.
+public nonisolated struct ChannelBellClear: Sendable, Equatable {
+    public let tab: UUID?
+    public let session: UUID?
+}
+
+public nonisolated struct ChannelTabClose: Sendable, Equatable {
+    /// As `ChannelFocus`. Nil is the requesting Tab.
+    public let tab: String?
+    public let force: Bool
+}
+
+public nonisolated struct ChannelSessionClose: Sendable, Equatable {
+    public let session: UUID?
+    public let force: Bool
+}
+
 public nonisolated struct ChannelPaneVisibility: Sendable, Equatable {
     public let isHidden: Bool
     /// As `ChannelFocus`. Never nil to show one.
@@ -622,6 +670,18 @@ public nonisolated struct ChannelTabNew: Sendable, Equatable {
     /// What the user is asked when it isn't the requesting terminal's own new one.
     public var show: ChannelTerminalShow {
         ChannelTerminalShow(terminalIDs: [terminalID], mode: .control, placement: .tab, reason: reason, pane: pane)
+    }
+}
+
+/// A new terminal of the server that the requesting one started, for a Session of its own in the
+/// requesting Tab's Window. There is no way to name a folder, a Window or how the Session looks.
+public nonisolated struct ChannelSessionNew: Sendable, Equatable {
+    public let terminalID: String
+    /// As `ChannelTerminalShow.reason`.
+    public let reason: String?
+
+    public var show: ChannelTerminalShow {
+        ChannelTerminalShow(terminalIDs: [terminalID], mode: .control, placement: .tab, reason: reason)
     }
 }
 
@@ -676,9 +736,15 @@ public nonisolated struct ValidatedChannelRequest: Sendable, Equatable {
         func foreign(session given: UUID?) -> String? { given == nil || given == session ? nil : "session" }
         func foreign(tab given: UUID?) -> String? { given.map(tabs.contains) ?? true ? nil : "tab" }
         switch action {
-        case .hello, .id, .projectList, .projectOpen, .backgroundList, .reminderCancel, .terminalShow, .tabNew, .paneClose, .paneSplit,
-             .focus(.pane), .focus(.tab), .paneVisibility:
+        case .hello, .id, .projectList, .projectOpen, .backgroundList, .reminderCancel, .terminalShow, .tabNew, .sessionNew, .paneClose, .paneSplit,
+             .focus(.pane), .focus(.tab), .paneVisibility, .bellJump, .tabClose:
             return nil
+        case .bellList(let list):
+            return foreign(session: list.session)
+        case .bellClear(let clear):
+            return foreign(session: clear.session) ?? foreign(tab: clear.tab)
+        case .sessionClose(let close):
+            return foreign(session: close.session)
         case .list(let target), .sessionInfo(let target), .reminderList(let target):
             return foreign(session: target.session)
         case .projectCreate(let project):

@@ -394,8 +394,13 @@ nonisolated final class FakeBelfryStream: BelfryStreaming, @unchecked Sendable {
         script.put(error.map { .fail($0) } ?? .finish)
     }
 
+    /// Nil: a send goes through at once. Otherwise it waits for what a test puts here; false fails it.
+    /// Set it before anything is sent.
+    var sendResults: AsyncMailbox<Bool>?
+
     func send(_ frame: StreamFrame) async throws {
         sent.put(frame)
+        if let sendResults, await sendResults.next() != true { throw URLError(.networkConnectionLost) }
     }
 
     func close() {

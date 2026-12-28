@@ -313,6 +313,8 @@ public final class AppStateStore {
     @ObservationIgnored var recentProgramProjectSaves: [String: [Duration]] = [:]
     /// The ones that moved the focus.
     @ObservationIgnored var recentProgramFocuses: [String: [Duration]] = [:]
+    /// By row: the pin of the server whose request wrote it. Not saved: after a relaunch the text of such a row isn't told.
+    @ObservationIgnored var programBellPins: [UUID: String] = [:]
     /// What in the key window gets the keys. Test seam.
     @ObservationIgnored var keyboardHolder: @MainActor (NSWindow) -> KeyboardHolder = AppStateStore.keyboardHolder(in:)
     /// The latest Project rename's tag upkeep on remote terminals; each waits for

@@ -90,6 +90,12 @@ nonisolated final class GatewayStreamHandle: Sendable {
         client.sendStreamFrame(frame, streamID: streamID)
     }
 
+    /// Whether every frame sent so far has been handed to the server's connection. Only for a
+    /// helper that says `confirmsSends`.
+    func flushed() async -> Bool {
+        do throws(GatewayCallError) { return try await client.call(.streamFlush(streamID: streamID)) == .done } catch { return false }
+    }
+
     /// Detaches; no `ended` event follows.
     func close() {
         client.closeStream(streamID)
@@ -390,6 +396,10 @@ nonisolated final class GatewayClient: @unchecked Sendable {
                     // It would close the connection of every Tab.
                     guard ack.takesRunCalls || !call.isRunCall else {
                         logger.notice("\(call.kind, privacy: .public) not sent: the helper is too old")
+                        continuation.resume(returning: .failure(.helperTooOld))
+                        return
+                    }
+                    if case .streamFlush = call, !ack.confirmsSends {
                         continuation.resume(returning: .failure(.helperTooOld))
                         return
                     }

@@ -1,6 +1,6 @@
 // RemotePaneReadTests.swift
 
-import BattyChannelCore
+@testable import BattyChannelCore
 import BattyXPCCore
 import Foundation
 import os
@@ -308,7 +308,7 @@ struct RemotePaneReadTests {
         #expect(try close(.init(.noClient)).exitCode == 3)
         #expect(try close(.init(result: .object([:]))).exitCode == 5)
         let tab = try close(RemotePaneFixture.closed(), verb: "tab")
-        #expect(tab.exitCode == 4 && tab.channel.sent.isEmpty)
+        #expect(tab.exitCode == 5 && tab.channel.actions == [.tabClose(ChannelTabClose(tab: Self.id, force: false))])
     }
 
     @Test func aFailedEndRemovesNothing() throws {
@@ -337,19 +337,18 @@ struct RemotePaneReadTests {
         }
     }
 
+    /// For what this terminal opened. `RemoteTabCloseTests` has the others.
     @Test func tabCloseIsTheSame() throws {
         for arguments in [[], ["--json"], ["--force", "--json"]] {
-            for terminal in [RemotePaneFixture.pane(), RemotePaneFixture.pane(.exited(0)), RemotePaneFixture.pane(parent: "someone")] {
+            for terminal in [RemotePaneFixture.pane(), RemotePaneFixture.pane(.exited(0))] {
                 let (pane, tab) = (try close(arguments, terminal), try close(arguments, terminal, verb: "tab"))
                 #expect(tab.exitCode == pane.exitCode && tab.output == pane.output && tab.reports == pane.reports)
                 #expect(tab.belfry.calls == pane.belfry.calls && tab.channel.actions == pane.channel.actions)
             }
         }
-        for verb in ["pane", "tab"] {
-            let own = try run(RemotePaneFixture(channel: RemotePaneFixture.closed()), [verb, "close", "--self"])
-            #expect(own.exitCode == 1 && own.belfry.calls.isEmpty && own.channel.sent.isEmpty)
-            #expect(own.reports.first?.contains("pass the id that `pane split` or `tab new` printed") == true)
-        }
+        let own = try run(RemotePaneFixture(channel: RemotePaneFixture.closed()), ["pane", "close", "--self"])
+        #expect(own.exitCode == 1 && own.belfry.calls.isEmpty && own.channel.sent.isEmpty)
+        #expect(own.reports.first?.contains("pass the id that `pane split` or `tab new` printed") == true)
         #expect(try run(RemotePaneFixture(), ["tab", "close", "--tab", "no id"]).reports == ["batty: invalid --tab id: no id"])
     }
 

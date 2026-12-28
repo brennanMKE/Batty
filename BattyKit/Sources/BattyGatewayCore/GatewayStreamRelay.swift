@@ -36,6 +36,7 @@ public nonisolated final class GatewayStreamRelay: @unchecked Sendable {
     private var pump: Task<Void, Never>?
     private var sendTail: Task<Void, Never>?
     private var closed = false
+    private var sendFailed = false
     /// Frames the app sent before the stream was opened.
     private var early: [StreamFrame] = []
     private let capabilityAsks: GatewayCapabilityAsks
@@ -175,16 +176,27 @@ public nonisolated final class GatewayStreamRelay: @unchecked Sendable {
         let previous = sendTail
         let watch = watch
         watch?.queued(bytes, typed: Self.isTyping(frame))
-        sendTail = Task { [streamID] in
+        sendTail = Task { [streamID, weak self] in
             await previous?.value
             do {
                 try await stream.send(frame)
             } catch {
                 // The receive side ends the stream when the socket is gone.
+                self?.noteSendFailed()
                 logger.notice("stream \(streamID, privacy: .public): a send failed: \(String(describing: type(of: error)), privacy: .public)")
             }
             watch?.written(bytes)
         }
+    }
+
+    private func noteSendFailed() { lock.withLock { sendFailed = true } }
+
+    /// Waits until the frames sent so far have been handed to the server's connection. False when
+    /// one of them wasn't, nothing was sent, or the stream has been closed, also while this waited.
+    func flushed() async -> Bool {
+        guard let tail = lock.withLock({ sendTail }) else { return false }
+        await tail.value
+        return lock.withLock { !closed && !sendFailed }
     }
 
     private static func isTyping(_ frame: StreamFrame) -> Bool {

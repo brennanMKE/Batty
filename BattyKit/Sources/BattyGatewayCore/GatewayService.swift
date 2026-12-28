@@ -347,7 +347,7 @@ public nonisolated final class GatewayService: @unchecked Sendable {
             }
             let key = currentKey().status
             logger.info("hello from \(hello.clientKind, privacy: .public); key ready=\(key.isReady, privacy: .public), provides tokens=\(hello.providesTokens, privacy: .public)")
-            send(.helloAck(GatewayHelloAck(protocolVersion: GatewayProtocolVersion.current, gatewayVersion: GatewayProtocolVersion.gatewayVersion, pid: pid, key: key, readsRawOutput: true, passesCreateIDs: true, takesRunCalls: true, passesStartIDs: true, passesInputNotTyped: true, passesRestartGuards: true)), to: client)
+            send(.helloAck(GatewayHelloAck(protocolVersion: GatewayProtocolVersion.current, gatewayVersion: GatewayProtocolVersion.gatewayVersion, pid: pid, key: key, readsRawOutput: true, passesCreateIDs: true, takesRunCalls: true, passesStartIDs: true, passesInputNotTyped: true, passesRestartGuards: true, confirmsSends: true)), to: client)
         case .request(let request) where client.greeted:
             switch request.call {
             case .networkChanged(let online):
@@ -373,6 +373,17 @@ public nonisolated final class GatewayService: @unchecked Sendable {
             case .signOut(let issuer, let audience):
                 tokenBroker.evict(GatewayAccountKey(issuer: issuer, audience: audience))
                 respond(request.id, .success(.done), to: client)
+            case .streamFlush(let streamID):
+                guard let stream = client.streams[streamID] else {
+                    return respond(request.id, .failure(.other("no such stream")), to: client)
+                }
+                let clientID = client.id
+                client.calls[request.id]?.cancel()
+                client.calls[request.id] = Task { [weak self] in
+                    let result: GatewayResult = await stream.flushed() ? .success(.done) : .failure(.other("the stream ended first"))
+                    guard let self else { return }
+                    queue.async { self.finish(clientID: clientID, requestID: request.id, result: result) }
+                }
             case .tailnetCandidates(let json, let port):
                 let servers = (try? currentStore().get())?.servers() ?? []
                 discovery.learnTailnet(statusJSON: json, servers: servers)

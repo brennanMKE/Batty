@@ -14,8 +14,8 @@ import Foundation
 extension AppStateStore {
     func prepareProgramChange(_ action: ChannelAction, requestID: UUID, at location: WindowRuntime.BellLocation) -> ProgramChangePreparation {
         switch action {
-        // `terminal.show` and `tab.new` change nothing here and have their own path, `showForProgram`.
-        case .hello, .id, .list, .sessionInfo, .notify, .projectList, .backgroundList, .reminderList, .terminalShow, .tabNew, .paneClose:
+        // `terminal.show`, `tab.new` and `session.new` change nothing here and have their own path, `showForProgram`.
+        case .hello, .id, .list, .sessionInfo, .notify, .projectList, .backgroundList, .reminderList, .terminalShow, .tabNew, .sessionNew, .paneClose, .bellList:
             .unsupported
         case .paneSplit(let split):
             prepareProgramView(split, at: location)
@@ -23,6 +23,14 @@ extension AppStateStore {
             prepareProgramFocus(focus, at: location)
         case .paneVisibility(let change):
             prepareProgramPaneVisibility(change, at: location)
+        case .bellClear(let clear):
+            prepareProgramBellClear(clear, at: location)
+        case .bellJump:
+            prepareProgramBellJump(at: location)
+        case .tabClose(let close):
+            prepareProgramTabClose(close, at: location)
+        case .sessionClose(let close):
+            prepareProgramSessionClose(close, at: location)
         case .projectCreate(let project):
             prepareProjectCreate(project, at: location)
         case .projectEdit(let edit):

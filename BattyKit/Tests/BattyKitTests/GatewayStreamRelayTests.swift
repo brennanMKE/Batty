@@ -59,6 +59,41 @@ nonisolated struct GatewayStreamRelayTests {
         harness.client.stop()
     }
 
+    /// A close right after the answer would drop what still waits there (#1339).
+    @Test func aFlushWaitsForWhatWasSentBefore() async throws {
+        let harness = try RelayHarness()
+        try await harness.connect()
+        let attached = try await attach(harness)
+        let results = AsyncMailbox<Bool>()
+        attached.opened.stream.sendResults = results
+        attached.handle.send(.input(Data("answer".utf8)))
+        #expect(await attached.opened.stream.sent.next() == .input(Data("answer".utf8)))
+        let answers = AsyncMailbox<Bool>()
+        let flush = Task { answers.put(await attached.handle.flushed()) }
+        // A call after the flush was asked for proves that nothing else holds the gateway.
+        _ = try await harness.call(.info(RelayHarness.target)).get()
+        #expect(answers.buffered.isEmpty)
+        results.put(true)
+        #expect(await answers.next() == true)
+        await flush.value
+
+        attached.handle.send(.input(Data("lost".utf8)))
+        results.put(false)
+        #expect(await attached.handle.flushed() == false)
+        harness.client.stop()
+    }
+
+    @Test func aFlushOfAClosedStreamConfirmsNothing() async throws {
+        let harness = try RelayHarness()
+        try await harness.connect()
+        let attached = try await attach(harness)
+        attached.handle.send(.input(Data("answer".utf8)))
+        #expect(await attached.handle.flushed())
+        attached.handle.close()
+        #expect(await attached.handle.flushed() == false)
+        harness.client.stop()
+    }
+
     @Test func appCloseClosesTheBelfryStreamWithoutTerminate() async throws {
         let harness = try RelayHarness()
         try await harness.connect()
@@ -297,6 +332,21 @@ nonisolated struct GatewayStreamRelayTests {
             stream.close()
             return ended
         }
+    }
+
+    /// A send that was on its way when the stream closed can still go through.
+    @Test func aStreamThatClosedConfirmsNothing() async throws {
+        let moved = try MovedAway()
+        let stream = moved.open()
+        let opened = try #require(await moved.lan.openedStreams.next()).stream
+        #expect(await stream.flushed() == false, "nothing was sent")
+        let results = AsyncMailbox<Bool>()
+        opened.sendResults = results
+        stream.send(StreamFrame.input(Data("answer".utf8)).encoded())
+        #expect(await opened.sent.next() == .input(Data("answer".utf8)))
+        stream.close()
+        results.put(true)
+        #expect(await stream.flushed() == false)
     }
 
     @Test func aFailedStreamLooksForTheServerAtEveryAddress() async throws {
