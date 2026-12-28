@@ -239,6 +239,14 @@ public nonisolated struct ChannelMuteEdit: Codable, Sendable, Equatable {
     }
 }
 
+/// `pane.close`. `closed` is false when there is no Tab that the requesting terminal opened for the
+/// one it named, whatever the reason.
+public nonisolated struct ChannelPaneClosed: Codable, Sendable, Equatable {
+    public let closed: Bool
+
+    public init(closed: Bool) { self.closed = closed }
+}
+
 /// `terminal.show` and `tab.new`: what became of each terminal, in the order of the request.
 public nonisolated struct ChannelTerminalsShown: Codable, Sendable, Equatable {
     public struct Terminal: Codable, Sendable, Equatable {

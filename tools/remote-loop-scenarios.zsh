@@ -574,8 +574,11 @@ print(*(tabs.get(os.environ[one]) or "-" for one in ("FRONT", "BACK")))' "$D/dur
   inside front-waited "$dir" pane wait --tab "$front" --timeout 60 --json
   [[ -z "$back" ]] || inside back-waited "$dir" pane wait --tab "$back" --timeout 60 --json
   record after list --json
+  if [[ -n "$back" ]]; then
+    inside closed "$dir" tab close --tab "$back" --json
+    record left list --json
+  fi
   [[ "$front_tab" == - ]] || record close-front tab close --tab "$front_tab" --json
-  [[ "$back_tab" == - ]] || record close-back tab close --tab "$back_tab" --json
   record terminated-front remote terminate "$front" --json
   [[ -z "$back" ]] || record terminated-back remote terminate "$back" --json
   drop_terminal
@@ -2191,7 +2194,9 @@ print(next((t.get("openTabID") or "" for t in json.load(open(sys.argv[1]))["term
     inside output-ended "$dir" pane output --pane "$split" --json
     # As locally, the Pane of a command that has ended stays with its output.
     record after list --json
-    [[ -z "$split_tab" ]] || record close-split tab close --tab "$split_tab" --json
+    # Until the program that opened it closes it.
+    inside closed "$dir" pane close --pane "$split" --json
+    record left list --json
     record terminated-split remote terminate "$split" --json
     drop_terminal ;;
   split-wait) split_wait ;;

@@ -249,7 +249,7 @@ nonisolated enum RemoteChannelClient {
         let instead = without.map { " \($0)" } ?? ""
         let changes = verb.kind != .tell
         let maybe = verb == .notify ? " \(UnansweredText.notificationMayHaveBeenShown)"
-            : changes ? " \(UnansweredText.mayHaveBeenDone)" : ""
+            : changes || verb == .paneClose ? " \(UnansweredText.mayHaveBeenDone)" : ""
         switch outcome {
         case .answer:
             return unreadable(verb)

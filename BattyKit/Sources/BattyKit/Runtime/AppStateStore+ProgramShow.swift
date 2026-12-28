@@ -9,6 +9,7 @@ import OSLog
 nonisolated private let logger = Logger(subsystem: Logging.subsystem, category: "AppStateStore+ProgramShow")
 
 /// `terminal.show` and `tab.new`: a program in a remote terminal asks to show other terminals of the same server.
+/// `pane.close` closes again what `pane split` or `tab new` opened for it.
 /// The program names only ids; what the question says about each terminal comes from the server,
 /// asked once for all of them when the request arrives and again on Allow.
 extension AppStateStore {
@@ -62,14 +63,19 @@ extension AppStateStore {
     private func isOwnNewTerminal(_ found: RemoteTerminalLookup.Found, asking: TabRuntime, access: ShownAccess) -> Bool {
         let terminal = found.terminal
         guard let askingID = asking.remote?.terminalID, let pin = asking.remote?.server.pin else { return false }
-        return terminal.parent == askingID
-            && terminal.labels[ChannelPane.label] != nil
+        return Self.opener(of: terminal, asking: asking) == askingID
             && terminal.state == .running
             && terminal.controller == nil && terminal.controlledBy == nil
             && terminal.lastControlledAt == nil && terminal.lastControlledBy == nil
             // The creator is this Mac, which may control it.
             && access == .type
             && remoteSignInNeeded(pin: pin) == nil
+    }
+
+    /// The requesting terminal, if it started this one with `pane split` or `tab new`, by the server's list.
+    private static func opener(of terminal: TerminalInfo, asking: TabRuntime) -> String? {
+        guard let askingID = asking.remote?.terminalID, terminal.parent == askingID, terminal.labels[ChannelPane.label] != nil else { return nil }
+        return askingID
     }
 
     /// Belfry lets a terminal's programs start fewer (3 at once, 6 a minute). This holds also for
@@ -95,6 +101,7 @@ extension AppStateStore {
         spec.knownDescription = terminal.description
         spec.knownFolder = terminal.workingDirectory
         spec.holdsAfterExit = terminal.labels[ChannelPane.label] == ChannelPane.Kind.command.rawValue
+        spec.openedFor = Self.opener(of: terminal, asking: location.tab)
         spec = stampingRemoteControl(spec)
         let (pane, tab): (PaneRuntime, TabRuntime)
         switch place {
@@ -115,6 +122,25 @@ extension AppStateStore {
         logger.notice("program terminal: tab=\(location.tab.id, privacy: .public) opened tab=\(tab.id, privacy: .public)")
         return ProgramShowPlan.outcome([.init(terminalID: terminal.id, item: .shown(
             .init(tabID: tab.id, paneID: pane.id, role: .controller, isNew: true)))])
+    }
+
+    /// Closes the Tab that shows the terminal, if the requesting Tab's terminal opened it, as a local
+    /// `tab close --force` does; its Pane and Session go when they are empty. This Mac's own record
+    /// decides, and the request only names the terminal. It looks in all windows, since the user may
+    /// have moved the Tab. False for anything else, without saying what it is. It ends no terminal.
+    /// Event-origin only.
+    func closeProgramTerminal(_ terminalID: String, openedBy asking: TabRuntime) -> Bool {
+        guard let askingID = asking.remote?.terminalID, let pin = asking.remote?.server.pin,
+              let tab = remoteTabs().first(where: {
+                  $0.openedFor == askingID && $0.remote?.terminalID == terminalID && $0.remote?.server.pin == pin
+              })
+        else { return false }
+        // `batty` has ended its terminal by now, so Reconnect Last Remote Terminal has nothing to offer.
+        remoteTabsClosingUnrecorded.insert(tab.id)
+        defer { remoteTabsClosingUnrecorded.remove(tab.id) }
+        guard case .closed = closeTabForXPC(id: tab.id, force: true) else { return false }
+        logger.notice("program terminal: tab=\(asking.id, privacy: .public) closed tab=\(tab.id, privacy: .public)")
+        return true
     }
 
     /// Asks the server, unless it was `found` already, then the user. The Tab's place for a request is taken before the lookup, so
@@ -326,6 +352,7 @@ extension AppStateStore {
             spec.isAgreedToControl = said.types
             spec.movesControlHere = access == .typeMovingControl
             spec.knownDescription = found.terminal.description
+            spec.openedFor = Self.opener(of: found.terminal, asking: location.tab)
             specs.append((index, spec))
         }
         if !specs.isEmpty {

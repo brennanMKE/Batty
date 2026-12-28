@@ -25,5 +25,9 @@ extension PaneSplitCommand: RemotePaneCommand {
 }
 
 extension PaneCloseCommand: RemotePaneCommand {
-    nonisolated func run(in remote: RemotePane) throws { try remote.close(pane: pane, isSelf: self.`self`, force: force, json: json) }
+    nonisolated func run(in remote: RemotePane) throws { try remote.close(pane: pane, tab: nil, isSelf: self.`self`, force: force, json: json) }
+}
+
+extension TabCloseCommand: RemotePaneCommand {
+    nonisolated func run(in remote: RemotePane) throws { try remote.close(pane: nil, tab: tab, isSelf: self.`self`, force: force, json: json) }
 }

@@ -376,8 +376,8 @@ struct PaneCloseCommand: ParsableCommand {
         (-c, --wait) is refused (exit 4) unless --force; a command typed in \
         the shell isn't detected and closes without asking. Run on the Mac \
         that shows them, it never ends remote terminals: they keep running. \
-        Run in a remote terminal, it ends the terminal of a pane that `pane \
-        split` opened there. The app's last pane is refused even with \
+        Run in a remote terminal, it closes a pane that `pane split` opened \
+        there and ends its terminal; tabs the user added to it stay. The app's last pane is refused even with \
         --force. Prints nothing unless --json.
         """
     )

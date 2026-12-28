@@ -15,7 +15,7 @@ extension AppStateStore {
     func prepareProgramChange(_ action: ChannelAction, at location: WindowRuntime.BellLocation) -> ProgramChangePreparation {
         switch action {
         // `terminal.show` and `tab.new` change nothing here and have their own path, `askToShow`.
-        case .hello, .id, .list, .sessionInfo, .notify, .backgroundList, .reminderList, .terminalShow, .tabNew:
+        case .hello, .id, .list, .sessionInfo, .notify, .backgroundList, .reminderList, .terminalShow, .tabNew, .paneClose:
             .unsupported
         case .projectCreate(let project):
             prepareProjectCreate(project, at: location)

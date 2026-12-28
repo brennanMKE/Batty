@@ -886,6 +886,11 @@ host's `!` shell escape. When the user is done, close the Pane by its id:
 batty pane close --pane "$pane_id"
 ```
 
+This works in a remote terminal too, for a Pane that `pane split` opened there
+(`tab close --tab` for a Tab): it ends the terminal and closes its Tab on the
+user's Mac. Exit `0` with a line on stderr means that the Pane stays, for
+example because Batty on that Mac is older than 1.6.11; the user closes it.
+
 ## Failure handling
 
 | Exit | Meaning | Agent response |

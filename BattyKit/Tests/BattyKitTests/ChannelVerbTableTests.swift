@@ -20,8 +20,9 @@ struct ChannelVerbTableTests {
             let known = try #require(parameters(verb.commandPath))
             // `terminal show` names these as `remote attach` does.
             let fields = verb.fields.map(\.name).map { verb == .terminalShow ? ["mode": "observe", "placement": "split"][$0] ?? $0 : $0 }
-            // `tab new` makes the terminal that it names, and the reason.
-            #expect(fields.filter { !known.contains($0) } == (verb == .tabNew ? ["ids", "reason"] : []), "\(verb)")
+            // `tab new` makes the terminal that it names, and the reason; `pane close` calls it `pane`.
+            let own: [ChannelVerb: [String]] = [.tabNew: ["ids", "reason"], .paneClose: ["ids"]]
+            #expect(fields.filter { !known.contains($0) } == own[verb] ?? [], "\(verb)")
         }
     }
 
@@ -41,6 +42,7 @@ struct ChannelVerbTableTests {
     @Test func onlyOtherTerminalsAsk() {
         func verbs(_ kind: ChannelVerb.Kind) -> [ChannelVerb] { ChannelVerb.allCases.filter { $0.kind == kind } }
         #expect(verbs(.change).isEmpty)
+        #expect(verbs(.tell) == [.hello, .id, .list, .sessionInfo, .notify, .backgroundList, .reminderList, .paneClose])
         #expect(verbs(.show) == [.terminalShow, .tabNew])
         #expect(verbs(.edit) == [.projectCreate, .projectEdit, .sessionRename, .sessionSet, .tabRename, .backgroundApply, .sessionRemind, .reminderCancel, .sessionMute, .sessionUnmute])
         #expect(ChannelHello(handled: ChannelVerb.allCases).verbs.filter(\.asks).map(\.verb) == ["terminal.show", "tab.new"])

@@ -1001,7 +1001,10 @@ def split(s):
     s.check("ended-with", [ended_.get("state"), ended_.get("exitCode")], ["exited", 7])
     pane_output(s, "output-ended", ids.get("split"), "exited", 7, ["loop-started", "loop-ended"])
     s.check("pane-stays", tab_ids(after), tab_ids(during))
-    s.reply("close-split")
+    closed = inside(s, "closed")
+    s.check("closed", [closed.get(k) for k in ("ended", "closed", "closedTabIDs")], [False, True, [ids.get("split")]])
+    left = s.reply("left")
+    s.check("pane-gone", [tab_ids(left), [pane.get("id") for pane in panes(left)]], [tab_ids(before), [pane.get("id") for pane in panes(before)]])
     s.reply("terminated-split")
     s.reply("terminated")
 
@@ -1056,7 +1059,10 @@ def tab_new(s):
         waited = inside(s, stem, 9)
         s.check(f"{stem}-for", [waited.get("waitResult"), waited.get("exitCode")], ["exited", code])
     s.check("tabs-stay", tab_ids(after), tab_ids(during))
-    for stem in ("close-front", "close-back", "terminated-front", "terminated-back", "terminated"):
+    closed = inside(s, "closed")
+    s.check("closed", [closed.get(k) for k in ("ended", "closed", "closedTabIDs")], [False, True, [ids.get("back")]])
+    s.check("tab-gone", tab_ids(s.reply("left")), sorted([*tab_ids(before), new[0]]))
+    for stem in ("close-front", "terminated-front", "terminated-back", "terminated"):
         s.reply(stem)
 
 

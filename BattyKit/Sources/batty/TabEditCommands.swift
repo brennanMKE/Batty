@@ -67,8 +67,10 @@ struct TabCloseCommand: ParsableCommand {
         Closing a pane's last tab closes the pane, and closing a session's \
         last tab closes the session. A tab running a command Batty started \
         (-c, --wait) is refused (exit 4) unless --force; a command typed in \
-        the shell isn't detected and closes without asking. A remote \
-        terminal is never ended: it keeps running. The app's last \
+        the shell isn't detected and closes without asking. Run on the Mac \
+        that shows them, it never ends a remote terminal: it keeps running. \
+        Run in a remote terminal, it closes a tab that `tab new` or `pane \
+        split` opened there and ends its terminal. The app's last \
         tab is refused too, even with --force. Refusals and \
         an unknown tab id exit 4. Closing deletes the tab's Bell Feed rows \
         (removedBellCount in --json). Prints nothing unless --json. Takes --tab \

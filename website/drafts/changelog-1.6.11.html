@@ -20,6 +20,11 @@
                 <code>--command</code>, <code>--cwd</code>, <code>--background</code>, <code>--wait</code>,
                 <code>--timeout</code> and <code>--notify</code> work. It needs Batty 1.6.11 on the server and on your
                 Mac. (#0986)</li>
+                <li><strong><code>batty pane close</code> in a remote terminal closes the Pane too.</strong> Until now it only
+                ended the command, and the Pane stayed until you closed it. <code>batty tab close</code> works there as well.
+                Both close only what <code>batty pane split</code> or <code>batty tab new</code> opened from the same
+                terminal, and Tabs you added to that Pane stay. It needs Batty 1.6.11 on the server and on your Mac; a Pane
+                that an older Batty opened stays. (#0986)</li>
                 <li><strong><code>batty pane output</code> works in a remote terminal.</strong> An agent can read the last
                 lines of a Pane or Tab that it opened there, also after the command has ended, as in a local terminal. Any
                 other terminal is refused. It needs Batty 1.6.11 on the server only. (#1339)</li>

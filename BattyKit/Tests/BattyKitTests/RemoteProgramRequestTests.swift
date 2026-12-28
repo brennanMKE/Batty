@@ -578,7 +578,7 @@ struct RemoteProgramRequestTests {
         let hello = try #require(try ask(.hello, store, tab).result(as: ChannelHello.self))
         #expect(hello.verbs.map(\.verb) == [
             "hello", "id", "list", "session.info", "notify", "project.create", "project.edit", "session.rename", "session.set", "tab.rename", "background.apply", "background.list",
-            "session.remind", "reminder.list", "reminder.cancel", "session.mute", "session.unmute", "terminal.show", "tab.new",
+            "session.remind", "reminder.list", "reminder.cancel", "session.mute", "session.unmute", "terminal.show", "tab.new", "pane.close",
         ])
         #expect(hello.verbs.filter(\.asks).map(\.verb) == ["terminal.show", "tab.new"])
         for verb in ChannelVerb.allCases {
@@ -675,8 +675,8 @@ struct RemoteProgramRequestTests {
         #expect(answer.result == nil)
     }
 
-    /// `notify` is the one of them that is meant to write: `RemoteProgramNotifyTests`.
-    @Test(arguments: AppStateStore.programRequestVerbs.filter { $0.kind == .tell && $0 != .notify })
+    /// These two are meant to write: `RemoteProgramNotifyTests`, `ProgramCloseTests`.
+    @Test(arguments: AppStateStore.programRequestVerbs.filter { $0.kind == .tell && $0 != .notify && $0 != .paneClose })
     func answeringWritesNoObservedState(_ verb: ChannelVerb) throws {
         let tab = remoteTab()
         let mine = session([PaneRuntime(tabs: [localTab(), tab]), viewPane()])

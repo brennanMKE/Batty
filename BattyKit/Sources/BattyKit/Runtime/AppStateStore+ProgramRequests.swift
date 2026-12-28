@@ -34,7 +34,7 @@ extension AppStateStore {
     nonisolated static let programRequestVerbs: [ChannelVerb] = [
         .hello, .id, .list, .sessionInfo, .notify, .projectCreate, .projectEdit, .sessionRename, .sessionSet, .tabRename,
         .backgroundApply, .backgroundList, .sessionRemind, .reminderList, .reminderCancel,
-        .sessionMute, .sessionUnmute, .terminalShow, .tabNew,
+        .sessionMute, .sessionUnmute, .terminalShow, .tabNew, .paneClose,
     ]
 
     /// Given for every Session name that the user or a Project didn't set.
@@ -42,7 +42,7 @@ extension AppStateStore {
 
     /// The encoded answer to a request that arrived on `tabID`'s stream, or nil when nothing may
     /// be sent. A verb that changes or shows something is `unsupported` here; those go through
-    /// `receiveProgramRequest`. Only `notify` writes observed state, so call it from an event. The target never
+    /// `receiveProgramRequest`. Only `notify` and `pane.close` write observed state, so call it from an event. The target never
     /// comes from the selection or focus.
     func answerProgramRequest(
         _ request: Result<ValidatedChannelRequest, ChannelRefusal>,
@@ -325,6 +325,8 @@ extension AppStateStore {
                 tabID: notify.tab ?? location.tab.id, title: notify.title, body: notify.body, playSound: notify.sound)
             else { return answer(.failed) }
             result = try? ChannelJSON(encoding: reply)
+        case .paneClose(let terminalID):
+            result = try? ChannelJSON(encoding: ChannelPaneClosed(closed: closeProgramTerminal(terminalID, openedBy: location.tab)))
         case .projectCreate, .projectEdit, .sessionRename, .sessionSet, .tabRename, .backgroundApply, .sessionRemind, .reminderCancel,
              .sessionMute, .terminalShow, .tabNew:
             return answer(.unsupported)

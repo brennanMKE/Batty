@@ -2031,6 +2031,7 @@ public final class AppStateStore {
                 spec.isAgreed = stored.remote?.agreed == true
                 spec.isAgreedToControl = stored.remote?.agreedToControl == true
                 spec.holdsAfterExit = stored.remote?.holdsAfterExit == true
+                spec.openedFor = stored.remote?.openedFor
                 let tab = TabRuntime(id: stored.id, titleOverride: stored.titleOverride, sessionThemeOverride: theme, remote: spec)
                 tab.runSlot = runMember?.slot
                 tab.isAddedToRun = runMember?.added == true

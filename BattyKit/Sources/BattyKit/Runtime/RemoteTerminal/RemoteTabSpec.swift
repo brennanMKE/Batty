@@ -39,6 +39,9 @@ public struct RemoteTabSpec {
     /// The terminal runs one command (`pane split --command`), so the Tab keeps its last output
     /// when that ends, as a local one does.
     var holdsAfterExit: Bool = false
+    /// The terminal, on the same server, whose program opened this Tab with `pane split` or `tab new`, by the server's list.
+    /// Only that one may have it closed. Nil for every other Tab.
+    var openedFor: String? = nil
     /// For a terminal of a running Project: the user asked only to watch it.
     var watchesRunMember: Bool = false
     /// For a terminal of a running Project: the role that the Tab had when the

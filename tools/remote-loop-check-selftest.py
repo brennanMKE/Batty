@@ -321,7 +321,8 @@ def asking():
             "output-ended.json": printed("S9", "loop-started", "loop-ended", exitCode=7),
             "running.json": ran({"paneID": "S9", "state": "running"}), "still-runs.json": no("running", 4), "not-its-own.json": no("notFound", 4), "unknown.json": no("notFound", 4),
             "waited.json": ran({"paneID": "S9", "waitResult": "exited", "exitCode": 7}, 9), "ended.json": ran({"paneID": "S9", "state": "exited", "exitCode": 7}),
-            "close-split.json": {"tabID": "T4"}, "terminated-split.json": {"closedTabID": None}, "terminated.json": {"closedTabID": None}},
+            "closed.json": ran({"paneID": "S9", "ended": False, "closed": True, "closedTabIDs": ["S9"]}), "left.json": tree(["T0", "T1"]),
+            "terminated-split.json": {"closedTabID": None}, "terminated.json": {"closedTabID": None}},
         "split-wait": {
             "open.json": opened, "ids.json": {"terminal": "r1", "tab": "T1", "split": "S9", "splitTab": "T4", "late": "S8", "lateTab": "T5"},
             "timed-out.json": ran({**SPLIT_ID, "paneID": "S8", "waitResult": "timedOut"}, 10), "running.json": ran({"paneID": "S8", "state": "running"}),
@@ -337,7 +338,8 @@ def asking():
             "before.json": tree(["T0", "T1"]), "selected.json": tree(["T0", "T1", "T4"]), "during.json": tree(["T0", "T1", "T4", "T5"], "T4"),
             "after.json": tree(["T0", "T1", "T4", "T5"], "T4"), "bells.json": {"entries": [{"id": "B0", "tabID": "T0"}]},
             "front-waited.json": ran({"waitResult": "exited", "exitCode": 5}, 9), "back-waited.json": ran({"waitResult": "exited", "exitCode": 6}, 9),
-            "close-front.json": {"tabID": "T4"}, "close-back.json": {"tabID": "T5"},
+            "closed.json": ran({"paneID": "S9", "ended": False, "closed": True, "closedTabIDs": ["S9"]}), "left.json": tree(["T0", "T1", "T4"]),
+            "close-front.json": {"tabID": "T4"},
             "terminated-front.json": {"closedTabID": None}, "terminated-back.json": {"closedTabID": None}, "terminated.json": {"closedTabID": None}},
         "show-unanswered": {
             **shows, "question-sent.json": on_belfry(sent), "question.json": no("waiting", 12, 100.3), "question-server.json": on_belfry(DONE), "third.json": BUSY},
@@ -1173,6 +1175,10 @@ expect("the gate's line in the output", change("split/output-running.json", prin
 expect("output that ended with the command", change("split/output-ended.json", no("notFound", 4)), 1, "split/output-ended-exit-code: expected 0, got 4")
 expect("output without the last line", change("split/output-ended.json", printed("S9", "loop-started", exitCode=7)), 1, "split/output-ended-says")
 expect("the output of a terminal that isn't its own", change("split/output-not-its-own.json", printed("r1", "secret")), 1, "split/output-not-its-own-exit-code: expected 4, got 0")
+expect("a Pane that only the user can close", change("split/closed.json", ran({"ended": False, "closed": False})), 1, "split/closed")
+expect("a Pane that stays after its close", change("split/left.json", split_tree()), 1, "split/pane-gone")
+expect("a close that takes the asking Tab too", change("split/left.json", tree(["T0"])), 1, "split/pane-gone")
+expect("a close that is refused", change("split/closed.json", no("notFound", 4)), 1, "split/closed-exit-code: expected 0, got 4")
 SW = "split-wait"
 expect("another Pane's output", change(f"{SW}/output-running.json", printed("S9", "loop-bell-started")), 1, f"{SW}/output-running-says")
 expect("output that lost the exit code", change(f"{SW}/output-ended.json", printed("S8", "loop-late-started", "loop-late-ended")), 1, f"{SW}/output-ended-says")
@@ -1205,6 +1211,9 @@ expect("a question for a Tab", change(f"{TN}/bells.json", {"entries": [{"id": "B
 expect("the other Tab's exit code", change(f"{TN}/back-waited.json", ran({"waitResult": "exited", "exitCode": 5}, 9)), 1, f"{TN}/back-waited-for")
 expect("a wait for a Tab that isn't found", change(f"{TN}/front-waited.json", no("notFound", 4)), 1, f"{TN}/front-waited-exit-code: expected 9, got 4")
 expect("a Tab that went with its command", change(f"{TN}/after.json", tree(["T0", "T1", "T4"])), 1, f"{TN}/tabs-stay")
+expect("a Tab that only the user can close", change(f"{TN}/closed.json", ran({"ended": False, "closed": False})), 1, f"{TN}/closed")
+expect("a Tab that stays after its close", change(f"{TN}/left.json", tree(["T0", "T1", "T4", "T5"], "T4")), 1, f"{TN}/tab-gone")
+expect("a close that takes the other new Tab too", change(f"{TN}/left.json", tree(["T0", "T1"])), 1, f"{TN}/tab-gone")
 expect("a terminal that doesn't exist, shown", change("show-ask/unknown.json", good()["show-ask/itself.json"]), 1, "show-ask/unknown-exit-code: expected 4, got 0")
 expect("no word on how to make it seen", change("show-ask/unknown.json", no("failed", 4, message=UNKNOWN.split(". ")[0])), 1, "show-ask/unknown-hint")
 expect("asked about the terminal itself", change("show-ask/itself.json", no("waiting", 12, 100)), 1, "show-ask/itself-exit-code: expected 0, got 12")

@@ -11,6 +11,7 @@ nonisolated enum MCPRemoteTools {
         "pane split": ["pane", "view", "unique", "pid", "path", "server", "predicate", "level"],
         "tab new": ["pane"],
         "pane close": ["self"],
+        "tab close": ["self"],
         "project create": project,
         "project edit": project.union(["no-path", "no-remote"]),
         "background apply": ["pane", "background-id", "background-digest", "background-file"],
@@ -26,13 +27,14 @@ nonisolated enum MCPRemoteTools {
         "pane split": "Beside this terminal, in the Batty the user is looking at. The command runs on this server; `wait` or `pane_wait` returns its exit status.",
         "tab new": "The last Tab of this terminal's Pane. `command`, `cwd`, `wait` and `timeout` work as in `pane_split`.",
         "pane output": "Only what this terminal opened. Not for full-screen programs.",
-        "pane close": "Only what `pane_split` or `tab_new` opened from this terminal. The user closes the Pane of an ended command.",
+        "pane close": "Only what `pane_split` or `tab_new` opened from this terminal. Tabs the user added stay.",
+        "tab close": "Works as `pane_close`, `force` too.",
         "project create": "Always pass from-session. symbol/color for a named choice (green, hammer); symbol-name/color-hex for anything else, such as the folder's accent. Saved at once.",
         "project edit": "Only the Project of this terminal's Session. Fields not given keep their values; from-session replaces the layout. Saved at once.",
     ]
 
     /// By verb and schema key. `project_edit` refers to `project_create` for these, and
-    /// `tab_new`'s note to `pane_split`, so its own are left out.
+    /// `tab_new`'s note to `pane_split` and `tab_close`'s to `pane_close`, so their own are left out.
     static let descriptions = [
         "pane split": [
             "command": "Run this instead of a shell, via your login shell; the pane stays open after it exits. One line; for several commands, run a script.",
@@ -42,6 +44,7 @@ nonisolated enum MCPRemoteTools {
         ],
         "tab new": ["command": "", "cwd": "", "wait": "", "timeout": ""],
         "pane close": ["force": "End a command that still runs, instead of refusing."],
+        "tab close": ["tab": "The id `tab_new` or `pane_split` returned.", "force": ""],
         "project create": [
             "remote": "This server's name.",
             "remote-root": "The Project's folder on this server: ~/… or absolute. From a Session all on it, defaults to its folder.",

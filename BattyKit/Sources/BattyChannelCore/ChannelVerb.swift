@@ -25,9 +25,10 @@ public nonisolated enum ChannelVerb: String, CaseIterable, Sendable {
     case sessionUnmute = "session.unmute"
     case terminalShow = "terminal.show"
     case tabNew = "tab.new"
+    case paneClose = "pane.close"
 
     public enum Kind: Sendable, Equatable {
-        /// Tells or notifies; done without asking.
+        /// Tells or notifies, or closes a Tab that the asking terminal opened; done without asking.
         case tell
         /// Changes the asking terminal's own Session on this Mac or its Project, or saves it as one,
         /// as a local `batty` does; done without asking.
@@ -40,7 +41,7 @@ public nonisolated enum ChannelVerb: String, CaseIterable, Sendable {
 
     public var kind: Kind {
         switch self {
-        case .hello, .id, .list, .sessionInfo, .notify, .backgroundList, .reminderList: .tell
+        case .hello, .id, .list, .sessionInfo, .notify, .backgroundList, .reminderList, .paneClose: .tell
         case .sessionRename, .sessionSet, .tabRename, .backgroundApply, .sessionRemind, .reminderCancel,
              .sessionMute, .sessionUnmute, .projectCreate, .projectEdit: .edit
         case .terminalShow, .tabNew: .show
@@ -137,6 +138,8 @@ public nonisolated enum ChannelVerb: String, CaseIterable, Sendable {
                 ChannelField("background", .flag),
                 ChannelField("reason", .text(ChannelLimits.showReason)),
             ]
+        case .paneClose:
+            [ChannelField("ids", .terminalIDs(max: 1), required: true)]
         }
     }
 

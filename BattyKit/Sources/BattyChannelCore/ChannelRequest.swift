@@ -217,6 +217,9 @@ public nonisolated struct ChannelRequest: Sendable, Equatable {
             guard let terminalID = values["ids"]?.texts?.first else { throw .invalid("ids", id: id) }
             return .tabNew(ChannelTabNew(
                 terminalID: terminalID, isBackground: values["background"]?.flag ?? false, reason: values["reason"]?.text))
+        case .paneClose:
+            guard let terminalID = values["ids"]?.texts?.first else { throw .invalid("ids", id: id) }
+            return .paneClose(terminalID: terminalID)
         }
     }
 
@@ -380,6 +383,8 @@ public nonisolated enum ChannelAction: Sendable, Equatable {
     case sessionMute(ChannelSessionMute)
     case terminalShow(ChannelTerminalShow)
     case tabNew(ChannelTabNew)
+    /// The Tab that shows this terminal, which the requesting one opened.
+    case paneClose(terminalID: String)
 
     public var verb: ChannelVerb {
         switch self {
@@ -401,6 +406,7 @@ public nonisolated enum ChannelAction: Sendable, Equatable {
         case .sessionMute(let mute): mute.muted ? .sessionMute : .sessionUnmute
         case .terminalShow: .terminalShow
         case .tabNew: .tabNew
+        case .paneClose: .paneClose
         }
     }
 }
@@ -564,12 +570,12 @@ public nonisolated struct ValidatedChannelRequest: Sendable, Equatable {
     /// The first id argument that isn't the requesting terminal's Session or one of the Tabs it
     /// may see, or nil. Call it before acting: validation proves only that an id is a UUID. An
     /// id that doesn't exist and one of another Session give the same answer. A Reminder's id is
-    /// checked where the Reminders are.
+    /// checked where the Reminders are, and the one of `pane.close` where the Tabs are.
     public func foreignField(session: UUID, tabs: Set<UUID>) -> String? {
         func foreign(session given: UUID?) -> String? { given == nil || given == session ? nil : "session" }
         func foreign(tab given: UUID?) -> String? { given.map(tabs.contains) ?? true ? nil : "tab" }
         switch action {
-        case .hello, .id, .backgroundList, .reminderCancel, .terminalShow, .tabNew:
+        case .hello, .id, .backgroundList, .reminderCancel, .terminalShow, .tabNew, .paneClose:
             return nil
         case .list(let target), .sessionInfo(let target), .reminderList(let target):
             return foreign(session: target.session)

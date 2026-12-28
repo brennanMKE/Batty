@@ -3,6 +3,7 @@
 import BattyChannelCore
 import BattyXPCCore
 import Foundation
+import os
 import Testing
 @testable import batty
 
@@ -239,21 +240,103 @@ struct RemotePaneReadTests {
         #expect(try run(["state", "--pane", Self.id, "--tab", "cca00b3a4397"], RemotePaneFixture.pane()).exitCode == 4)
     }
 
-    @Test func closeRefusesARunningCommandWithoutForce() throws {
-        let refused = try run(["close", "--pane", Self.id], RemotePaneFixture.pane())
-        #expect(refused.exitCode == 4 && refused.belfry.ended.isEmpty)
-        let forced = try run(["close", "--pane", Self.id, "--force"], RemotePaneFixture.pane())
-        #expect(forced.exitCode == 0 && forced.belfry.ended == [Self.id])
-        #expect(forced.reports.first?.contains("its Pane or Tab stays in the user's window") == true)
+    // MARK: - pane close and tab close
+
+    private func close(
+        _ arguments: [String] = [], _ terminal: BelfryTerminal = RemotePaneFixture.pane(.exited(0)), verb: String = "pane",
+        channel: ScriptedChannelTransport = RemotePaneFixture.closed(), _ change: @Sendable (inout FakeBelfryClient.State) -> Void = { _ in }
+    ) throws -> RemotePaneFixture {
+        let fixture = RemotePaneFixture(channel: channel)
+        fixture.belfry.set {
+            $0.terminals = [.success([BelfryTerminal(id: "other"), terminal])]
+            change(&$0)
+        }
+        return try fixture.run([verb, "close", "--\(verb)", Self.id] + arguments)
     }
 
-    @Test func closeEndsAWaitingGateAndAShell() throws {
-        for terminal in [RemotePaneFixture.pane(controlled: false), RemotePaneFixture.pane(kind: .shell)] {
-            let f = try run(["close", "--pane", Self.id], terminal)
-            #expect(f.exitCode == 0 && f.belfry.ended == [Self.id] && f.reports.isEmpty)
+    @Test func closeRefusesARunningCommandWithoutForce() throws {
+        let refused = try close([], RemotePaneFixture.pane())
+        #expect(refused.exitCode == 4 && refused.belfry.ended.isEmpty && refused.channel.sent.isEmpty)
+        let forced = try close(["--force"], RemotePaneFixture.pane())
+        #expect(forced.exitCode == 0 && forced.belfry.ended == [Self.id])
+        #expect(forced.channel.actions == [.paneClose(terminalID: Self.id)])
+        #expect(forced.output.isEmpty && forced.reports.isEmpty)
+    }
+
+    /// Nothing runs on without its Pane: when Batty is asked, the terminal has ended.
+    @Test func closeEndsThenRemoves() throws {
+        let belfry = OSAllocatedUnfairLock<FakeBelfryClient?>(initialState: nil), endedBefore = OSAllocatedUnfairLock<[String]?>(initialState: nil)
+        let channel = ScriptedChannelTransport { body in
+            endedBefore.withLock { $0 = belfry.withLock { $0?.ended } }
+            guard let request = try? ChannelRequest.validate(body),
+                  let data = try? ChannelAnswer(id: request.id, status: .ok, result: .object(["closed": .bool(true)])).encoded() else { return .unreachable }
+            return .answer(data)
         }
-        let ended = try run(["close", "--pane", Self.id], RemotePaneFixture.pane(.exited(0)))
-        #expect(ended.exitCode == 0 && ended.belfry.ended.isEmpty)
-        #expect(try run(["close", "--self"], RemotePaneFixture.pane()).exitCode == 1)
+        let fixture = RemotePaneFixture(channel: channel)
+        belfry.withLock { $0 = fixture.belfry }
+        fixture.belfry.set { $0.terminals = [.success([RemotePaneFixture.pane()])] }
+        try fixture.run(["pane", "close", "--pane", Self.id, "--force", "--json"])
+        #expect(endedBefore.withLock { $0 } == [Self.id])
+        #expect(try fixture.json == .object([
+            "paneID": .string(Self.id), "tabID": .string(Self.id), "terminalID": .string(Self.id), "command": .string("make"),
+            "ended": .bool(true), "closed": .bool(true), "closedTabIDs": .array([.string(Self.id)]),
+        ]))
+    }
+
+    @Test func aFailedEndRemovesNothing() throws {
+        let f = try close(["--force"], RemotePaneFixture.pane()) { $0.end = .failure(.noReply) }
+        #expect(f.exitCode != 0 && f.belfry.ended == [Self.id] && f.channel.sent.isEmpty)
+    }
+
+    @Test func aPaneThatStaysIsSaidAndIsNoFailure() throws {
+        let stays = "batty: the command has ended. Its Pane or Tab stays until the user closes it. "
+        let unknown = "batty: the command has ended. It isn't known whether its Pane or Tab closed."
+        let cases: [(ScriptedChannelTransport, String, ChannelJSON?)] = [
+            (.init(status: .unsupported), stays + "Batty on MacBook doesn't support `pane close` from a remote terminal. Update it there.", .bool(false)),
+            (.init(status: .off), stays, .bool(false)),
+            (.init(.noClient), stays + "No Batty controls this terminal.", .bool(false)),
+            (.init(.clientLacksChannel(app: "Batty/1.6.8")), stays + "Batty 1.6.8 on the Mac", .bool(false)),
+            (RemotePaneFixture.closed(false), "batty: the command has ended. Batty on MacBook has no Pane or Tab that this terminal opened for it.", .bool(false)),
+            (.init(.pending), unknown + " The Batty showing this terminal got the request but didn't answer. It may have been done", nil),
+            (.init(.unknown), unknown, nil),
+            (.init(result: .object([:])), unknown, nil),
+        ]
+        for (channel, text, closed) in cases {
+            let f = try close(["--json"], channel: channel)
+            #expect(f.exitCode == 0 && f.reports.count == 1 && f.reports[0].hasPrefix(text), "\(f.reports)")
+            guard case .object(let fields) = try f.json else { throw CancellationError() }
+            #expect(fields["closed"] == closed && fields["closedTabIDs"] == nil && fields["ended"] == .bool(false), "\(text)")
+        }
+    }
+
+    @Test func tabCloseIsTheSame() throws {
+        for arguments in [[], ["--json"], ["--force", "--json"]] {
+            for terminal in [RemotePaneFixture.pane(), RemotePaneFixture.pane(.exited(0)), RemotePaneFixture.pane(parent: "someone")] {
+                let (pane, tab) = (try close(arguments, terminal), try close(arguments, terminal, verb: "tab"))
+                #expect(tab.exitCode == pane.exitCode && tab.output == pane.output && tab.reports == pane.reports)
+                #expect(tab.belfry.calls == pane.belfry.calls && tab.channel.actions == pane.channel.actions)
+            }
+        }
+        for verb in ["pane", "tab"] {
+            let own = try run(RemotePaneFixture(channel: RemotePaneFixture.closed()), [verb, "close", "--self"])
+            #expect(own.exitCode == 1 && own.belfry.calls.isEmpty && own.channel.sent.isEmpty)
+            #expect(own.reports.first?.contains("pass the id that `pane split` or `tab new` printed") == true)
+        }
+        #expect(try run(RemotePaneFixture(), ["tab", "close", "--tab", "no id"]).reports == ["batty: invalid --tab id: no id"])
+    }
+
+    private func run(_ fixture: RemotePaneFixture, _ arguments: [String]) throws -> RemotePaneFixture { try fixture.run(arguments) }
+
+    @Test func closeEndsAWaitingGateAndAShell() throws {
+        // A shell's Pane may be gone by the time Batty is asked, and an unseen command may never have had one.
+        for terminal in [RemotePaneFixture.pane(controlled: false), RemotePaneFixture.pane(kind: .shell)] {
+            for channel in [RemotePaneFixture.closed(), RemotePaneFixture.closed(false)] {
+                let f = try close([], terminal, channel: channel)
+                #expect(f.exitCode == 0 && f.belfry.ended == [Self.id] && f.reports.isEmpty)
+                #expect(f.channel.actions == [.paneClose(terminalID: Self.id)])
+            }
+        }
+        let ended = try close()
+        #expect(ended.exitCode == 0 && ended.belfry.ended.isEmpty && ended.channel.actions.count == 1)
     }
 }

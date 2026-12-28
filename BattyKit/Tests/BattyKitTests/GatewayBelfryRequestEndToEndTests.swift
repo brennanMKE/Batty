@@ -314,6 +314,10 @@ struct GatewayBelfryRequestEndToEndTests {
             echo "wait $?" >>"$2/codes"
             "$1" pane state --pane "$(cat "$2/id")" >>"$2/codes" 2>>"$2/errors"
             echo done >"$2/done"
+            read go <"$2/go"
+            "$1" pane close --pane "$(cat "$2/id")" >"$2/closed" 2>&1
+            echo "close $?" >>"$2/closed"
+            echo done >"$2/done"
             read end
             """#, prepare: { folder in
                 try command.write(toFile: folder + "/command", atomically: true, encoding: .utf8)
@@ -334,7 +338,6 @@ struct GatewayBelfryRequestEndToEndTests {
         let opened = try #require(session.tree.allPanes.flatMap(\.tabs).first { $0.remote != nil && $0.id != tab.id })
         opened.remoteBridge?.handleResize(TerminalGrid(columns: 101, rows: 33))
         #expect(await done.value)
-        try handle.close()
 
         let id = read("id").trimmingCharacters(in: .newlines)
         #expect(id == opened.remote?.terminalID)
@@ -348,6 +351,16 @@ struct GatewayBelfryRequestEndToEndTests {
         #expect(!names.contains("AGENT"))
         #expect(names.isSuperset(of: ["BELFRY_TERMINAL_ID", "BELFRY_STATUS_SECRET", "SHELL"]), "\(names)")
         #expect(names.filter { $0.uppercased().contains("BATTY") } == [])
+
+        // The Pane of the ended command is still there, until the program closes it.
+        #expect(session.tree.allPanes.count == 2)
+        let closed = Task { await ChildProcessReadiness.waitForFIFOReady(at: donePath) }
+        try handle.write(contentsOf: Data("go\n".utf8))
+        #expect(await closed.value)
+        try handle.close()
+        #expect(read("closed") == "close 0\n")
+        #expect(session.tree.allPanes.flatMap(\.tabs).allSatisfy { $0.id != opened.id } && session.tree.allPanes.count == 1)
+        #expect(offers.offer == nil && tab.remote?.connection == .live(.controller))
         opened.remoteBridge?.close()
         tab.remoteBridge?.close()
         await world.shutdown()

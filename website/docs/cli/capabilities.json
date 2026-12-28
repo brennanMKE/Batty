@@ -1930,7 +1930,7 @@
         "type" : "object"
       },
       "name" : "tab close",
-      "remoteTerminal" : "refused"
+      "remoteTerminal" : "client"
     },
     {
       "abstract" : "List the saved Projects.",

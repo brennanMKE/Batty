@@ -583,11 +583,13 @@ nonisolated struct RemotePane {
         if outcome.status != 0 { throw ExitCode(outcome.status) }
     }
 
-    func close(pane: String?, isSelf: Bool, force: Bool, json: Bool) throws {
+    /// `pane close` and `tab close`. It ends the terminal first, so that nothing goes on running
+    /// without its Pane.
+    func close(pane: String?, tab: String?, isSelf: Bool, force: Bool, json: Bool) throws {
         guard !isSelf else {
             throw fail("`--self` can't be used in a remote terminal; pass the id that `pane split` or `tab new` printed", json: json)
         }
-        let id = try target(pane: pane, tab: nil, verb: "pane close", json: json)
+        let id = try target(pane: pane, tab: tab, verb: tab == nil ? "pane close" : "tab close", json: json)
         let terminal = try read(id, json: json)
         let isRunning = if case .exited = terminal.state { false } else { true }
         let runsCommand = isRunning && isCommand(terminal) && terminal.wasControlled
@@ -595,13 +597,38 @@ nonisolated struct RemotePane {
             throw fail("its command is still running; use --force to end it", status: "running", exitCode: XPCExitCode.requestFailed, json: json)
         }
         if isRunning, case .failure(let problem) = client.end(id.uuidString) { throw fail(failure(problem), json: json) }
+
+        let removal = removePane(of: id.uuidString)
         if json {
             var fields = fields(id, terminal)
             fields["ended"] = .bool(isRunning)
+            fields["closed"] = removal.closed.map { .bool($0) }
+            if removal.closed == true { fields["closedTabIDs"] = .array([.string(id.uuidString)]) }
             output(RemoteChannelClient.jsonText(.object(fields)))
         }
-        if isCommand(terminal), terminal.wasControlled {
-            report("batty: the command has ended; its Pane or Tab stays in the user's window until they close it")
+        // A shell's Pane goes with its shell, and a command that never started may have none.
+        if isCommand(terminal), terminal.wasControlled, let why = removal.whyNot { report("batty: the command has ended. \(why)") }
+    }
+
+    /// Asks the Batty showing this terminal to close the Tab. Whatever it says, the terminal has
+    /// ended, so this never fails. `closed` is nil when nobody knows.
+    private func removePane(of id: String) -> (closed: Bool?, whyNot: String?) {
+        let answer = RemoteChannelClient.exchange(
+            verb: .paneClose, args: ["ids": .array([.string(id)])], without: nil, context: context, transport: channel, wait: wait,
+            waitingText: "batty: waiting for the Batty showing this terminal to close the Pane…")
+        switch answer {
+        case .success(let answer):
+            switch answer.result(as: ChannelPaneClosed.self)?.closed {
+            case true?: return (true, nil)
+            case false?:
+                return (false, "Batty on \(answer.mac ?? "the Mac showing this terminal") has no Pane or Tab that this terminal opened for it. If one is still there, the user or an older Batty opened it, and the user closes it.")
+            case nil: return (nil, "It isn't known whether its Pane or Tab closed.")
+            }
+        case .failure(let failure) where ["pending", "unknown", "unreadable"].contains(failure.status):
+            return (nil, "It isn't known whether its Pane or Tab closed. \(failure.message)")
+        case .failure(let failure):
+            let update = failure.status == ChannelStatus.unsupported.rawValue ? " Update it there." : ""
+            return (false, "Its Pane or Tab stays until the user closes it. \(failure.message)\(update)")
         }
     }
 }

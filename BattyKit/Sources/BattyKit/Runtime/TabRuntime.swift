@@ -85,6 +85,8 @@ public final class TabRuntime: Identifiable {
     let commandExitReport: CommandPaneLaunch.ExitReport?
     /// `RemoteTabSpec.holdsAfterExit`; false for a local Tab, which its `-c` command holds.
     @ObservationIgnored let holdsAfterExit: Bool
+    /// `RemoteTabSpec.openedFor`.
+    @ObservationIgnored let openedFor: String?
 
     /// How this Tab's command ran, for `pane wait` and `pane state`. Lives as
     /// long as the Tab, and over a relaunch in the saved layout. After `init`
@@ -372,6 +374,7 @@ public final class TabRuntime: Identifiable {
         self.workingDirectory = workingDirectory
         self.commandOverride = command
         self.holdsAfterExit = remote?.holdsAfterExit == true
+        self.openedFor = remote?.openedFor
         if let command, !command.isEmpty {
             let report = CommandPaneLaunch.ExitReport(token: UUID(), label: CommandExitNotice.label(for: command), printsExitLine: notifyOnExit)
             self.commandExitReport = report

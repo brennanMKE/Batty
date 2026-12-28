@@ -119,12 +119,14 @@ nonisolated struct RemoteHelpWordsTests {
     }
 
     @Test func theCloseVerbsSayThatRemoteTerminalsKeepRunning() {
-        #expect(TabCloseCommand.configuration.discussion.contains("A remote terminal is never ended: it keeps running."))
+        // In a remote terminal both verbs end what `pane split` or `tab new` opened there (#0986).
+        let tab = TabCloseCommand.configuration.discussion
+        #expect(tab.contains("it never ends a remote terminal: it keeps running."))
+        #expect(tab.contains("Run in a remote terminal, it closes a tab that `tab new` or `pane split` opened"))
         #expect(SessionCloseCommand.configuration.discussion.contains("Remote terminals are never ended: they keep running."))
-        // In a remote terminal the verb ends what `pane split` opened there (#0986).
         let pane = PaneCloseCommand.configuration.discussion
         #expect(pane.contains("Run on the Mac that shows them, it never ends remote terminals: they keep running."))
-        #expect(pane.contains("Run in a remote terminal, it ends the terminal of a pane that `pane split` opened there."))
+        #expect(pane.contains("Run in a remote terminal, it closes a pane that `pane split` opened"))
     }
 }
 

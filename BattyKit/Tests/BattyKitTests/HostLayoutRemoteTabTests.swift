@@ -183,6 +183,24 @@ struct HostLayoutRemoteTabTests {
         #expect(json.components(separatedBy: "\"holdsAfterExit\"").count == 2)
     }
 
+    /// So that the terminal that opened the Tab can still have it closed.
+    @Test func whoItWasOpenedForSurvivesARelaunch() throws {
+        var split = attachSpec("t7")
+        split.openedFor = "asking"
+        let pane = remoteOnlyPane([split, attachSpec("t8")])
+        let snapshot = try roundTrip([window([SessionRuntime(tree: SplitTree(root: .leaf(pane)))])])
+        #expect(onlyPane(snapshot.windowsWithRemote)?.tabs.map { $0.remote?.openedFor } == ["asking", nil])
+        let json = try #require(String(data: try snapshot.encoded(), encoding: .utf8))
+        #expect(json.components(separatedBy: "\"openedFor\"").count == 2)
+    }
+
+    @Test(arguments: ["", #","openedFor":7"#])
+    func anOlderLayoutHasNone(field: String) throws {
+        let json = Data(#"{"serverPin":"\#(Self.pin)","terminalID":"t7","role":"controller"\#(field)}"#.utf8)
+        let tab = try JSONDecoder().decode(HostLayoutSnapshot.RemoteTab.self, from: json)
+        #expect(tab.openedFor == nil && tab.record != nil)
+    }
+
     private func marks(_ windows: [WindowRuntime]) -> [String: Bool] {
         let tabs = windows.flatMap(\.sessions).flatMap { $0.tree.allPanes }.flatMap(\.tabs)
         return Dictionary(uniqueKeysWithValues: tabs.compactMap { tab in tab.remoteBridge?.persistedRecord.map { ($0.terminalID, tab.openedByAgent) } })

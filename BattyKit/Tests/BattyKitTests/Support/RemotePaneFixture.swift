@@ -86,6 +86,11 @@ final class RemotePaneFixture {
         ])])]))
     }
 
+    /// Batty's answer to `pane close`.
+    nonisolated static func closed(_ closed: Bool = true) -> ScriptedChannelTransport {
+        ScriptedChannelTransport(result: .object(["closed": .bool(closed)]))
+    }
+
     nonisolated static func notShown(_ message: String) -> ScriptedChannelTransport {
         ScriptedChannelTransport(result: .object(["changed": .bool(false), "terminals": .array([.object([
             "terminalID": .string(id.uuidString), "state": .string("notShown"), "reason": .string("changed"), "message": .string(message),
