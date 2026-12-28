@@ -697,7 +697,8 @@ own_bells() {
   record before-jump list --json
   inside jump "$dir" bell jump --json
   record after-jump list --json
-  inside closed "$dir" tab close --tab "$made" --json
+  # Its command still runs.
+  inside closed "$dir" tab close --tab "$made" --force --json
   record close tab close --tab "$tab" --json
   drop_terminal
 }
@@ -952,8 +953,11 @@ changes() {
 # every Project of the loop (`remote-loop-helper.py projects`).
 project_saved_at_once() {
   local folder=$dir/work
-  # The Session still has a Tab of this Mac, whose place would have to be guessed.
-  edit unclear project create --from-session --name "$project" || return 0
+  # The Session still has a Tab of this Mac. It is left out, and the Session stays as it is (#1345).
+  # Without a folder named, the Project gets the terminal's.
+  edit mixed project create --from-session --name "$mixed" || return 0
+  record projects-mixed project list --json
+  record mixed-list list --json
   record close-front tab close --tab "$front_tab" --json
   edit created project create --from-session --name "$project" --remote "test-loop-$(state kind)" --remote-root "$folder" --opens-on remote --color amber --symbol-name envelope.fill || return 0
   record projects-created project list --json
@@ -964,17 +968,17 @@ project_saved_at_once() {
   edit stranger project edit "$project of somebody else" --color red || return 0
 }
 project_save() {
-  local one
+  local one mixed
   session_in_front
   new_terminal "saving-$EPOCHSECONDS" || err "remote open made no terminal: $(/usr/bin/head -c 200 "$D/open.json")"
   wait_mine 20 mine
   session=$(field open sessionID)
-  project="Remote Loop save $EPOCHSECONDS"
+  project="Remote Loop save $EPOCHSECONDS" mixed="Remote Loop mixed $EPOCHSECONDS"
   record before list --json
   for one in $(/usr/bin/python3 -I "$HELPER" session-tabs "$D/before.json" "$session"); do
     /usr/bin/grep -qxF "$one" "$OPENED" || err "refusing: the terminal's Session has a Tab that the loop didn't open"
   done
-  print -r -- "{\"terminal\": \"$term\", \"tab\": \"$tab\", \"frontTab\": \"$front_tab\", \"session\": \"$session\", \"project\": \"$project\", \"folder\": \"$dir/work\"}" > "$D/ids.json"
+  print -r -- "{\"terminal\": \"$term\", \"tab\": \"$tab\", \"frontTab\": \"$front_tab\", \"session\": \"$session\", \"project\": \"$project\", \"mixed\": \"$mixed\", \"folder\": \"$dir/work\"}" > "$D/ids.json"
   record projects-before project list --json
   record bells-before bell list --json
   project_saved_at_once

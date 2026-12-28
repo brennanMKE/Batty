@@ -97,7 +97,7 @@ with tempfile.TemporaryDirectory() as folder:
 
     # The run's second Session, also when nothing but its folder was recorded.
     def session(path, tab):
-        return {"path": path, "root": {"split": {"children": [{"leaf": {"pane": {"id": "P", "tabs": [{"id": tab}, {"id": "user"}]}}}]}}}
+        return {"path": path, "root": {"split": {"direction": "vertical", "left": {"leaf": {"pane": {"id": "P", "tabs": [{"id": tab}]}}}, "right": {"leaf": {"pane": {"id": "P2", "tabs": [{"id": "user"}]}}}}}}
     layout = {"windows": [{"sessions": [session("/Users/x", "T1"), session("/x/my-loop-elsewhere-1", "T2")]}, {"sessions": [session("/x/loop-elsewhere-1", "T3")]}]}
     assert helper.session_tab(layout, "loop-elsewhere-1") == "T3"
     assert helper.session_tab(layout, "loop-elsewhere-2") == "" and helper.session_tab(layout, "") == ""

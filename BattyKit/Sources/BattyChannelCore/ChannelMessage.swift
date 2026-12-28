@@ -5,6 +5,8 @@ import Foundation
 public nonisolated extension ChannelAnswer {
     static let offProblem = "Requests from programs is set to Never for this server, in Settings > Remote Terminals of Batty on the Mac showing this terminal."
 
+    static let projectListShowsIt = "`batty project list` here shows whether the Project is saved, if that Batty is 1.6.11 or later."
+
     /// One line saying why the verb wasn't done, or nil for `ok`. Built from `status` and
     /// `field`; `message` is used only as the detail of `failed`.
     func problem(verb: ChannelVerb) -> String? {
@@ -16,6 +18,8 @@ public nonisolated extension ChannelAnswer {
             return "Declined in Batty on the Mac showing this terminal."
         case .off:
             return Self.offProblem
+        case .waiting where verb == .projectCreate:
+            return "Batty \(place) hasn't done it yet. It may be waiting for the user. \(Self.projectListShowsIt)"
         case .waiting where verb.kind == .edit:
             // An older Batty that asks, or a picture that is still being downloaded.
             return "Batty \(place) hasn't done it yet. It may be waiting for the user."

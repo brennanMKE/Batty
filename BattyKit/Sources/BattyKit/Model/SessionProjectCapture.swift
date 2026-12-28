@@ -89,6 +89,8 @@ struct SessionProjectCapture: Equatable {
     /// from its own server's folder; `sessionRemote`'s folder counts when both
     /// are one server.
     ///
+    /// With `part`, the capture is as if the Session had nothing else.
+    ///
     /// `links` is what the disk said. A folder that isn't in the root by its
     /// path and has no answer is in `folders.questions`, or counts as one whose
     /// disk doesn't answer.
@@ -109,6 +111,7 @@ struct SessionProjectCapture: Equatable {
         homeDirectory: String = NSHomeDirectory(),
         remote: ProjectRemote? = nil,
         sessionRemote: ProjectRemote? = nil,
+        part: SessionServerPart? = nil,
         links: FolderLinks,
         savedIn project: Project? = nil,
         base: Project? = nil,
@@ -143,7 +146,7 @@ struct SessionProjectCapture: Equatable {
         for server in servers { folders.addServer(server.serverKeyHash, folder: server.rootPath, home: serverHome(server.serverKeyHash)) }
         let hasServerFolder = folders.hasServerFolder
         // The user may choose one of these for the Project later.
-        for pin in SessionTerminalHome.terminalTabs(of: tree).compactMap({ $0.remote?.server.pin }) {
+        for pin in SessionTerminalHome.terminalTabs(of: tree, on: part?.pin).compactMap({ $0.remote?.server.pin }) {
             folders.addServer(pin, folder: "", home: serverHome(pin))
         }
         var remoteTabsWithoutAServer: Set<UUID> = []
@@ -182,8 +185,9 @@ struct SessionProjectCapture: Equatable {
         func captureContent(of pane: PaneRuntime) -> ProjectPane {
             switch pane.kind {
             case .terminal:
-                tabIDs[slot] = pane.tabs.map(\.id)
-                let tabs = pane.tabs.enumerated().map { index, tab -> ProjectTab in
+                let runtimeTabs = SessionTerminalHome.tabs(of: pane, on: part?.pin)
+                tabIDs[slot] = runtimeTabs.map(\.id)
+                let tabs = runtimeTabs.enumerated().map { index, tab -> ProjectTab in
                     var directory = "."
                     let field = ProjectEditorField.tabDirectory(slot: slot, tab: index)
                     let origin = CaptureOrigins.Place(tab.remote?.server)
@@ -213,7 +217,7 @@ struct SessionProjectCapture: Equatable {
                     let title = tab.titleOverride?.trimmingCharacters(in: .whitespacesAndNewlines)
                     return ProjectTab(title: title?.isEmpty == false ? title : nil, workingDirectory: directory, startupCommand: tab.projectStartupCommand)
                 }
-                let active = pane.tabs.firstIndex { $0.id == pane.activeTabID } ?? 0
+                let active = runtimeTabs.firstIndex { $0.id == pane.activeTabID } ?? 0
                 return ProjectPane(kind: .terminal, tabs: tabs, activeTab: active)
             case .gitStatus:
                 var repository: String?
@@ -273,8 +277,16 @@ struct SessionProjectCapture: Equatable {
             return .split(direction: direction, children: children)
         }
 
-        let kept = Self.localLayout(of: tree.root, keeping: Set(servers.map(\.serverKeyHash)))
+        let kept = Self.localLayout(of: tree.root, keeping: Set(servers.map(\.serverKeyHash)), part: part)
         var topology = kept.root.map(captureNode) ?? .pane(.terminal())
+        // The visible Panes may all have been left out.
+        if part != nil, topology.panes.allSatisfy(\.isHidden) {
+            topology = topology.mappingPanes { _, pane in
+                var pane = pane
+                pane.isHidden = false
+                return pane
+            }
+        }
         // `PaneLayout.apply` builds the 2x2 grid column-major; the Project
         // preset is row-major. Reorder the slots so both read as the grid.
         if Self.shape(of: topology) == Self.columnMajorGridShape {
@@ -358,13 +370,17 @@ struct SessionProjectCapture: Equatable {
     /// `root` without the view Panes that read a server, except those reading
     /// a server whose pin is in `keptPins`, or nil when none is left (the
     /// Project then gets one plain Terminal Pane). `leftOut` lists the Panes
-    /// removed.
+    /// removed. With `part`, whatever isn't on its server goes too.
     @MainActor
-    private static func localLayout(of root: SplitTreeNode, keeping keptPins: Set<String>) -> (root: SplitTreeNode?, leftOut: [LeftOutView]) {
+    private static func localLayout(of root: SplitTreeNode, keeping keptPins: Set<String>, part: SessionServerPart?) -> (root: SplitTreeNode?, leftOut: [LeftOutView]) {
         var pruned: SplitTreeNode? = root
         var leftOut: [LeftOutView] = []
-        for pane in root.allLeafPanes where pane.kind != .terminal {
-            guard let server = pane.source.server, !keptPins.contains(server.pin) else { continue }
+        for pane in root.allLeafPanes {
+            if let part, pane.kind == .terminal ? SessionTerminalHome.tabs(of: pane, on: part.pin).isEmpty : pane.source.server?.pin != part.pin {
+                pruned = pruned.flatMap { SplitTreeNode.removingPane(pane.id, from: $0) }
+                continue
+            }
+            guard pane.kind != .terminal, let server = pane.source.server, !keptPins.contains(server.pin) else { continue }
             pruned = pruned.flatMap { SplitTreeNode.removingPane(pane.id, from: $0) }
             leftOut.append(LeftOutView(kind: pane.kind, serverName: server.name))
         }

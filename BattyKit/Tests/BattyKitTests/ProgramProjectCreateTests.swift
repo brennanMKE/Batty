@@ -15,7 +15,7 @@ struct ProgramProjectCreateTests {
     private static let onServer: [String: ChannelJSON] = [
         "remote": .string("cameron"), "remote-root": .string("/srv/app"), "opens-on": .string("remote"),
     ]
-    private static let unclear = "not every terminal of this Session is on cameron, or their folder there isn't known, so nothing was saved; ask the user to choose Projects > Save Session as Project\u{2026} in Batty"
+    private static let unclear = "the folder of this Session on cameron isn't known, so nothing was saved; give it with --remote and --remote-root, or ask the user to choose Projects > Save Session as Project\u{2026} in Batty"
 
     @Test func itSavesAtOnceWithoutAnEditor() async throws {
         let p = try ProgramProjectFixture()
@@ -133,35 +133,121 @@ struct ProgramProjectCreateTests {
         #expect(p.projects.isEmpty && p.storedBytes == nil)
     }
 
-    /// Its remote Tabs would open on this Mac, or its other Tabs on the server.
-    @Test func aMixedSessionIsRefused() async throws {
-        let p = try ProgramProjectFixture(beside: { [$0.localTab()] })
-        for args in [Self.look, ["remote": .string("cameron"), "remote-root": .string("/srv/app")], Self.onServer] {
-            let answer = try await p.answer(.projectCreate, args)
-            #expect(answer.status == .failed && answer.answer.message == Self.unclear)
+    private static let oneLeftOut = "1 Tab of this Session isn't on cameron, so it was left out, and the Session doesn't belong to the new Project"
+    private static let twoLeftOut = "2 Tabs of this Session aren't on cameron, so they were left out, and the Session doesn't belong to the new Project"
+
+    @Test func aMixedSessionIsSavedWithoutItsOtherTabs() async throws {
+        let withServer: [String: ChannelJSON] = ["remote": .string("cameron"), "remote-root": .string("/srv/app")]
+        for isLocal in [true, false] {
+            for (args, folder) in [(Self.look, "/srv/HIDDEN-ROOT/app"), (withServer, "/srv/app"), (Self.onServer, "/srv/app")] {
+                let p = try ProgramProjectFixture(beside: { [isLocal ? $0.localTab() : $0.remoteTab(ProgramChangeFixture.otherServer)] })
+                let answer = try await p.answer(.projectCreate, args)
+                #expect(answer.status == .ok && answer.project?.warnings == [Self.oneLeftOut])
+                let saved = try #require(p.projects.first)
+                #expect(p.projects.count == 1 && saved.layout.panes.map { $0.tabs.map(\.title) } == [["claude"]])
+                #expect(saved.opensOn == .remote && saved.remote == ProjectRemote(serverKeyHash: ProgramChangeFixture.server.pin, serverName: "cameron", rootPath: folder))
+                #expect(!saved.hasLocalFolder && p.mine.projectID == nil)
+            }
         }
-        let servers = try ProgramProjectFixture(beside: { [$0.remoteTab(ProgramChangeFixture.otherServer)] })
-        for args in [Self.look, Self.onServer] {
-            #expect(try await servers.answer(.projectCreate, args).answer.message == Self.unclear)
+    }
+
+    /// Folder, title, startup command, picture and place of the Tabs before and after the asking one.
+    @Test func nothingOfAnotherTabIsSaved() async throws {
+        var others: [TabRuntime] = []
+        let p = try ProgramProjectFixture(beside: { f in
+            others = [f.localTab(folder: "/Users/me/HIDDEN-LOCAL"), f.remoteTab(ProgramChangeFixture.otherServer, title: "HIDDEN other")]
+            others[1].applyReportedWorkingDirectory("/srv/HIDDEN-ROOT/HIDDEN-GORDON")
+            return others
+        })
+        let pane = p.mine.tree.root.firstLeafPane
+        pane.tabs = [others[0], p.tab, others[1]]
+        pane.activeTabID = others[1].id
+        others[0].titleOverride = "HIDDEN title"
+        let picture = try await p.world.copy()
+        for tab in others {
+            (tab.projectStartupCommand, tab.startupCommandRecord) = ("deploy --token HIDDEN", .sure)
+            tab.setBackgroundOverride(secondBackgroundValue(path: picture))
         }
-        #expect(p.projects.isEmpty && servers.projects.isEmpty)
+        let answer = try await p.answer(.projectCreate, Self.look)
+        #expect(answer.project?.warnings == [Self.twoLeftOut])
+        let saved = try #require(p.projects.first)
+        #expect(saved.layout.panes.map(\.tabs.count) == [1] && (saved.layout.panes[0].activeTab ?? 0) == 0 && saved.startupCommands.isEmpty)
+        #expect(saved.layout.panes[0].tabs[0].background == nil && saved.layout.panes[0].tabs[0].workingDirectory == ".")
+        let stored = String(decoding: try #require(p.storedBytes), as: UTF8.self).replacing("HIDDEN-ROOT", with: "")
+        for hidden in ["HIDDEN", "PIN-OTHER", "gordon"] {
+            #expect(!stored.contains(hidden), "\(hidden)")
+            #expect(!p.text().contains(hidden), "\(hidden)")
+        }
+    }
+
+    @Test func aPaneWithoutTabsOfTheServerIsLeftOut() async throws {
+        let p = try ProgramProjectFixture()
+        let local = PaneRuntime(tabs: [p.f.localTab(folder: "/Users/me/HIDDEN-LOCAL")])
+        let asking = p.mine.tree.root.firstLeafPane
+        asking.isHidden = true
+        p.mine.tree.root = .split(id: UUID(), direction: .horizontal, ratio: SplitRatio(0.3), left: .leaf(local), right: .leaf(asking))
+        #expect(try await p.answer(.projectCreate, Self.look).project?.warnings == [Self.oneLeftOut])
+        let layout = try #require(p.projects.first).layout
+        // Its only Pane is hidden in the Session, beside the one that is left out.
+        #expect(layout.panes.map { $0.tabs.map(\.title) } == [["claude"]] && layout.panes[0].isHidden == false)
+        #expect(layout.splitFractions == nil && (layout.focusedSlot ?? 0) == 0)
+        #expect(asking.isHidden && p.mine.tree.allPanes.count == 2)
+    }
+
+    /// One of the server stays. None counts as a Tab.
+    @Test func aViewOfAnotherComputerIsLeftOut() async throws {
+        let p = try ProgramProjectFixture()
+        let asking = p.mine.tree.root.firstLeafPane
+        let views = [PaneSource.thisMac, .server(ProgramChangeFixture.otherServer), .server(ProgramChangeFixture.server)].map { PaneRuntime(kind: .systemMetrics, source: $0) }
+        p.mine.tree.root = views.reduce(SplitTreeNode.leaf(asking)) { .split(id: UUID(), direction: .horizontal, ratio: SplitRatio(0.5), left: $0, right: .leaf($1)) }
+        #expect(try await p.answer(.projectCreate, Self.look).project?.warnings == ["2 views of this Session don't read cameron, so they were left out"])
+        #expect(p.projects.first?.layout.panes.map(\.kind) == [.terminal, .systemMetrics])
+        #expect(p.mine.projectID == p.projects.first?.id)
     }
 
     /// One remote Tab in a Session of a Project on this Mac. If the server could take the Session
-    /// over, the user's next Tab would open there, and this Mac's startup commands would be in a
-    /// Project that opens there.
+    /// over, the user's next Tab would open there. Its name, color and symbol are withheld from the
+    /// server, which could read them in `project.list`.
     @Test func aSessionOfALocalProjectIsNotTakenOver() async throws {
-        var local: TabRuntime?
-        let p = try ProgramProjectFixture(beside: { f in
-            let tab = f.localTab(folder: "/Users/me/HIDDEN-LOCAL")
-            local = tab
-            return [tab]
-        })
+        let p = try ProgramProjectFixture(beside: { [$0.localTab(folder: "/Users/me/HIDDEN-LOCAL")] })
         let own = try p.link([p.mine])
-        let here = try #require(local)
-        (here.projectStartupCommand, here.startupCommandRecord) = ("deploy --token HIDDEN", .sure)
-        #expect(try await p.answer(.projectCreate, Self.onServer).answer.message == Self.unclear)
-        #expect(p.projects == [own] && p.mine.projectID == own.id && p.mine.remoteHome == nil)
+        p.tab.projectStartupCommand = "deploy --token HIDDEN"
+        p.tab.startupCommandRecord = .sure
+        #expect(try await p.answer(.projectCreate, [:]).project?.warnings == [Self.oneLeftOut])
+        #expect(p.mine.projectID == own.id && p.mine.remoteHome == nil && p.mine.title == "Help Desk")
+        #expect(p.store.projectStore.project(id: own.id) == own)
+        let saved = try #require(p.projects.first { $0.id != own.id })
+        #expect(saved.name == "app" && saved.color == .blue && saved.symbol == .folder && saved.startupCommands.isEmpty)
+    }
+
+    @Test func theOpenSessionIsUnchangedWhenItIsMixed() async throws {
+        let p = try ProgramProjectFixture(beside: { [$0.localTab()] })
+        let tabs = p.mine.tree.allPanes.flatMap(\.tabs).map(\.id)
+        let color = p.mine.colorIndex
+        #expect(try await p.answer(.projectCreate, Self.look.merging(["theme": .string("Dracula")]) { $1 }).status == .ok)
+        #expect(p.mine.title == "Client work" && p.mine.colorIndex == color && p.mine.projectID == nil && p.mine.remoteHome == nil)
+        #expect(p.mine.themeOverride == ThemePair(dark: "Nord", light: "Nord Light") && p.mine.projectSymbol == nil)
+        #expect(p.mine.tree.allPanes.flatMap(\.tabs).map(\.id) == tabs)
+        #expect(p.projects.first?.color == .orange)
+    }
+
+    /// This Mac can't tell that a link leads from one path to the other.
+    @Test func foldersThatShareOnlyTheRootGiveTheAskingTerminals() async throws {
+        let p = try ProgramProjectFixture(folder: "/Volumes/External/HarborDesk", beside: { f in
+            let tab = f.remoteTab(title: "linked")
+            tab.applyReportedWorkingDirectory("/Users/me/Developer/HarborDesk")
+            return [tab]
+        }, named: false)
+        p.mine.tree.root.firstLeafPane.tabs.reverse()
+        let outside = "1 Tab has a folder that isn't in the Project's by its path, so it opens in the Project's folder; --remote with --remote-root chooses another one"
+        #expect(try await p.answer(.projectCreate, [:]).project?.warnings == [outside])
+        let saved = try #require(p.projects.first)
+        #expect(saved.remote?.rootPath == "/Volumes/External/HarborDesk" && saved.name == "HarborDesk")
+        #expect(saved.layout.panes[0].tabs.map(\.workingDirectory) == [".", "."])
+        // A folder that the request names is used as it is.
+        let named: [String: ChannelJSON] = ["name": .string("All"), "remote": .string("cameron"), "remote-root": .string("/")]
+        #expect(try await p.answer(.projectCreate, named).project?.warnings == nil)
+        #expect(p.projects.first { $0.name == "All" }?.remote?.rootPath == "/")
     }
 
     /// `session.info` withholds an automatic name, since it can come from files on this Mac.
@@ -246,7 +332,7 @@ struct ProgramProjectCreateTests {
         #expect(p.projects.first?.theme?.dark == "HIDDEN Theme")
         for hidden in ["HIDDEN", "/", "warning", NSUserName()] { #expect(!p.text().replacing("Batty/", with: "").contains(hidden), "\(hidden)") }
         // Nor any local error text.
-        for kind in [ProjectWriteFailure.Kind.other, .nameTaken, .unclearFolder, .layoutLoss, .opensElsewhere, .changedMeanwhile, .controlLost] {
+        for kind in [ProjectWriteFailure.Kind.other, .nameTaken, .unclearFolder, .tabsElsewhere, .layoutLoss, .opensElsewhere, .changedMeanwhile, .controlLost] {
             guard case .failed(let why?) = AppStateStore.programOutcome(of: ProjectWriteFailure(kind, "/Users/me/HIDDEN"), server: ProgramChangeFixture.server) else {
                 Issue.record("\(kind) has no text")
                 continue

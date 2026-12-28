@@ -9,8 +9,10 @@ struct ProjectWriteFailure: Error, ExpressibleByStringInterpolation {
     enum Kind: Equatable {
         case other
         case nameTaken
-        /// Not every terminal is on the asking server, or their folder there isn't known.
+        /// The terminals' folder on the asking server isn't known.
         case unclearFolder
+        /// An edit from a Session that also has Tabs on another computer.
+        case tabsElsewhere
         /// Something in the stored layout, or a startup command, would go.
         case layoutLoss
         /// The Project doesn't open on the asking server.
@@ -38,6 +40,7 @@ struct ProjectWriteFailure: Error, ExpressibleByStringInterpolation {
 /// no folder here.
 struct ProgramProjectWrite {
     let server: RemoteServerRef
+    let askingTabID: UUID
     /// Its picture, copied into the Projects folder already.
     var imagePath: String?
     /// Whether the request still holds. Asked after the last wait.
@@ -47,10 +50,19 @@ struct ProgramProjectWrite {
         project.opensRemotely && project.remote?.serverKeyHash == server.pin
     }
 
-    /// Whether every terminal of `session` is on the server.
+    /// What it may save of its Session.
+    var part: SessionServerPart { SessionServerPart(pin: server.pin, askingTabID: askingTabID) }
+
+    /// How many terminal Tabs of `session` aren't on the server: the sum of `otherTabs` in
+    /// `session.info`.
     @MainActor
-    func hasAllTerminals(of session: SessionRuntime) -> Bool {
-        SessionTerminalHome.terminalTabs(of: session.tree).allSatisfy { $0.remote?.server.pin == server.pin }
+    func tabsElsewhere(in session: SessionRuntime) -> Int {
+        SessionTerminalHome.terminalTabs(of: session.tree).count - SessionTerminalHome.terminalTabs(of: session.tree, on: server.pin).count
+    }
+
+    @MainActor
+    func viewsElsewhere(in session: SessionRuntime) -> Int {
+        session.tree.allPanes.count { $0.kind != .terminal && $0.source.server?.pin != server.pin }
     }
 }
 
@@ -58,6 +70,12 @@ struct ProgramProjectWrite {
 struct WrittenProject {
     let previous: Project?
     let saved: Project
+    /// For a program: how many Tabs on other computers a new Project was made without, and how
+    /// many Tabs on the server it opens in its own folder, since theirs isn't inside that.
+    var tabsLeftOut = 0
+    var tabsOutsideFolder = 0
+    /// For a program: how many views that don't read the server were left out.
+    var viewsLeftOut = 0
     /// What was asked to be saved. `saved` can have another Mac's changes too.
     fileprivate let asked: Project
     fileprivate let notes: [String]
@@ -154,7 +172,7 @@ extension AppStateStore {
                 guard let session = self.session(id: sessionID) else { return FolderQuestions() }
                 guard isEdit else {
                     return SaveSessionAsProject.questions(
-                        for: session, destination: .newProject, place: Self.newProjectPlace(for: session, request: request, server: remoteServer, isForProgram: program != nil), store: self, links: links)
+                        for: session, destination: .newProject, place: Self.newProjectPlace(for: session, request: request, server: remoteServer, program: program), store: self, links: links)
                 }
                 guard let stored = storedID.flatMap({ self.projectStore.project(id: $0) }) else { return FolderQuestions() }
                 let placed = Self.placed(stored, by: request, server: remoteServer)
@@ -186,13 +204,16 @@ extension AppStateStore {
         var sessionSource: ProjectSessionSource?
         var mergedSource: ProjectSessionSource?
         var keptLayoutWarning: String?
+        var tabsLeftOut = 0
+        var tabsOutsideFolder = 0
+        var viewsLeftOut = 0
         if let sessionID {
             guard let session = self.session(id: sessionID) else {
                 return .failure("unknown session id")
             }
-            // Those on another computer would open on this server the next time, with their startup
-            // commands. And in a Session that a new Project takes over, the user's next Tab would.
-            if program?.hasAllTerminals(of: session) == false { return .failure(ProjectWriteFailure(.unclearFolder)) }
+            tabsLeftOut = program?.tabsElsewhere(in: session) ?? 0
+            // The Project may have them, and an edit would take them away.
+            if stored != nil, tabsLeftOut > 0 { return .failure(ProjectWriteFailure(.tabsElsewhere)) }
             if var kept = stored {
                 let placed = Self.placed(kept, by: request, server: remoteServer)
                 let sessionRemote = Self.sessionRemote(of: session, stored: kept, placed: placed, request: request)
@@ -215,6 +236,7 @@ extension AppStateStore {
                 // Only the layout is taken, so the Project keeps its own image.
                 captureNotes[.background] = nil
                 leftOutViews = draft.leftOutViews
+                if program != nil { viewsLeftOut = leftOutViews.count }
                 kept.layout = draft.makeProject().layout
                 base = kept
             } else {
@@ -222,19 +244,32 @@ extension AppStateStore {
                 let noName: @MainActor (String) -> String? = { _ in nil }
                 var draft = SaveSessionAsProject.draft(
                     for: session, destination: .newProject,
-                    place: Self.newProjectPlace(for: session, request: request, server: remoteServer, isForProgram: program != nil), store: self, links: links,
+                    place: Self.newProjectPlace(for: session, request: request, server: remoteServer, program: program), store: self, links: links,
                     nameForRoot: program == nil ? nil : noName)
-                if program != nil {
+                if let program {
                     draft.rootPath = ""
                     draft.rootNeedsChoosing = false
+                    // The look and the commands of a Project that doesn't open on the server.
+                    func isWithheld(_ part: SessionLook) -> Bool { tabsLeftOut > 0 && !lookIsGiven(part, of: session, to: program.server.pin) }
+                    if isWithheld(.color) { (draft.color, draft.customColorHex) = (.blue, nil) }
+                    if isWithheld(.symbol) { (draft.symbol, draft.customSymbolName) = (.folder, nil) }
+                    if session.projectID != nil, isWithheld(.name) {
+                        draft.layout.root = draft.layout.root.mappingPanes { _, pane in
+                            var pane = pane
+                            for index in pane.tabs.indices { pane.tabs[index].startupCommand = nil }
+                            return pane
+                        }
+                    }
                     // An automatic name may come from the files of a local Tab that has closed.
-                    if !session.titleOverride {
-                        let home = SessionTerminalHome.serverHome(of: SessionTerminalHome.terminalTabs(of: session.tree))
+                    if !session.titleOverride || isWithheld(.name) {
+                        let home = SessionTerminalHome.serverHome(of: SessionTerminalHome.terminalTabs(of: session.tree, on: program.server.pin))
                         let name = draft.remote.flatMap { SessionProjectCapture.nameForRemoteFolder($0.rootPath, serverHome: home) }
                         draft.name = SessionProjectCapture.uniqueName(name ?? ProjectEditorViewModel.untitledName, among: projectStore.projects.map(\.name))
                     }
                 }
-                sessionSource = draft.sessionSource
+                // The next Tab in a Session that a new Project takes over opens on the server, and
+                // the user's other Tabs are in this one.
+                if tabsLeftOut == 0 { sessionSource = draft.sessionSource }
                 base = draft.makeProject()
                 base.isShared = false
                 base.approvedCommandsHash = nil
@@ -243,6 +278,13 @@ extension AppStateStore {
                 captureNotes = draft.captureNotes
                 captureOrigins = draft.captureOrigins
                 leftOutViews = draft.leftOutViews
+                viewsLeftOut = program?.viewsElsewhere(in: session) ?? 0
+                if program != nil, request.remoteRoot == nil {
+                    tabsOutsideFolder = captureNotes.keys.count { field in
+                        guard case .tabDirectory = field else { return false }
+                        return !captureOrigins.unknownFolders.contains(field)
+                    }
+                }
                 if remoteServer != nil { captureNotes[.remoteServer] = nil }
             }
         } else if let stored {
@@ -339,7 +381,7 @@ extension AppStateStore {
             linkSession(sessionSource, to: saved)
         }
         return .success(WrittenProject(
-            previous: stored, saved: saved, asked: project,
+            previous: stored, saved: saved, tabsLeftOut: tabsLeftOut, tabsOutsideFolder: tabsOutsideFolder, viewsLeftOut: viewsLeftOut, asked: project,
             notes: [Self.leftOutLine(leftOutViews), keptLayoutWarning, startupCommandWarning].compactMap(\.self),
             validate: { validate(project, presence: $0) }))
     }
@@ -385,13 +427,14 @@ extension AppStateStore {
     /// folder on this Mac, and none is looked at: the server could choose it,
     /// and would learn the names of the user's folders when the Project opens.
     static func newProjectPlace(
-        for session: SessionRuntime, request: ProjectWriteRequest, server: RemoteServerRef?, isForProgram: Bool = false
+        for session: SessionRuntime, request: ProjectWriteRequest, server: RemoteServerRef?, program: ProgramProjectWrite? = nil
     ) -> SaveSessionAsProject.NewProjectPlace {
-        let root = isForProgram ? Project.noLocalFolderPath : request.rootPath.flatMap { $0.hasPrefix("/") ? Project.standardizedRoot($0) : nil }
-        let start = Project(name: "", rootPath: isForProgram ? "" : root ?? SessionProjectCapture.derivedRoot(of: session.tree) ?? "")
+        let root = program != nil ? Project.noLocalFolderPath : request.rootPath.flatMap { $0.hasPrefix("/") ? Project.standardizedRoot($0) : nil }
+        let start = Project(name: "", rootPath: program != nil ? "" : root ?? SessionProjectCapture.derivedRoot(of: session.tree) ?? "")
         return SaveSessionAsProject.NewProjectPlace(
             root: root,
             remoteFolder: request.remoteRoot?.trimmingCharacters(in: .whitespacesAndNewlines),
+            part: program?.part,
             opening: { filledIn in
                 var project = start
                 project.remote = filledIn

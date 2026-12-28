@@ -29,6 +29,8 @@ enum SaveSessionAsProject {
         var root: String?
         /// The server folder, for a Session whose terminals are all on one server.
         var remoteFolder: String?
+        /// For a program on a server, which gets nothing else of the Session.
+        var part: SessionServerPart?
         /// Where the Project will open, nil for this Mac, given the server
         /// filled in from the Session.
         var opening: @MainActor (ProjectRemote?) -> ProjectRemote? = { $0 }
@@ -68,7 +70,7 @@ enum SaveSessionAsProject {
         let name = if case .server(let remote, _) = home {
             SessionProjectCapture.suggestedName(
                 session: session, remoteFolder: remote.rootPath,
-                serverHome: SessionTerminalHome.serverHome(of: SessionTerminalHome.terminalTabs(of: session.tree)))
+                serverHome: SessionTerminalHome.serverHome(of: SessionTerminalHome.terminalTabs(of: session.tree, on: place.part?.pin)))
         } else {
             SessionProjectCapture.suggestedName(session: session, capture: captured, nameForRoot: nameForRoot ?? {
                 ProjectEditorViewModel.suggestedName(forRoot: $0, projectName: store.localFolders.keptNames(of: $0)?.projectName)
@@ -120,7 +122,7 @@ enum SaveSessionAsProject {
         gitDirectory: (@MainActor (PaneRuntime) -> String?)?
     ) -> (captured: SessionProjectCapture, home: SessionTerminalHome) {
         let servers = store.remoteServerDirectory
-        let home = SessionTerminalHome.of(session.tree, pairedServers: servers.hasLoaded ? servers.servers : nil, gateOpen: store.remoteTerminalsEnabled, folder: place.remoteFolder)
+        let home = SessionTerminalHome.of(session.tree, pairedServers: servers.hasLoaded ? servers.servers : nil, gateOpen: store.remoteTerminalsEnabled, folder: place.remoteFolder, part: place.part)
         var root = place.root
         var sessionRemote: ProjectRemote?
         if case .server(let remote, let localRoot) = home {
@@ -132,7 +134,7 @@ enum SaveSessionAsProject {
         let localRoots = (root ?? SessionProjectCapture.derivedRoot(of: session.tree)).map { root in
             store.localRoots(forNew: Project(name: "", rootPath: root, remote: opening, opensOn: opening == nil ? .thisMac : .remote), from: session)
         } ?? []
-        let captured = capture(session, root: root, localRoots: localRoots, remote: opening, sessionRemote: sessionRemote, store: store, links: links, gitDirectory: gitDirectory)
+        let captured = capture(session, root: root, localRoots: localRoots, remote: opening, sessionRemote: sessionRemote, part: place.part, store: store, links: links, gitDirectory: gitDirectory)
         return (captured, home)
     }
 
@@ -305,13 +307,13 @@ enum SaveSessionAsProject {
 
     private static func capture(
         _ session: SessionRuntime, root: String?, localRoots: [String] = [], remote: ProjectRemote?, sessionRemote: ProjectRemote?,
-        base: Project? = nil, store: AppStateStore, links: FolderLinks, gitDirectory: (@MainActor (PaneRuntime) -> String?)?
+        part: SessionServerPart? = nil, base: Project? = nil, store: AppStateStore, links: FolderLinks, gitDirectory: (@MainActor (PaneRuntime) -> String?)?
     ) -> SessionProjectCapture {
         let project = session.projectID.flatMap { store.projectStore.project(id: $0) }
         let captured = if let gitDirectory {
-            SessionProjectCapture.capture(session: session, root: root, localRoots: localRoots, remote: remote, sessionRemote: sessionRemote, links: links, savedIn: project, base: base, gitDirectory: gitDirectory)
+            SessionProjectCapture.capture(session: session, root: root, localRoots: localRoots, remote: remote, sessionRemote: sessionRemote, part: part, links: links, savedIn: project, base: base, gitDirectory: gitDirectory)
         } else {
-            SessionProjectCapture.capture(session: session, root: root, localRoots: localRoots, remote: remote, sessionRemote: sessionRemote, links: links, savedIn: project, base: base)
+            SessionProjectCapture.capture(session: session, root: root, localRoots: localRoots, remote: remote, sessionRemote: sessionRemote, part: part, links: links, savedIn: project, base: base)
         }
         return store.droppingStaleStartupCommands(captured, of: session)
     }

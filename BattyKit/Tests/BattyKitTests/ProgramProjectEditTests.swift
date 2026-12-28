@@ -227,12 +227,22 @@ struct ProgramProjectEditTests {
         #expect(answer.answer.result == .object(["created": .bool(false), "changed": .bool(true), "storedOn": .string("this-mac")]))
     }
 
+    @Test func fromSessionSaysThatAViewOfAnotherServerIsLeftOut() async throws {
+        let p = try ProgramProjectFixture()
+        _ = try p.link([p.mine], opensOnServer: true)
+        let view = PaneRuntime(kind: .systemMetrics, source: .server(ProgramChangeFixture.otherServer))
+        p.mine.tree.root = .split(id: UUID(), direction: .horizontal, ratio: SplitRatio(0.5), left: p.mine.tree.root, right: .leaf(view))
+        let answer = try await p.answer(.projectEdit, args("Help Desk", ["from-session": .bool(true)]))
+        #expect(answer.status == .ok && answer.project?.warnings == ["1 view of this Session doesn't read cameron, so it was left out"])
+        #expect(p.projects.first?.layout.panes.map(\.kind) == [.terminal])
+    }
+
     /// A Tab on this Mac would open on the server the next time.
     @Test func fromSessionWithATabElsewhereSavesNothing() async throws {
         let p = try ProgramProjectFixture(beside: { [$0.localTab()] })
         let project = try p.link([p.mine], opensOnServer: true)
         let answer = try await p.answer(.projectEdit, args("Help Desk", ["from-session": .bool(true)]))
-        #expect(answer.status == .failed && answer.answer.message?.hasPrefix("not every terminal of this Session is on cameron") == true)
+        #expect(answer.status == .failed && answer.answer.message == "this Session also has Tabs that aren't on cameron, so its layout wasn't saved and nothing was changed; ask the user to update the Project in Batty's Projects menu")
         #expect(p.projects == [project])
     }
 

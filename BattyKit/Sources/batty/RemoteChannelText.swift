@@ -27,7 +27,7 @@ nonisolated enum RemoteChannelText {
     }
 
     static func infoLines(_ session: ChannelSession) -> [String] {
-        ["session \(session.id) \"\(session.name)\""] + session.panes.flatMap { pane in
+        ["session \(session.id) \"\(session.name)\"\(look(session))"] + session.panes.flatMap { pane in
             ["  pane \(pane.id) kind=\(pane.kind)\(pane.isHidden ? " hidden" : "")\(otherTabs(pane))"]
                 + pane.tabs.map { "    tab \($0.id) \(details($0))" }
         }
@@ -47,6 +47,12 @@ nonisolated enum RemoteChannelText {
         guard let flag else { return [:] }
         guard let id = UUID(uuidString: flag) else { throw ChannelCommandError(message: "invalid --session id: \(flag)") }
         return ["session": .string(id.uuidString)]
+    }
+
+    /// Only what the answer has.
+    private static func look(_ session: ChannelSession) -> String {
+        [session.project.map { " project=\"\($0)\"" }, session.color.map { " color=\($0)" }, session.symbol.map { " symbol=\($0)" }]
+            .compactMap(\.self).joined()
     }
 
     private static func otherTabs(_ pane: ChannelSession.Pane) -> String {

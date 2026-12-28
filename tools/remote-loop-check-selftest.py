@@ -69,6 +69,11 @@ def tree(tabs, active=None):
     return {"pid": 1, "windows": [{"id": "W1", "selectedSessionID": "S1", "sessions": [{"id": "S1", "root": {"leaf": {"pane": pane}}}]}]}
 
 
+def halves(left, right, direction="vertical"):
+    """A Split as `list --json` has it."""
+    return {"split": {"direction": direction, "left": left, "right": right}}
+
+
 def split_tree(*tabs, session="S1"):
     """The asking Tab's Session with the Pane of `batty pane split` below it."""
     found = tree(["T0", "T1"])
@@ -77,7 +82,7 @@ def split_tree(*tabs, session="S1"):
     if session != "S1":
         sessions.append({"id": session, "root": {"leaf": {"pane": pane}}})
     else:
-        sessions[0]["root"] = {"split": {"first": sessions[0]["root"], "second": {"leaf": {"pane": pane}}}}
+        sessions[0]["root"] = halves(sessions[0]["root"], {"leaf": {"pane": pane}})
     return found
 
 
@@ -85,7 +90,7 @@ def view_tree(*ids, **fields):
     """The asking Tab's Session with the views `ids` beside it."""
     found = split_tree()
     leaves = [{"leaf": {"pane": {"id": one, "kind": "git-status", "isFocused": False, "tabs": [], **fields}}} for one in ids or ["V9"]]
-    found["windows"][0]["sessions"][0]["root"]["split"]["second"] = leaves[0] if len(leaves) == 1 else {"split": {"first": leaves[0], "second": leaves[1]}}
+    found["windows"][0]["sessions"][0]["root"]["split"]["right"] = leaves[0] if len(leaves) == 1 else halves(*leaves)
     return found
 
 
@@ -99,7 +104,7 @@ def two_splits(*tabs):
     session = found["windows"][0]["sessions"][0]
     for n, tab in enumerate(tabs or ("T4", "T5"), 4):
         pane = {"id": f"P{n}", "activeTabID": tab, "tabs": [{"id": tab, "title": "./run.sh"}]}
-        session["root"] = {"split": {"first": session["root"], "second": {"leaf": {"pane": pane}}}}
+        session["root"] = halves(session["root"], {"leaf": {"pane": pane}})
     return found
 
 
@@ -111,7 +116,7 @@ def focus_tree(hidden=None, focused="P1", nested=True):
     found = tree(["T0", "T1"])
     root = found["windows"][0]["sessions"][0]["root"]
     new = [{"leaf": {"pane": {"id": f"P{n}", "activeTabID": f"T{n}", "tabs": [{"id": f"T{n}", "title": "sleep"}]}}} for n in (4, 5)]
-    both = {"split": {"first": root, "second": {"split": {"first": new[0], "second": new[1]}}}} if nested else {"split": {"first": {"split": {"first": root, "second": new[1]}}, "second": new[0]}}
+    both = halves(root, halves(*new)) if nested else halves(halves(root, new[1]), new[0])
     found["windows"][0]["sessions"][0]["root"] = both
     for pane in (root["leaf"]["pane"], *(one["leaf"]["pane"] for one in new)):
         pane.update(isHidden=pane["id"] == hidden, isFocused=pane["id"] == focused)
@@ -234,7 +239,7 @@ def looked(title="uitest-remote-ready", other="Batty", **fields):
     """The asking Session with these fields, and one more behind it."""
     found = tree(["T0", "T1"])
     window = found["windows"][0]
-    window["sessions"][0] |= {"name": "Session", **fields}
+    window["sessions"][0] |= {"name": "Session 1", "path": "/x/loop-front-1", **fields}
     window["sessions"][0]["root"]["leaf"]["pane"]["tabs"][1]["title"] = title
     window["sessions"].append({"id": "S2", "name": other, "root": {"leaf": {"pane": {"id": "P2", "tabs": [{"id": "T9", "title": "~"}]}}}})
     return found
@@ -247,7 +252,7 @@ def changing():
     look = {"color": "teal", "symbol": "music", "symbolName": "music.note", "themeDark": "Nord", "themeLight": "Nord"}
     bells = {"entries": [{"id": "B0", "tabID": "T0", "sessionID": "S1"}]}
     return {
-        "ids.json": {"terminal": "r1", "tab": "T1", "session": "S1"}, "before.json": looked(), "during.json": looked("Loop Tab", **SET), "after.json": looked(),
+        "ids.json": {"terminal": "r1", "tab": "T1", "session": "S1"}, "before.json": looked(), "during.json": looked("Loop Tab", **SET), "after.json": looked(name="loop-front-1"),
         "renamed.json": edited(name="Loop Session"), "look.json": edited(**look), "look-again.json": edited(False, **look), "titled.json": edited(title="Loop Tab"),
         "background.json": edited(), "muted.json": edited(muted=True), "reminded.json": edited(reminder={"id": "M1", "note": "Loop Reminder"}),
         "reminders.json": ran({"reminders": [{"id": "M1", "note": "Loop Reminder"}], "answeredBy": MAC}), "cancelled.json": edited(id="M1", result="cancelled"),
@@ -257,20 +262,24 @@ def changing():
 
 
 def saving():
-    """`project-save`: the Session's local Tab T0 goes before the Project is saved."""
+    """`project-save`: once with the Session's local Tab T0, and once after it has gone."""
     name, other = "Remote Loop save 1", {"id": "J1", "name": "Batty", "look": {"color": "blue"}}
 
-    def project(color):
-        return {"id": "J2", "name": name, "opensOn": "remote", "shared": False, "look": {"color": color}, "remote": {"rootPath": "/x/save/work"}}
+    def project(color, ident="J2", name=name):
+        return {"id": ident, "name": name, "opensOn": "remote", "shared": False, "isOpen": ident == "J2", "paneCount": 1, "rootPath": "",
+                "look": {"color": color, "tabCount": 1}, "remote": {"rootPath": "/x/save/work"}}
+    mixed = project("blue", "J3", "Remote Loop mixed 1")
+    left_out = "1 Tab of this Session isn't on test-loop-loop, so it was left out, and the Session doesn't belong to the new Project"
     end = looked()
     end["windows"][0]["sessions"][0]["name"] = name
     end["windows"][0]["sessions"][0]["root"]["leaf"]["pane"]["tabs"].pop(0)
     bells = {"entries": [{"id": "B0", "tabID": "T0", "sessionID": "S1"}]}
     said = {"color": "amber", "symbolName": "envelope.fill", "storedOn": "this-mac"}
     return {
-        "ids.json": {"terminal": "r1", "tab": "T1", "frontTab": "T0", "session": "S1", "project": name, "folder": "/private/x/save/work"},
-        "before.json": looked(), "after.json": end, "projects-before.json": {"projects": [other]}, "projects-created.json": {"projects": [other, project("amber")]},
-        "projects-after.json": {"projects": [other, project("teal")]}, "unclear.json": no("failed", 4, message="Batty on studio couldn't do it: ask the user to choose Projects > Save Session as Project\u2026"),
+        "ids.json": {"terminal": "r1", "tab": "T1", "frontTab": "T0", "session": "S1", "project": name, "mixed": mixed["name"], "folder": "/private/x/save/work"},
+        "before.json": looked(), "after.json": end, "projects-before.json": {"projects": [other]}, "projects-created.json": {"projects": [other, mixed, project("amber")]},
+        "projects-after.json": {"projects": [other, mixed, project("teal")]}, "projects-mixed.json": {"projects": [other, mixed]}, "mixed-list.json": looked(),
+        "mixed.json": ran({"created": True, "changed": True, "name": mixed["name"], "storedOn": "this-mac", "warnings": [left_out]}),
         "close-front.json": {"tabID": "T0"}, "created.json": ran({"created": True, "changed": True, "name": name, **said}),
         "taken.json": no("failed", 4, message="Batty on studio couldn't do it: a Project with that name exists; nothing was saved"),
         "edited.json": ran({"created": False, "changed": True, "color": "teal"}), "edited-again.json": ran({"created": False, "changed": False}),
@@ -759,7 +768,7 @@ def session_of(session, shape, names, tab="tab-{}"):
         if isinstance(shape_, list):
             return {"leaf": {"pane": {"id": f"{session}-{shape_[0]}", "kind": "terminal", "tabs": [{"id": tab.format(one), "title": dict(names)[one]} for one in shape_]}}}
         [(direction, [first, *rest])] = shape_.items()
-        return {"split": {"direction": direction, "left": node(first), "right": node(rest[0] if len(rest) == 1 else {direction: rest})}}
+        return halves(node(first), node(rest[0] if len(rest) == 1 else {direction: rest}), direction)
     window = tree(["T0"])["windows"][0]
     return {"pid": 1, "windows": [{**window, "selectedSessionID": session, "sessions": [*window["sessions"], {"id": session, "root": node(shape)}]}]}
 
@@ -1127,7 +1136,9 @@ expect("another color", change(f"{C}/look.json", edited(color="red", symbol="mus
 expect("a Session that already had it all", change(f"{C}/before.json", looked(**SET)), 1, f"{C}/plain-before")
 for label, field in (("name", {"name": "Session"}), ("mute", {"muted": False}), ("Reminder", {"reminder": None}), ("opacity", {"background": None})):
     expect(f"no new {label}", change(f"{C}/during.json", looked("Loop Tab", **{**SET, **field})), 1, f"{C}/session: ")
-    expect(f"a {label} left behind", change(f"{C}/after.json", looked(**({} if label == "name" else {k: v for k, v in SET.items() if k in field}), **({"name": "Loop Session"} if label == "name" else {}))), 1, f"{C}/session-after")
+    expect(f"a {label} left behind", change(f"{C}/after.json", looked(**({} if label == "name" else {k: v for k, v in SET.items() if k in field}), **({"name": "Loop Session"} if label == "name" else {}))), 1, f"{C}/{'name' if label == 'name' else 'session'}-after")
+expect("a name that isn't the folder's", change(f"{C}/after.json", looked(name="Somebody")), 1, f"{C}/name-after")
+expect("a folder that names no Session", change(f"{C}/after.json", looked()), 0, "PASSED")
 expect("no new title", change(f"{C}/during.json", looked(**SET)), 1, f"{C}/tab-title: ")
 expect("a title left behind", change(f"{C}/after.json", looked("Loop Tab")), 1, f"{C}/tab-title-after")
 expect("another Session renamed", change(f"{C}/during.json", looked("Loop Tab", other="Loop Session", **SET)), 1, f"{C}/other-sessions: ")
@@ -1144,10 +1155,25 @@ expect("a scenario that stopped half way", change(f"{C}/during.json", None), 2, 
 # Its Session is saved as a Project at once.
 P = "project-save"
 stopped = {name: content for name, content in good().items() if not name.startswith(f"{P}/") or name.split("/")[1].split(".")[0] in ("meta", "ids", "before", "projects-before", "bells-before")}
-expect("an older Batty that asks for the first", {**stopped, f"{P}/unclear.json": no("waiting", 12, 100)}, 1, f"{P}/unclear-at-once: expected true, got false")
+expect("an older Batty that asks for the first", {**stopped, f"{P}/mixed.json": no("waiting", 12, 100)}, 1, f"{P}/mixed-at-once: expected true, got false")
 expect("an older Batty that asks", change(f"{P}/created.json", no("waiting", 12, 100)), 1, f"{P}/created-exit-code: expected 0, got 12")
-expect("a guessed place", change(f"{P}/unclear.json", good()[f"{P}/created.json"]), 1, f"{P}/unclear-exit-code: expected 4, got 0")
-expect("no way out named", change(f"{P}/unclear.json", no("failed", 4)), 1, f"{P}/unclear-says")
+expect("a mixed Session that is refused", change(f"{P}/mixed.json", no("failed", 4)), 1, f"{P}/mixed-exit-code: expected 0, got 4")
+said = json.loads(good()[f"{P}/mixed.json"]["stdout"])
+expect("a Tab left out without a word", change(f"{P}/mixed.json", ran({**said, "warnings": []})), 1, f"{P}/mixed-warns")
+expect("a Tab of this Mac named", change(f"{P}/mixed.json", ran({**said, "warnings": [said["warnings"][0] + ": T0"]})), 1, f"{P}/mixed-names-no-place")
+expect("a mixed Session taken over", change(f"{P}/mixed-list.json", looked(name="Remote Loop mixed 1")), 1, f"{P}/session-unchanged")
+
+
+def with_mixed(**fields):
+    data = good()[f"{P}/projects-mixed.json"]["projects"]
+    return change(f"{P}/projects-mixed.json", {"projects": [data[0], {**data[1], **fields}]})
+
+
+expect("nothing saved of a mixed Session", change(f"{P}/projects-mixed.json", good()[f"{P}/projects-before.json"]), 1, f"{P}/one-mixed-project")
+expect("the Tab of this Mac saved too", with_mixed(look={"tabCount": 2}), 1, f"{P}/mixed-has-one-tab")
+expect("a folder of this Mac saved", with_mixed(rootPath="/x/loop-front-1"), 1, f"{P}/mixed-opens-on-the-server")
+expect("the root saved as the folder", with_mixed(remote={"rootPath": "/"}), 1, f"{P}/mixed-opens-on-the-server")
+expect("a mixed Session that is the Project's", with_mixed(isOpen=True), 1, f"{P}/mixed-is-not-open")
 expect("a folder of this Mac told", change(f"{P}/taken.json", no("failed", 4, message="a Project with that name exists; nothing was saved. It is in /Users/me/x")), 1, f"{P}/taken-names-no-place")
 expect("a second Project of the name", change(f"{P}/taken.json", good()[f"{P}/created.json"]), 1, f"{P}/taken-exit-code: expected 4, got 0")
 expect("another reason", change(f"{P}/taken.json", no("failed", 4)), 1, f"{P}/taken-says")
@@ -1159,17 +1185,17 @@ expect("somebody else's Project", change(f"{P}/stranger.json", good()[f"{P}/edit
 
 def with_project(stem, **fields):
     data = good()[f"{P}/{stem}.json"]
-    return change(f"{P}/{stem}.json", {"projects": [data["projects"][0], {**data["projects"][1], **fields}]})
+    return change(f"{P}/{stem}.json", {"projects": [*data["projects"][:-1], {**data["projects"][-1], **fields}]})
 
 
-expect("nothing saved", change(f"{P}/projects-created.json", good()[f"{P}/projects-before.json"]), 1, f"{P}/one-new-project")
+expect("nothing saved", change(f"{P}/projects-created.json", good()[f"{P}/projects-mixed.json"]), 1, f"{P}/one-new-project")
 expect("a Project that opens here", with_project("projects-created", opensOn="this-mac"), 1, f"{P}/opens-on-the-server")
 expect("a Project in another folder", with_project("projects-created", remote={"rootPath": "/x"}), 1, f"{P}/opens-on-the-server")
 expect("a Project that syncs unasked", with_project("projects-created", shared=True), 1, f"{P}/not-shared")
 expect("an edit that isn't stored", with_project("projects-after", look={"color": "amber"}), 1, f"{P}/saved-look")
 both = good()[f"{P}/projects-after.json"]["projects"]
-expect("two Projects", change(f"{P}/projects-after.json", {"projects": [*both, {**both[1], "id": "J3"}]}), 1, f"{P}/still-one-project")
-expect("another Project changed", change(f"{P}/projects-after.json", {"projects": [{**both[0], "look": {"color": "red"}}, both[1]]}), 1, f"{P}/other-projects")
+expect("two Projects", change(f"{P}/projects-after.json", {"projects": [*both, {**both[-1], "id": "J4"}]}), 1, f"{P}/still-one-project")
+expect("another Project changed", change(f"{P}/projects-after.json", {"projects": [{**both[0], "look": {"color": "red"}}, *both[1:]]}), 1, f"{P}/other-projects")
 expect("a save that Belfry doesn't know as done", change(f"{P}/server.json", on_belfry(*[DONE] * 5, DETACHED)), 1, f"{P}/server-saw")
 expect("a Session that isn't the Project's", change(f"{P}/after.json", looked()), 1, f"{P}/session-has-its-name")
 end = good()[f"{P}/after.json"]
@@ -1303,6 +1329,7 @@ expect("a refused jump that moves", several(BE, after_jump=tree(three, "T4")), 1
 expect("a local Tab's row", several(BE, listed=listed_({"id": "B0", "tabID": "T0"})), 1, f"{BE}/only-its-own-tabs")
 expect("a count of other Sessions", several(BE, listed=listed_(others=2)), 1, f"{BE}/others-are-counted")
 expect("a clear that reads all", several(BE, after_clear={"entries": []}), 1, f"{BE}/only-that-row-is-read")
+expect("a Tab whose command still runs", several(BE, closed=no("running", 4)), 1, f"{BE}/closed-exit-code: expected 0, got 4")
 expect("another Session's bells", several(BE, other_session=ran({"entries": []})), 1, f"{BE}/other-session-exit-code")
 expect("a --no-wait that goes through", change(f"{SN}/no-wait.json", SAID), 1, f"{SN}/no-wait-refused")
 expect("a Session that is left", change(f"{SN}/left.json", split_tree(session="S2")), 1, f"{SN}/session-gone")
@@ -1488,6 +1515,8 @@ expect("an Open that is selected and says so", {**good(), **selected_}, 0, "PASS
 expect("an Open that only says it is in front", change(f"{O}/first.json", inside_opened(True, True)), 1, f"{O}/during-front")
 expect("an Open that doesn't say", change(f"{O}/first.json", inside_opened(True, None)), 1, f"{O}/first: expected")
 expect("another Session in front", change(f"{O}/during.json", project_list("A", *PLACED)), 1, f"{O}/during-front")
+for ident, code, said in (("p", 0, "PASSED"), ("Q", 1, f"{O}/first: expected")):
+    expect(f"the Project's id as {ident}", change(f"{O}/first.json", ran({**json.loads(inside_opened(True)["stdout"]), "id": ident})), code, said)
 expect("a second Open that made one", change(f"{O}/second.json", inside_opened(True)), 1, f"{O}/second: expected")
 twice_ = behind_front()
 twice_["windows"][0]["sessions"].append({"id": "A2"})

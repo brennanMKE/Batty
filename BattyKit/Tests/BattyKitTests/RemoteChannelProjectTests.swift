@@ -192,12 +192,23 @@ struct RemoteChannelProjectTests {
         #expect(try ChannelDispatch(Self.open, channel: ScriptedChannelTransport(result: noted)).reports.last == "\(Self.prefix)none runs")
     }
 
+    /// An agent can find out whether the Project is there.
+    @Test func anUnclearAnswerNamesProjectList() throws {
+        for outcome in [RemoteChannelOutcome.pending, .unknown] {
+            let created = try ChannelDispatch(Self.create, channel: ScriptedChannelTransport(outcome))
+            #expect(created.exitCode == 5 && created.reports.joined().contains("may have been done"))
+            #expect(created.reports.joined().hasSuffix("`batty project list` here shows whether the Project is saved, if that Batty is 1.6.11 or later."))
+            #expect(try !ChannelDispatch(Self.edit, channel: ScriptedChannelTransport(outcome)).reports.joined().contains("project list"))
+        }
+    }
+
     @Test func waitingExits12() throws {
         for arguments in [Self.create, Self.edit] {
             // Only a Batty from before 1.6.11 waits for the user.
             let waiting = try ChannelDispatch(arguments, channel: ScriptedChannelTransport(status: .waiting))
             #expect(waiting.exitCode == 12)
-            #expect(waiting.reports == ["batty: Batty on MacBook hasn't done it yet. It may be waiting for the user."])
+            let look = arguments == Self.create ? " \(ChannelAnswer.projectListShowsIt)" : ""
+            #expect(waiting.reports == ["batty: Batty on MacBook hasn't done it yet. It may be waiting for the user.\(look)"])
             #expect(XPCExitCode.awaitingUser == 12)
             #expect(try ChannelDispatch(arguments, channel: ScriptedChannelTransport(status: .declined)).exitCode == XPCExitCode.requestFailed)
         }

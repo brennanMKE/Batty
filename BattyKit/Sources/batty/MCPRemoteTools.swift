@@ -41,7 +41,7 @@ nonisolated enum MCPRemoteTools {
         "pane focus": "Only from and to something of this server. It never brings Batty forward; for attention use `notify`.",
         "tab focus": "Works as `pane_focus`.",
         "session focus": "Works as `pane_focus`.",
-        "project create": "Always pass from-session. symbol/color for a named choice (green, hammer); symbol-name/color-hex for anything else, such as the folder's accent. Saved at once.",
+        "project create": "Always pass from-session. symbol/color for a named choice (green, hammer); symbol-name/color-hex for anything else, such as the folder's accent. Saved at once, only this server's Tabs.",
         "project edit": "Only the Project of this terminal's Session. Fields not given keep their values; from-session replaces the layout. Saved at once.",
         "project list": "Only the Projects that open on this server.",
         "project open": "Only a Project of `project_list`. Its startup commands must be approved already; nothing asks the user.",

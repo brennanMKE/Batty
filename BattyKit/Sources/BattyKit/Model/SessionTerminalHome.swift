@@ -2,6 +2,13 @@
 
 import Foundation
 
+/// The part of a Session that a program on a server may save: the terminal Tabs and the views on that
+/// server. Nothing is read from the rest.
+struct SessionServerPart: Equatable {
+    let pin: String
+    let askingTabID: UUID
+}
+
 /// The computer a Session's terminals run on, as a new Project drafted from
 /// the Session needs it. Reads the Tabs and writes nothing.
 enum SessionTerminalHome: Equatable {
@@ -16,10 +23,10 @@ enum SessionTerminalHome: Equatable {
     /// server is trusted until then. A loaded list without that server hides
     /// the editor's Remote choice for it, so nothing is filled in. `folder`
     /// replaces the folder the terminals share; one with no server-folder
-    /// shape is ignored.
+    /// shape is ignored. With `part` only its Tabs count.
     @MainActor
-    static func of(_ tree: SplitTree, pairedServers: [RemoteServerRef]?, gateOpen: Bool, folder requestedFolder: String? = nil, localHome: String = NSHomeDirectory()) -> SessionTerminalHome {
-        let tabs = terminalTabs(of: tree)
+    static func of(_ tree: SplitTree, pairedServers: [RemoteServerRef]?, gateOpen: Bool, folder requestedFolder: String? = nil, part: SessionServerPart? = nil, localHome: String = NSHomeDirectory()) -> SessionTerminalHome {
+        let tabs = terminalTabs(of: tree, on: part?.pin)
         let servers = tabs.compactMap { $0.remote?.server }
         guard gateOpen, let server = servers.first, pairedServers?.isEmpty != true else { return .thisMac }
         guard servers.count == tabs.count, servers.allSatisfy({ $0.pin == server.pin }) else { return .mixed }
@@ -28,15 +35,29 @@ enum SessionTerminalHome: Equatable {
 
         let home = serverHome(of: tabs)
         let folder = requestedFolder.flatMap { ProjectValidator.isRemoteFolderShape($0) ? SessionProjectCapture.standardizedServerPath($0) : nil }
-            ?? commonFolder(of: tabs.compactMap(remoteFolder(of:)), home: home)
+            ?? commonFolder(of: tabs.compactMap(remoteFolder(of:)), home: home, preferring: frontTab(of: tree, among: tabs, part: part).flatMap(remoteFolder(of:)))
         return .server(
             ProjectRemote(serverKeyHash: server.pin, serverName: (paired ?? server).name, rootPath: folder ?? ""),
             localRoot: folder.map { localFolder(for: $0, serverHome: home, localHome: localHome) } ?? localHome)
     }
 
     @MainActor
-    static func terminalTabs(of tree: SplitTree) -> [TabRuntime] {
-        tree.allPanes.filter { $0.kind == .terminal }.flatMap(\.tabs)
+    static func terminalTabs(of tree: SplitTree, on pin: String? = nil) -> [TabRuntime] {
+        tree.allPanes.filter { $0.kind == .terminal }.flatMap { tabs(of: $0, on: pin) }
+    }
+
+    /// The Tabs of `pane`, or only those on the server with `pin`.
+    @MainActor
+    static func tabs(of pane: PaneRuntime, on pin: String?) -> [TabRuntime] {
+        guard let pin else { return pane.tabs }
+        return pane.tabs.filter { $0.remote?.server.pin == pin }
+    }
+
+    /// The asking terminal, or else the one the user is in.
+    @MainActor
+    private static func frontTab(of tree: SplitTree, among tabs: [TabRuntime], part: SessionServerPart?) -> TabRuntime? {
+        let id = part?.askingTabID ?? tree.allPanes.first { $0.id == tree.focusedPaneID }?.activeTabID
+        return tabs.first { $0.id == id }
     }
 
     /// The folder a remote Tab is in on its server: the one its terminal
@@ -64,16 +85,24 @@ enum SessionTerminalHome: Equatable {
 
     /// The longest common parent, by path component. Folders written from `~`
     /// stay that way when all are; otherwise they are expanded with `home`,
-    /// and without one the first folder is the answer.
-    static func commonFolder(of folders: [String], home: String?) -> String? {
+    /// and without one the first folder that isn't `/` is the answer.
+    ///
+    /// Folders that share only `/` have no common parent worth a Project. They can even be one
+    /// folder, reported once through a link and once by its real path, which can't be told from
+    /// here. `preferred` is the answer then, or the first folder that isn't `/`.
+    static func commonFolder(of folders: [String], home: String?, preferring preferred: String? = nil) -> String? {
         var folders = folders.map(SessionProjectCapture.standardizedServerPath)
         guard let first = folders.first else { return nil }
         if folders.contains(where: { $0.hasPrefix("/") }), folders.contains(where: { $0.hasPrefix("~") }) {
-            guard let home else { return first }
+            guard let home else { return first == "/" ? folders.first { $0 != "/" } : first }
             folders = folders.map { expanding($0, home: home) }
         }
         let common = folders.map { $0.split(separator: "/") }.reduce(folders[0].split(separator: "/")) { common, parts in
             zip(common, parts).prefix { $0 == $1 }.map(\.0)
+        }
+        if folders[0].hasPrefix("/"), common.isEmpty {
+            let front = preferred.map(SessionProjectCapture.standardizedServerPath).map { path in home.map { expanding(path, home: $0) } ?? path }
+            return ([front].compactMap(\.self) + folders).first { $0 != "/" } ?? "/"
         }
         return (folders[0].hasPrefix("/") ? "/" : "") + common.joined(separator: "/")
     }

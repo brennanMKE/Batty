@@ -70,7 +70,8 @@ public nonisolated struct ChannelProject: Codable, Sendable, Equatable {
     public var remote: String?
     public var remoteRoot: String?
     public var opensOn: String?
-    /// Only about what the request asked for.
+    /// About what the request asked for, and which of the Session's Tabs a new Project doesn't have
+    /// as they are.
     public var warnings: [String]?
 
     public init(created: Bool, changed: Bool, storedOn: String = "this-mac") {

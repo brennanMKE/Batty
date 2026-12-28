@@ -670,6 +670,16 @@ def session_state(session):
     return [session.get("name"), session.get("muted", False), bool(session.get("reminder")), background.get("ownTerminalOpacity")]
 
 
+def reset_names(tree, session):
+    """What `session rename --reset` may leave: the name of the Session's folder on this Mac, or
+    `Session N` when it has none or it is no project folder (`WindowRuntime.clearSessionName`)."""
+    for window in rows(tree.get("windows")):
+        for number, one in enumerate(rows(window.get("sessions")), 1):
+            if one.get("id") == session:
+                return [name for name in (Path(str(one.get("path") or "")).name, f"Session {number}") if name]
+    return []
+
+
 def session_states(tree, but):
     return {str(one.get("id")): session_state(one) for w in rows(tree.get("windows")) for one in rows(w.get("sessions")) if one.get("id") != but}
 
@@ -710,7 +720,9 @@ def changes(s):
     for stem, count in (("server-half", 7), ("server", 8)):
         s.check(f"{stem}-saw", [outcome(r) for r in rows(requests_on_server(s, stem).get("requests"))], [["answered", "done", None]] * count)
     after = s.reply("after")
-    s.check("session-after", session_state(next(iter(inside_session(after, session)), {})), session_state(own))
+    end = next(iter(inside_session(after, session)), {})
+    s.check("name-after", end.get("name", MISSING) in reset_names(after, session), True)
+    s.check("session-after", session_state(end)[1:], session_state(own)[1:])
     s.check("tab-title-after", tab_title(after, tab), tab_title(before, tab))
     s.check("other-sessions-after", session_states(after, session), session_states(before, session))
     nothing_opened(s, "during", "after")
@@ -733,16 +745,33 @@ def project_save(s):
     def projects_in(stem):
         return rows(s.reply(stem).get("projects"))
     # An app that still asks answers `waiting`, and the scenario stopped there.
-    s.check("unclear-at-once", s.load("unclear.json").get("exit", MISSING) != 12, True, needed=True)
-    refused("unclear", "failed", "Save Session as Project")
+    s.check("mixed-at-once", s.load("mixed.json").get("exit", MISSING) != 12, True, needed=True)
+    before, folder = s.reply("before"), str(ids.get("folder")).removeprefix("/private")
+
+    def place(project):
+        remote = project.get("remote") or {}
+        return [project.get("opensOn"), str(remote.get("rootPath")).removeprefix("/private"), project.get("rootPath")]
+    # The Tab of this Mac is left out, and nothing is told of it but the count.
+    mixed = inside(s, "mixed")
+    s.check("mixed-says", [mixed.get(key) for key in ("created", "changed", "name")], [True, True, ids.get("mixed")], needed=True)
+    warnings = mixed.get("warnings") if isinstance(mixed.get("warnings"), list) else []
+    s.check("mixed-warns", [len(warnings), str(warnings[:1]).count("1 Tab of this Session isn't on"), "doesn't belong to the new Project" in str(warnings)], [1, 1, True])
+    mine = next((p.get("title") for one in panes(before) for p in rows(one.get("tabs")) if p.get("id") == ids.get("frontTab")), None)
+    s.check("mixed-names-no-place", [part for part in ("/", str(mine), str(ids.get("frontTab"))) if part in str(warnings)], [])
+    old = [one.get("id") for one in projects_in("projects-before")]
+    first = [p for p in projects_in("projects-mixed") if p.get("id") not in old]
+    s.check("one-mixed-project", [p.get("name") for p in first], [ids.get("mixed")], needed=True)
+    s.check("mixed-opens-on-the-server", place(first[0]), ["remote", folder, ""])
+    s.check("mixed-has-one-tab", [first[0].get("paneCount"), (first[0].get("look") or {}).get("tabCount")], [1, 1])
+    s.check("mixed-is-not-open", first[0].get("isOpen"), False)
+    s.check("session-unchanged", [inside_session(s.reply("mixed-list"), session), tab_ids(s.reply("mixed-list"))], [inside_session(before, session), tab_ids(before)])
     s.reply("close-front")
     created = inside(s, "created")
     s.check("created-says", [created.get(key) for key in ("created", "changed", "name", "color", "symbolName")], [True, True, name, "amber", "envelope.fill"], needed=True)
-    known = projects_in("projects-before")
+    known = projects_in("projects-mixed")
     new = [p for p in projects_in("projects-created") if p.get("id") not in [one.get("id") for one in known]]
     s.check("one-new-project", [p.get("name") for p in new], [name], needed=True)
-    remote = new[0].get("remote") or {}
-    s.check("opens-on-the-server", [new[0].get("opensOn"), str(remote.get("rootPath")).removeprefix("/private")], ["remote", str(ids.get("folder")).removeprefix("/private")])
+    s.check("opens-on-the-server", place(new[0]), ["remote", folder, ""])
     s.check("not-shared", new[0].get("shared") or False, False)
     refused("taken", "failed", "a Project with that name exists; nothing was saved")
     edited = inside(s, "edited")
@@ -755,7 +784,7 @@ def project_save(s):
     s.check("other-projects", [p for p in after if p.get("id") != new[0].get("id")], known)
     s.check("saved-look", next(((p.get("look") or {}).get("color") for p in after if p.get("id") == new[0].get("id")), MISSING), "teal")
     s.check("server-saw", [outcome(r) for r in rows(requests_on_server(s, "server").get("requests"))], [["answered", "done", None]] * 6)
-    before, end = s.reply("before"), s.reply("after")
+    end = s.reply("after")
     s.check("session-has-its-name", [one.get("name") for one in inside_session(end, session)], [name])
     s.check("other-sessions", session_states(end, session), session_states(before, session))
     s.check("tabs", tab_ids(end), sorted(t for t in tab_ids(before) if t != ids.get("frontTab")))
@@ -1016,7 +1045,7 @@ def focus(s):
         if not isinstance(node, dict):
             return []
         halves = node.get("split")
-        if isinstance(halves, dict) and all("leaf" in (halves.get(k) or {}) for k in ("first", "second")):
+        if isinstance(halves, dict) and all("leaf" in (halves.get(k) or {}) for k in ("left", "right")):
             return [tab_ids({"windows": [{"sessions": [{"root": node}]}]})]
         return [one for child in node.values() for one in splits(child)]
 
@@ -1446,10 +1475,11 @@ def project_open(s):
     s.check("only-this-servers", [one.get("name") for one in found if one.get("name") == ids.get("private") or not str(one.get("name")).startswith("Remote Loop ")], [])
 
     def told(answer):
-        return [*(answer.get(key) for key in ("id", "name", "created")), isinstance(answer.get("focused"), bool)]
+        # `batty` prints ids in upper case; the run notes them in lower case.
+        return [str(answer.get("id")).lower(), answer.get("name"), answer.get("created"), isinstance(answer.get("focused"), bool)]
     opens = {"during": inside(s, "first"), "after": inside(s, "second")}
-    s.check("first", told(opens["during"]), [p.id, ids.get("project"), True, True])
-    s.check("second", told(opens["after"]), [p.id, ids.get("project"), False, True])
+    s.check("first", told(opens["during"]), [str(p.id).lower(), ids.get("project"), True, True])
+    s.check("second", told(opens["after"]), [str(p.id).lower(), ids.get("project"), False, True])
     secret, invented = refused_inside(s, "private", "invalid", 4), refused_inside(s, "invented", "invalid", 4)
     s.check("same-refusal", secret, invented)
     s.check("same-text", s.load("private.json").get("stderr", MISSING), s.load("invented.json").get("stderr"))

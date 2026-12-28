@@ -455,8 +455,13 @@ In a remote terminal (`BELFRY_TERMINAL_ID` set, no `BATTY_*`) `project create
 terminal, which saves at once. A Batty before 1.6.11 there opens the Project
 Editor for the user instead (exit `4` if they close it, `12` if they don't
 decide in 100 seconds). Exit `4` says why nothing was saved: a Project with that
-name exists, the picture couldn't be loaded, or the Session also has Tabs that
-aren't on this server. `project edit` works only for the Project of the terminal's own
+name exists, the picture couldn't be loaded, or the terminal's folder isn't
+known. If the Session also has Tabs that aren't on this server, the new Project
+gets only those that are, `warnings` says how many Tabs and views were left out, and the Session
+isn't connected to it; `project edit --from-session` is refused then. After an
+unclear answer (exit `5` or `12`), `project list` shows whether the Project was
+saved. If the Tabs share no folder but `/`, the Project gets the asking
+terminal's folder. `project edit` works only for the Project of the terminal's own
 Session. Options that name a command, a layout, a file or a folder on the
 user's Mac are refused, and so is moving the Project to that Mac. A Project that
 doesn't open on this server keeps its server, folder and layout. Name a

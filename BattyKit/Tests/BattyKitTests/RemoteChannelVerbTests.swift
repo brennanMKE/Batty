@@ -71,7 +71,7 @@ struct RemoteChannelVerbTests {
                 "tab \(u) pane=\(p) session=\(s) \"zsh\"",
             ]),
             (["session", "info"], [
-                "session \(s) \"Help Desk\"",
+                "session \(s) \"Help Desk\" color=teal",
                 "  pane \(p) kind=terminal otherTabs=2",
                 "    tab \(t) \"claude\" active cwd=/home/me/web",
                 "    tab \(u) \"zsh\"",

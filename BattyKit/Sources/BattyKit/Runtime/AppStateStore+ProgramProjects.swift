@@ -27,6 +27,12 @@ extension AppStateStore {
         let server: RemoteServerRef
 
         var removesPicture: Bool { fields.picture == .removed }
+
+        func adding(_ more: [String]) -> Wanted {
+            var wanted = self
+            wanted.warnings += more
+            return wanted
+        }
     }
 
     private enum PictureLookup {
@@ -48,7 +54,9 @@ extension AppStateStore {
         case .turnedOff: .declined
         case .nameTaken: .failed("a Project with that name exists; nothing was saved")
         case .unclearFolder:
-            .failed("not every terminal of this Session is on \(server.name), or their folder there isn't known, so nothing was saved; ask the user to choose Projects > Save Session as Project\u{2026} in Batty")
+            .failed("the folder of this Session on \(server.name) isn't known, so nothing was saved; give it with --remote and --remote-root, or ask the user to choose Projects > Save Session as Project\u{2026} in Batty")
+        case .tabsElsewhere:
+            .failed("this Session also has Tabs that aren't on \(server.name), so its layout wasn't saved and nothing was changed; ask the user to update the Project in Batty's Projects menu")
         case .layoutLoss:
             .failed("Panes, Tabs or startup commands that the Project has would be lost, so nothing was saved; ask the user to update the Project in Batty's Projects menu")
         case .opensElsewhere: .failed("this Project doesn't open on \(server.name); ask the user to change that in Batty")
@@ -75,8 +83,26 @@ extension AppStateStore {
             wanted.request.imageOpacityPercent = TerminalBackgroundSettings.percent(TerminalBackgroundSettings.cliFirstImageOpacity)
         }
         return .perform(saving(wanted, picture, askedFrom: location) { written, picture in
-            Self.answer(wanted, picture, saved: written.saved, created: true, changed: true)
+            Self.answer(wanted.adding(Self.leftOutWarnings(written, server: server)), picture, saved: written.saved, created: true, changed: true)
         })
+    }
+
+    /// The count of Tabs is the one that `session.info` gives, which lists every view. Nothing else is
+    /// told of either.
+    private static func leftOutWarnings(_ written: WrittenProject, server: RemoteServerRef) -> [String] {
+        var warnings: [String] = []
+        if written.tabsLeftOut > 0 {
+            let tabs = written.tabsLeftOut == 1 ? "1 Tab of this Session isn't on \(server.name), so it was left out" : "\(written.tabsLeftOut) Tabs of this Session aren't on \(server.name), so they were left out"
+            warnings.append("\(tabs), and the Session doesn't belong to the new Project")
+        }
+        if written.viewsLeftOut > 0 {
+            warnings.append(written.viewsLeftOut == 1 ? "1 view of this Session doesn't read \(server.name), so it was left out" : "\(written.viewsLeftOut) views of this Session don't read \(server.name), so they were left out")
+        }
+        if written.tabsOutsideFolder > 0 {
+            let tabs = written.tabsOutsideFolder == 1 ? "1 Tab has a folder that isn't in the Project's by its path, so it opens" : "\(written.tabsOutsideFolder) Tabs have folders that aren't in the Project's by their paths, so they open"
+            warnings.append("\(tabs) in the Project's folder; --remote with --remote-root chooses another one")
+        }
+        return warnings
     }
 
     // MARK: - Edit
@@ -99,7 +125,7 @@ extension AppStateStore {
         if edit.fromSession { wanted.request.layout = .fromSession(location.session.id) }
         // The writer looks again. This saves a download for nothing.
         if wanted.request.hasRemoteFields || edit.fromSession,
-           !ProgramProjectWrite(server: server, refusal: { nil }).isHome(of: stored),
+           !ProgramProjectWrite(server: server, askingTabID: location.tab.id, refusal: { nil }).isHome(of: stored),
            case .failed(let why) = Self.programOutcome(of: ProjectWriteFailure(.opensElsewhere), server: server) {
             return .failed(why ?? "")
         }
@@ -121,7 +147,7 @@ extension AppStateStore {
         return .perform(saving(wanted, newPicture, editing: stored.id, askedFrom: location) { written, copied in
             var before = written.previous
             before?.modifiedAt = written.saved.modifiedAt
-            return Self.answer(wanted, copied ?? picture, saved: written.saved, created: false, changed: asksWithheld || before != written.saved)
+            return Self.answer(wanted.adding(Self.leftOutWarnings(written, server: server)), copied ?? picture, saved: written.saved, created: false, changed: asksWithheld || before != written.saved)
         })
     }
 
@@ -144,7 +170,7 @@ extension AppStateStore {
         return { [weak self] finish in
             guard let self else { return finish(.failed(nil)) }
             Task {
-                var program = ProgramProjectWrite(server: server, refusal: { [self] in
+                var program = ProgramProjectWrite(server: server, askingTabID: askingTab, refusal: { [self] in
                     guard RemoteHostRequestPolicyStore.programPolicy(pin: server.pin, defaults: preferences) != .never else { return .turnedOff }
                     guard let session = controllingLocation(ofTab: askingTab)?.session, session.id == sessionID else { return .controlLost }
                     return projectID == nil || session.projectID == projectID ? nil : .changedMeanwhile

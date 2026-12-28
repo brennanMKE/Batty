@@ -264,9 +264,33 @@ struct SaveRemoteSessionAsProjectTests {
 
     @Test func similarNamesAreNotAParent() {
         #expect(SessionTerminalHome.commonFolder(of: ["/srv/app", "/srv/app2"], home: nil) == "/srv")
-        #expect(SessionTerminalHome.commonFolder(of: ["/srv/app", "/opt/app"], home: nil) == "/")
+        #expect(SessionTerminalHome.commonFolder(of: ["/srv/app", "/opt/app"], home: nil) == "/srv/app")
         #expect(SessionTerminalHome.commonFolder(of: ["~/a", "~/b"], home: nil) == "~")
         #expect(SessionTerminalHome.commonFolder(of: [], home: "/Users/ann") == nil)
+    }
+
+    /// `/` only when every terminal is there.
+    @Test func foldersThatShareOnlyTheRootGiveOneOfThem() {
+        typealias Home = SessionTerminalHome
+        #expect(Home.commonFolder(of: ["/srv/app", "/opt/app"], home: nil, preferring: "/opt/app") == "/opt/app")
+        #expect(Home.commonFolder(of: ["/", "/opt/app"], home: nil, preferring: "/") == "/opt/app")
+        #expect(Home.commonFolder(of: ["/", "~/app"], home: nil) == "~/app")
+        #expect(Home.commonFolder(of: ["/", "/"], home: nil, preferring: "/") == "/")
+        #expect(Home.commonFolder(of: ["~/app", "/opt/app"], home: "/Users/ann", preferring: "~/app") == "/Users/ann/app")
+        #expect(Home.commonFolder(of: ["/srv/app/a", "/srv/app/b"], home: nil, preferring: "/srv/app/b") == "/srv/app")
+    }
+
+    /// The user's own save, with the Tab in front.
+    @Test func theDraftTakesTheFolderOfTheTabInFront() throws {
+        let f = try plain()
+        defer { f.tearDown() }
+        let session = try session(f, tabs: [remoteTab("/Users/ann/dev/app"), remoteTab("/Volumes/External/dev/app")])
+        let pane = session.tree.root.firstLeafPane
+        pane.activeTabID = pane.tabs[1].id
+        let draft = newDraft(f, session)
+        #expect(draft.remote?.rootPath == "/Volumes/External/dev/app")
+        #expect(folders(draft) == [".", "."])
+        #expect(Array(draft.captureNotes.keys) == [.tabDirectory(slot: 0, tab: 0)])
     }
 
     @Test func anUnknownServerFolderLeavesTheRootEmpty() throws {
