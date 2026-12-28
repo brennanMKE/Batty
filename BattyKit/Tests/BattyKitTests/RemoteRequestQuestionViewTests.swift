@@ -234,7 +234,7 @@ struct RemoteRequestQuestionViewTests {
     // MARK: - Showing a terminal
 
     private func showQuestion(command: String = "/bin/zsh -lic claude", reason: String? = "wants to edit files outside its folder") async throws -> RemoteRequestQuestion {
-        let fixture = ProgramShowFixture()
+        let fixture = ProgramShowFixture(asksTheUser: true)
         fixture.serve([ProgramShowFixture.terminal(command: command)])
         try await fixture.ask(reason.map { ["reason": .string($0)] } ?? [:])
         return try #require(fixture.question)
@@ -287,7 +287,7 @@ struct RemoteRequestQuestionViewTests {
 
     /// Terminals named `names`, each with its number in its folder.
     private func severalQuestion(_ names: [String], reason: String = "they wait for your approval") async throws -> RemoteRequestQuestion {
-        let fixture = ProgramShowFixture()
+        let fixture = ProgramShowFixture(asksTheUser: true)
         let ids = names.indices.map { "t\($0)" }
         fixture.serve(zip(ids, names).map { id, name in
             ProgramShowFixture.terminal(id, folder: "/srv/\(id)", command: "run \(id)", description: name, parent: "asking")

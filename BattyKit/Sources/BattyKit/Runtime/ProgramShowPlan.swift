@@ -21,6 +21,10 @@ enum ShownAccess: Equatable {
 
     var role: TerminalRole { types ? .controller : .observer }
 
+    /// Whether Take Control is the user's in the new Tab, also when only the terminal's creator may
+    /// control it: that is this Mac, and only this Mac's own state keeps the Tab from typing now.
+    var leavesTakeControl: Bool { types || self == .watch(.otherTab) || self == .watch(.signIn) }
+
     /// What the Tab gets on Allow: what the rules say `now`, and never more than the question said.
     func granted(now: ShownAccess) -> ShownAccess {
         switch (self, now) {
@@ -58,6 +62,16 @@ extension ShownAccess.WatchReason {
         case .signIn: String(localized: "typing in it needs a new sign-in")
         }
     }
+
+    /// For the program, when it just started the terminal and the user has no Take Control in it: what
+    /// `pane split` runs there would wait for nothing. Nil when it can still start.
+    var neverStartsText: String? {
+        switch self {
+        case .notPermitted: "that Mac may only watch terminals on this server, so nobody could start it there"
+        case .notFromHere: "another Mac opened this terminal, so the user could only watch a new one from it, and it would never start"
+        case .asked, .otherDevice, .otherTab, .otherProgram, .agent, .noIfUncontrolled, .signIn: nil
+        }
+    }
 }
 
 /// Why one terminal isn't shown.
@@ -80,7 +94,7 @@ enum ShowRefusal: Equatable {
         case .notListed: ChannelTerminalShow.notListedMessage
         case .ended: "that terminal has ended"
         case .unknownKind: "that terminal is of a kind or in a state that this version of Batty doesn't know"
-        case .changed: "that terminal isn't the one the question was about any more"
+        case .changed: "that terminal isn't the same one any more"
         case .declined: "the user chose Don't Allow for it less than 10 minutes ago"
         case .left: "its Tab isn't in this terminal's Session any more"
         }

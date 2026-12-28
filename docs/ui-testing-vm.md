@@ -899,8 +899,7 @@ the memory protocol with the two runners above, through `tools/vm-lib.zsh`. `AGE
 runner", says what it may do. It uses no XCUITest so far.
 
 The first group of scenarios runs against the stand-in Paired Server (#0952), scenario `mixed`. The second
-runs against a throwaway Belfry server in the guest, with BattyGateway, BattyHost and real shells. Clicks
-on a program's question come with the rest of part E.
+runs against a throwaway Belfry server in the guest, with BattyGateway, BattyHost and real shells.
 
 ```bash
 tools/run-remote-loop-vm.sh                      # all scenarios against HEAD
@@ -930,19 +929,6 @@ setting "Let agents open remote terminals as controller" is written with `defaul
 | `detach` | `tab close`, then `remote attach --last` | Listed as disconnected in between, then back in a new Tab |
 | `off` | Quits, reopens with the opt-in off | `feature-off` from `servers`, `list` and `attach --observe`, and no server named in any output |
 
-**Not there yet: `show-several` (#1330).** One question about several terminals, with a click on **Allow**: the column of
-Panes, the focus, control that moves from a Tab in another Session, exit 14. Nothing in this loop can click so far, so both
-runners refuse the name, and `notRun` lists it. Missing for it, all of part E:
-
-- **A UI test that uses the app as the loop opened it.** Every launch helper in `BattyUITests` starts the app itself, in
-  test mode, and those for questions with the stand-in Paired Server. So they reach neither the throwaway server nor its
-  terminals. The new test has to attach to the running app without launching it, open the question from the Tab
-  (**Review Request…**), and click the button `remote-request.<pane>.allow`, which has its identifier already.
-- **A step that runs it in the middle of a scenario:** `xcodebuild test-without-building` with the build from
-  `setup build`, while the program's question is open, with a bound and an exit code of its own. Whether the app keeps its
-  process and its Tabs meanwhile has to be seen in a run.
-- **A screen without the `screencapture` question** ("Screenshots", below), which could cover the button.
-
 **With a real server.** `server` starts `belfry-beta test-server --json` (`AGENTS.md`: only a server that the
 run started itself), pairs with it through a TCP relay on loopback, starts BattyHost's and BattyGateway's
 agents, and opens the app as a user would: no test mode, Keep terminals running at its default. Only the
@@ -965,21 +951,17 @@ what `pane output` reads, also after a relaunch. Anything else that arrives on i
 | `relaunch-quick` | Quits, makes a new job of the helper, opens, quits as soon as the Tab is back and its place is saved, opens at once | From the app's log: one attempt to reach the helper, none that failed, and the same helper (its pid) as before the quick quit. The same Tab and terminal, in control; every line once |
 | `requests` | In the terminal, `batty id`, `list`, `session info`, `background list`, `reminder list`, `notify`, while another Session with a Tab of this Mac is in front | Each answers with exit 0, names this Mac, and means the asking Tab; the other Tabs are only a number; no id, name, title or folder of another Session, no My Images; another Session's id gets the same refusal as one that doesn't exist; the row in the Bell Feed; Belfry's own view of each request |
 | `changes` | In a terminal of its own, in a Session where the loop opened every Tab (else ERROR): `session rename`, `session set` (color, symbol, Theme) twice, `tab rename`, `background apply --terminal-opacity 80`, `session mute`, `session remind`, `reminder list`, `reminder cancel`, `session unmute`, then the resets | Each exits 0 with `changed` true, without a question; the same look asked for again has `changed` false; Belfry says that each was answered; `list` has the new name, mute, Reminder, opacity and Tab title on that Session, and every other Session as before; no bell, the same Session in front; after the resets everything is as before. A Batty that asks first answers `waiting` (exit 12), and the scenario stops there and fails |
-| `ask-dropped` | `terminal show` of a terminal that the asking one started, which nobody answers. The relay stops; a new question, the server is frozen and goes on; the Tab is closed | A second request is `busy` (exit 4), without waiting for the user; exit 5 `pending` when the connection or the Tab goes, and `cancelled`, `detached` in Belfry; `batty id` to a frozen server ends with exit 5 `unknown`; the question outlives the freeze; the other terminal has no Tab |
-| `ask-unanswered` | The same question, left alone for 100 s; the Tab is closed and the terminal shown again | Exit 12 `waiting`; until the Tab is closed another request is still `busy`; afterwards a new question can be asked, so nothing was left; the other terminal has no Tab |
 | `no-client` | `batty id` with the Tab closed, with a Tab that observes, and with a Tab that controls it again | Exit 3 "No Batty controls this terminal." twice, also for a verb that changes the Session; Belfry says `notSent`; then the new Tab's id |
 | `close-keeps` | On a terminal that only this Mac uses, `batty tab close`; then it is shown again in a Session of its own, and `batty session close` | The Tabs are gone, the terminal runs on with the same process after each, and the Tab's log has no `terminate` (#1331). ⌘W, which does end such a terminal, needs a key and isn't in the loop yet |
 | `child-request` | `batty id` in a terminal made with `belfry-beta create --as-parent` | Exit 3 without a Tab and with one that observes; the parent's request still means the parent's Tab |
-| `show-ask` | `batty terminal show` for an id that isn't there, for the asking terminal, and from a new `--as-parent` terminal for itself; for two ids that aren't there (`none-left`); for the asking terminal twice and one that isn't there (`partly`); for nine ids (`too-many`). Then for the new terminal, which nobody answers, and once more; the Tab is closed. Shown again, one request with `--split right` for the new terminal twice, one that isn't there and the asking one (`several`); the Tab is closed | Exit 4 with the `--as-parent` hint, and with each id named; exit 0 with `changed` false and one entry, the asking Tab; exit 3; exit 14 with one entry for each id; exit 1, and the server got no request. None of them rings. Each question rings once, without the program's reason; the one about several says one terminal, which is all that Allow would open. Meanwhile another one is `busy`, but `session rename` is done at once and leaves the question open, and no Tab or Pane opens; exit 5 `pending` when the Tab goes |
+| `show` | `batty terminal show` for an id that isn't there, for the asking terminal, and from a new `--as-parent` terminal for itself; for two ids that aren't there (`none-left`); for the asking terminal twice and one that isn't there (`partly`); for nine ids (`too-many`). Then for the new terminal, and once more; its Tab is closed. Then one request with `--split right` for the new terminal twice, one that isn't there and the asking one (`several`). Nobody clicks | Exit 4 with the `--as-parent` hint, and with each id named; exit 0 with `changed` false and one entry, the asking Tab; exit 3; exit 14 with one entry for each id; exit 1, and the server got no request. None of them opens anything. Then exit 0 with `opened`, and the Tab is there with the answer: right after the asking one, not selected, the same Session in front, and it controls the terminal; the second time `shown`, with no second Tab. `several` gives exit 14 and one new Pane with one Tab. Nothing rings. A Batty that asks first answers `waiting` (exit 12) and fails |
 | `split` | `batty pane split --vertical --cwd <folder> --command ./run.sh` in the terminal, and nobody clicks. While the command runs, `pane state`, `pane output`, `pane close` without `--force`, and `pane wait`, `pane state` and `pane output` for ids that aren't its own; then the command ends with 7, and `pane output` once more. Last, `pane close` in the terminal | The Pane opens by itself, beside the asking one in the same Session, with a Tab that controls the terminal, and nothing rings; the command runs in that folder on a terminal; `running`, and the line that the command printed; exit 4 for the other four; `pane wait` gives exit 9 with `exitCode` 7; the Pane is still there until `pane close`, which says `closed` and leaves the Tabs and Panes of before |
 | `split-wait` | `batty pane split --command "./run.sh late" --wait --timeout 2` with a script that waits for a file, then `pane state` and `pane output` for it; then another split with `--wait --notify`. Another Session comes to the front, both scripts end with 3, and `pane wait` takes up the first wait again, then `pane output` reads that Pane. Nobody clicks | Exit 10 with `timedOut`, and the command is `running`; the second split gives exit 9 with `exitCode` 3 and its terminal's id, and `pane wait` the same for the first; `pane output` has that script's lines, one while it runs and both after it ended; two new Panes, which stay; the Bell Feed has one row for the second Pane's Tab, "run.sh exited 3", and none for the others |
 | `tab-new` | `batty tab new --command "./run.sh front 5"` in the terminal, then the same with `--background` and another script. Nobody clicks and nobody looks at the second Tab. Then both scripts end, with 5 and 6, and `tab close --tab` in the terminal closes the second Tab | Two new Tabs at the end of the asking Tab's Pane and no new Pane, both controlling their terminals; the first is selected and stays so; the second's command runs although its Tab was never shown; nothing rings; `pane wait --tab` gives exit 9 with 5 and 6; the Tabs are still there afterwards; `tab close` says `closed`, and only that Tab is gone |
-| `show-unanswered` | The same question, left alone for 100 s | Exit 12 `waiting`; until the Tab is closed another request is `busy`; no Tab opens and the front Session stays |
 | `unshown` | Another Session in front, then quits and opens. The terminal's Tab isn't shown while its program sends an OSC 9 and runs `batty notify`; then it is | Belfry says that it is controlled again; the same grid and process; the other Session is still in front; one Bell Feed row for each; `pane output` fails before the Tab is shown and reads it afterwards; shown, every line once, the cursor is below the last one, and no further row |
 | `unshown-elsewhere` | As above, with a server of its own, and a second device takes control while Batty is closed. Then the Tab is shown | That device never loses control; Batty never asks for it; the Tab observes; the OSC 9 still makes a row |
 | `unshown-ended` | Another Session in front, quits; the terminal's program ends with code 7; opens. Then the Tab is looked at for the first time (in the VM with `batty tab focus`; on this Mac by closing the Session in front, since `tab focus` would bring Batty Beta forward), and `list` and `tab close` follow | The Tab is back, not in front, and then says that its terminal ended; `tab close` works; on this Mac no answer after the showing took over 1 s (`answers-over-1-s`), in the VM that is only noted. Works with Batty Beta 1.6.7 |
 | `unshown-many` | Twelve terminals, quits and opens | All controlled within 60 s; never more than four Tabs opening at once |
-| `unshown-question` | In a Tab that isn't shown after a relaunch, a program asks to show another terminal; then the Tab is shown | Before and after, Belfry has the same request, still waiting; another request is `busy`; the app's log has one attach as controller; `pane output` reads every line once; the cursor is below the last one; the program hears `pending` only when the Tab is closed; the other terminal has no Tab |
 | `child` | In the terminal, `belfry-beta create --as-parent` | Listed with its parent, not as Batty's own; `remote attach` is refused as controller and works with `--observe`; `remote terminate` closes that Tab and leaves the parent |
 | `modes-late` | A new `--as-parent` terminal's program prints three lines, switches to the alternate screen and prints 5 MB there, more than the server keeps. Only then a Tab observes it; then the program leaves that screen and prints one line | The Tab shows the program's last screen and nothing else; afterwards only the new line, so nothing was drawn on the main screen; the app's log says that the server named the modes, once |
 | `control-named` | A second paired device takes control of an `--as-parent` terminal that a Tab observes, and lets go again. On a server of its own, as `unshown-elsewhere` | The app's log says that the server told it both times, that somebody has control and that nobody has |
@@ -1016,10 +998,8 @@ what `pane output` reads, also after a relaunch. Anything else that arrives on i
 | `view-only` | A new server with `--permissions observeOthers,observeLocal` | `remote open` is refused with `cant-create` and makes nothing; `createDenied`; a terminal made on the server can be observed, not controlled |
 
 **Requests.** The terminal's program runs `batty`, so nothing is typed, and its exit code, output and seconds
-are saved. Belfry's view is `belfry-beta info <id> --json`, key `clientRequests`. Whether a question is open is
-asked with a second request, `batty terminal show no-such-terminal`: `busy` means yes, `failed` no, and it opens nothing. Nobody can allow, decline or review a question here, and there is
-no way to do it by program; that is for XCUITest in the VM. A terminal from `--as-parent` can only be
-observed by an agent, so that its requests work once a person controls it isn't tested either.
+are saved. Belfry's view is `belfry-beta info <id> --json`, key `clientRequests`. Nothing asks the user. With `remote attach` an agent can only observe a
+terminal from `--as-parent`; `show` gets one that this Mac controls. That terminal's own requests aren't tested.
 
 **The other device** of `unshown-elsewhere` has a key of its own, since a client with Batty's key counts as Batty.
 The scenario's server pairs two (`--devices 2`, Belfry 0219) and lets both take control from each other, so only
@@ -1168,10 +1148,8 @@ temporary home on a port outside Belfry's own (7600 to 7699). It refuses to star
 - Keep terminals running is off, since a restart would end the terminals;
 - Batty Beta still has servers from before Belfry's client store, which the run's gateway would take over.
 
-**`ask-unanswered`, `show-unanswered`, `unshown-many`, `needs-you-alone` and `server-back` run only with `--full` or by name,**
-since each takes about two minutes; a server makes only six new terminals a minute. The questions can't run beside the
-others: they restart the app and freeze or end the server, which ends an open question. `notRun` says that it was
-left out. The VM runner always runs them.
+**`unshown-many`, `needs-you-alone` and `server-back` run only with `--full` or by name,** since each takes about two
+minutes; a server makes only six new terminals a minute. `notRun` says that it was left out. The VM runner always runs them.
 
 **`server-restart` runs here only by name,** not with `--full`. `project-server-restart` doesn't run here at all, since the server
 types commands into a login shell.

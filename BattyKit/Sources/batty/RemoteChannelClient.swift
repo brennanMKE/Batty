@@ -60,8 +60,8 @@ nonisolated struct RemoteChannelWaitNotice {
     private static func text(for kind: ChannelVerb.Kind) -> String {
         switch kind {
         case .tell: "batty: waiting for the Batty showing this terminal…"
-        case .edit: "batty: waiting for the Batty showing this terminal. An older version asks the user first, for up to 100 seconds. Ctrl-C withdraws the request."
-        case .show, .change: "batty: waiting for the user in Batty on the Mac showing this terminal, for up to 100 seconds. Ctrl-C withdraws the request."
+        case .edit, .show: "batty: waiting for the Batty showing this terminal. An older version asks the user first, for up to 100 seconds. Ctrl-C withdraws the request."
+        case .change: "batty: waiting for the user in Batty on the Mac showing this terminal, for up to 100 seconds. Ctrl-C withdraws the request."
         }
     }
 

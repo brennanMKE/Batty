@@ -1216,9 +1216,9 @@ Hints: destructive
 
 ### `batty terminal show`
 
-In a remote terminal: ask the user to open other terminals of this server beside this one, in the Batty they are looking at.
+In a remote terminal: open other terminals of this server beside this one, in the Batty the user is looking at.
 
-For terminals you started that need the user: name them all in one call. `role` observer in the reply: they can only watch it. `notShown`: `message` says why. `waiting` (exit code 12): they haven't decided yet; don't ask again at once.
+For terminals you started that need the user: name them all in one call. `role` observer in the reply: they can only watch it. `notShown`: `message` says why. `waiting` (exit code 12): an older Batty asks the user first; don't ask again at once.
 
 Hints: idempotent
 
@@ -1227,7 +1227,7 @@ Hints: idempotent
 | `<ids>` | positional | array | yes |  |  |  | The full ids of 1 to 8 terminals, as `belfry create` prints them. |
 | `--json` | flag | boolean | no | false |  |  | Emit JSON: changed, and for each of terminals its terminalID, state (opened, shown or notShown), tabID, paneID and role, or reason and message. |
 | `--observe` | flag | boolean | no | false |  |  | Open them only to watch. Without it the user can also type in each one that Batty may control. |
-| `--reason` | option | string | no |  |  |  | Why the user is needed, at most 200 characters. Shown as what the program says. |
+| `--reason` | option | string | no |  |  |  | Why the user is needed, at most 200 characters. Only a Batty before 1.6.11 shows it; use `batty notify` to say it. |
 | `--split` | option | string | no |  | right, down |  | Split Panes instead of opening Tabs: right stacks a Pane for each terminal on the right; down takes one terminal only. |
 
 ## `agent`
@@ -1470,7 +1470,7 @@ In a remote terminal, `batty` (if installed on the server) can ask the Batty on 
 - **Reaches your Mac:** `batty notify`, `batty id`, `batty list`, `batty session info`, `batty session rename`, `batty session set`, `batty session mute` and `unmute`, `batty session remind`, `batty reminder list` and `cancel`, `batty tab rename`, `batty background list`, `batty background apply`, `batty project create --from-session` and `batty project edit`. They work on the terminal's own Session, at once. The two `project` commands save that Session as a Project or change its Project; they refuse options that name a command or a folder on your Mac.
 - **Opens a Pane beside the terminal** (Batty 1.6.10 and later, with Belfry 0.4.0 or later): `batty pane split --command "make test"` runs the command on the server in a Pane you see, at once, and prints the Pane's id. `batty pane wait --pane <id>` gives the command's exit code, `batty pane state` says whether it runs, and `batty pane close` ends it. `batty pane output --pane <id>` prints its last lines, also after the command has ended (Batty 1.6.11 and later on the server). From Batty 1.6.11 on, on the server and on your Mac, `batty pane close` also takes the Pane away; Tabs you added to it stay. They work only for Panes and Tabs opened that way from the same terminal. `--wait`, `--timeout` and `--notify` work there from Batty 1.6.11 on the server. `--view` doesn't work there yet.
 - **Opens a Tab in the terminal's Pane** (Batty 1.6.11 and later, on the server and on your Mac): `batty tab new --command "make test"`, with the same options and `--background`, which leaves the Tab in front selected. `batty pane wait --tab <id>` gives the exit code, and `batty tab close --tab <id>` closes the Tab. `--pane` doesn't work there.
-- **Shows other terminals of the server** (Batty 1.6.10 and later, with Belfry 0.4.0 or later): `batty terminal show <id> --reason <text>`, with up to eight ids. Batty asks you first, once for all of them. `--observe` asks only to watch. `--split right` stacks a Pane for each terminal on the right, and `--split down` opens one terminal in a Pane below. The agent starts the other terminal with `belfry create --as-parent -- <command>`; otherwise your Mac usually can't see it.
+- **Shows other terminals of the server** (Batty 1.6.10 and later, with Belfry 0.4.0 or later): `batty terminal show <id>`, with up to eight ids, at once. A terminal that somebody else controls opens only to watch. Batty 1.6.10 on your Mac still asks you first, and shows the text of `--reason`. `--observe` opens it only to watch. `--split right` stacks a Pane for each terminal on the right, and `--split down` opens one terminal in a Pane below. The agent starts the other terminal with `belfry create --as-parent -- <command>`; otherwise your Mac usually can't see it.
 - **Acts on the server:** `batty server`, `batty status` and `batty ping`. They name the server and never start Batty there.
 - **Works as usual:** `batty capabilities`, `batty mcp`, `batty agent install` and `batty agent context`.
 - **Refused:** every other command. To open another terminal, choose **File > New Remote Terminal** on your Mac; to open or make another Project, **File > Open Project** there. For the terminals Belfry runs on the server, use the `belfry` commands.

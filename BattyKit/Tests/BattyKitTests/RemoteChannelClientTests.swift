@@ -349,7 +349,7 @@ struct RemoteChannelClientTests {
             timer.fire()
             #expect(timer.delays == (isTerminal ? [.seconds(1), .seconds(1), .seconds(1)] : []))
             #expect(timer.lines == (isTerminal ? [
-                "batty: waiting for the user in Batty on the Mac showing this terminal, for up to 100 seconds. Ctrl-C withdraws the request.",
+                "batty: waiting for the Batty showing this terminal. An older version asks the user first, for up to 100 seconds. Ctrl-C withdraws the request.",
                 "batty: waiting for the Batty showing this terminal…",
                 "batty: waiting for the Batty showing this terminal. An older version asks the user first, for up to 100 seconds. Ctrl-C withdraws the request.",
             ] : []))

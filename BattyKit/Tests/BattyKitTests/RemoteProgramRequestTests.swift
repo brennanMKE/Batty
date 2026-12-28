@@ -580,7 +580,7 @@ struct RemoteProgramRequestTests {
             "hello", "id", "list", "session.info", "notify", "project.create", "project.edit", "session.rename", "session.set", "tab.rename", "background.apply", "background.list",
             "session.remind", "reminder.list", "reminder.cancel", "session.mute", "session.unmute", "terminal.show", "tab.new", "pane.close",
         ])
-        #expect(hello.verbs.filter(\.asks).map(\.verb) == ["terminal.show", "tab.new"])
+        #expect(hello.verbs.allSatisfy { !$0.asks })
         for verb in ChannelVerb.allCases {
             var args = ChannelFixture.fullArgs(verb)
             args["session"] = nil

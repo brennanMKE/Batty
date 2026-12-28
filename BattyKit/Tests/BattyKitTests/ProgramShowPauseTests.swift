@@ -11,7 +11,7 @@ import Testing
 @MainActor
 struct ProgramShowPauseTests {
     typealias Fixture = ProgramShowFixture
-    private let f = Fixture()
+    private let f = Fixture(asksTheUser: true)
 
     init() {
         f.serve([Fixture.terminal(), Fixture.terminal("another")])

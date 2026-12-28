@@ -45,6 +45,6 @@ struct ChannelVerbTableTests {
         #expect(verbs(.tell) == [.hello, .id, .list, .sessionInfo, .notify, .backgroundList, .reminderList, .paneClose])
         #expect(verbs(.show) == [.terminalShow, .tabNew])
         #expect(verbs(.edit) == [.projectCreate, .projectEdit, .sessionRename, .sessionSet, .tabRename, .backgroundApply, .sessionRemind, .reminderCancel, .sessionMute, .sessionUnmute])
-        #expect(ChannelHello(handled: ChannelVerb.allCases).verbs.filter(\.asks).map(\.verb) == ["terminal.show", "tab.new"])
+        #expect(ChannelHello(handled: ChannelVerb.allCases).verbs.allSatisfy { !$0.asks })
     }
 }

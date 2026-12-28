@@ -70,7 +70,7 @@ struct RemotePaneSplitTests {
     @Test func jsonHasTheIDAndWhoAnswered() throws {
         let f = try split(["--json"])
         #expect(try f.json == .object([
-            "paneID": .string(Self.id), "tabID": .string(Self.id), "terminalID": .string(Self.id), "created": .bool(true),
+            "paneID": .string(Self.id), "tabID": .string(Self.id), "terminalID": .string(Self.id), "created": .bool(true), "role": .string("controller"),
             "answeredBy": .object(["mac": .string("MacBook"), "app": .string("Batty/1.7.0")]),
         ]))
     }
@@ -163,8 +163,19 @@ struct RemotePaneSplitTests {
     @Test func onlyToWatchIsSaid() throws {
         let f = try split(channel: RemotePaneFixture.shown(role: "observer"))
         #expect(f.exitCode == 0 && f.output == [Self.id])
-        #expect(f.reports.first?.contains("the command starts when the user clicks Take Control") == true)
+        let said = "the Pane can only watch for now; the command starts when the user clicks Take Control there"
+        #expect(f.reports == ["batty: \(said)"])
         #expect(f.belfry.ended == [])
+    }
+
+    /// An agent that uses `batty mcp` sees only the reply.
+    @Test(arguments: ["controller", "observer"])
+    func theReplySaysWhetherTheCommandWaits(role: String) throws {
+        let f = try split(["--command", "make", "--json"], channel: RemotePaneFixture.shown(role: role))
+        guard case .object(let fields) = try f.json else { throw CancellationError() }
+        #expect(fields["role"] == .string(role))
+        #expect(fields["message"] == (role == "controller" ? nil
+            : .string("the Pane can only watch for now; the command starts when the user clicks Take Control there")))
     }
 
     @Test func eachUnsupportedOptionIsRefusedBeforeAnythingIsSent() throws {

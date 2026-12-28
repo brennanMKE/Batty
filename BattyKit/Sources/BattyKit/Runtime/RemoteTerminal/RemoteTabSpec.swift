@@ -27,11 +27,12 @@ public struct RemoteTabSpec {
     var savedModes: SavedTerminalModes? = nil
     /// Every alert up to this output offset was reported before the relaunch.
     var alertsReportedTo: UInt64? = nil
-    /// The user allowed this Tab to show and control the terminal that its
-    /// attach or restore names, which another program may have started. Never
-    /// says anything about another Tab, terminal or server.
+    /// This Tab may show and control the terminal that its attach or restore
+    /// names, which another program may have started: the user chose it, or a
+    /// program in a terminal of the same server asked for it. Never says
+    /// anything about another Tab, terminal or server.
     var isAgreed: Bool = false
-    /// The agreement was to type in the terminal, not only to watch it.
+    /// It may type in the terminal, not only watch it: now, or once the user takes control.
     var isAgreedToControl: Bool = false
     /// The user agreed that control moves here from another Tab of this Mac. Only for the first
     /// attach, and never saved, so a relaunch or a reconnect takes control from no Tab.

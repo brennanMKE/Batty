@@ -46,8 +46,7 @@ MISSING = object()
 # Check id: the open issue, or the fault, that makes it fail.
 KNOWN = {}
 
-LATER = [(name, "needs a click: #1251 part E, in the VM") for name in ("background", "declined", "project", "show", "never")]
-LATER.append(("show-several", "needs a click on Allow (#1330), and nothing in the loop can click yet: #1251 part E, in the VM"))
+LATER = [("never", "needs a click: #1251 part E, in the VM")]
 LATER.append(("project-approved", "Batty has a Project's own commands started: needs a click on Run Commands, in the VM"))
 
 
@@ -549,13 +548,6 @@ def outcome(record):
     return [record.get("stage"), record.get("answer"), record.get("reason")]
 
 
-def find_request(s, stem, sent):
-    """The question's own record, by the id it had when the app got it."""
-    asked = rows((s.load(sent + ".json").get("clientRequests") or {}).get("requests"))
-    ident_ = asked[-1].get("id") if asked else "none was sent"
-    return next((r for r in rows(requests_on_server(s, stem).get("requests")) if r.get("id") == ident_), {})
-
-
 # Words that Batty's own answers use. A Session or Tab of the user's can have such a
 # name ("Batty"), which then says nothing; its ids and folders still do.
 OWN_WORDS = ("Batty on refused `session`. invalid session recorded terminal "
@@ -773,55 +765,6 @@ def project_save(s):
         s.reply(stem)
 
 
-def nothing_shown(s, stem):
-    """The child runs on and has no Tab: nobody agreed to show it."""
-    row = terminals(s.reply(stem)).get(inside(s, "created").get("id"), {})
-    s.check("child-not-shown", [row.get("state"), row.get("openTabID")], ["running", None])
-    s.reply("terminated-child")
-
-
-def detached(s, stem):
-    """The connection or the Tab went after the app had the question: it may have been done."""
-    refused_inside(s, stem, "pending", 5)
-    s.check(f"{stem}-on-server", outcome(find_request(s, f"{stem}-server", f"{stem}-sent")), ["cancelled", "pending", "detached"])
-
-
-def ask_dropped(s):
-    s.check("created", s.load("created.json").get("exit", MISSING), 0, needed=True)
-    refused_inside(s, "dropped-second", "busy", 4)
-    detached(s, "dropped")
-    # `busy` says that a new question is open: a lost connection costs no wait.
-    refused_inside(s, "frozen-second", "busy", 4)
-    refused_inside(s, "frozen-id", "unknown", 5)
-    refused_inside(s, "thawed-second", "busy", 4)
-    s.check("question-outlives-the-freeze", s.load("frozen-open.json").get("open", MISSING), True)
-    s.reply("close")
-    detached(s, "frozen")
-    s.check("tab-closed", pane_of(s.reply("after"), s.reply("open").get("tabID")), "no Pane")
-    nothing_shown(s, "after-remote")
-    s.reply("terminated")
-
-
-def ask_unanswered(s):
-    s.check("created", s.load("created.json").get("exit", MISSING), 0, needed=True)
-    refused_inside(s, "second", "busy", 4)
-    refused_inside(s, "question", "waiting", 12)
-    seconds = s.load("question.json").get("seconds")
-    s.check("asked-for-100-s", isinstance(seconds, (int, float)) and seconds >= 95, True)
-    s.check("question-on-server", outcome(find_request(s, "question-server", "question-sent")), ["answered", "done", None])
-    refused_inside(s, "third", "busy", 4)
-    s.reply("close")
-    s.reply("attach")
-    refused_inside(s, "fresh-second", "busy", 4)
-    s.check("fresh-question-is-open", s.load("fresh-open.json").get("open", MISSING), True)
-    s.reply("close-again")
-    detached(s, "fresh")
-    after = s.reply("after")
-    s.check("tabs-closed", [pane_of(after, s.reply(stem).get("tabID")) for stem in ("open", "attach")], ["no Pane"] * 2)
-    nothing_shown(s, "after-remote")
-    s.reply("terminated")
-
-
 def no_client(s):
     s.check("shown", inside(s, "shown").get("tabID", MISSING), s.reply("open").get("tabID"))
     s.reply("close")
@@ -870,23 +813,22 @@ def child_request(s):
     s.reply("terminate")
 
 
-LOOP_REASON = "Remote loop reason"
-SHOW_BELL = "asks to show another terminal"
-
-
 def tab_ids(tree):
     return sorted(str(t.get("id")) for p in panes(tree) for t in rows(p.get("tabs")))
 
 
-def nothing_opened(s, *stems, since="before"):
+def fronts(tree):
+    return [w.get("selectedSessionID") for w in rows(tree.get("windows"))]
+
+
+def nothing_opened(s, *stems):
     """No new Tab or Pane, and the same Session in front."""
-    before = s.reply(since)
-    front = [w.get("selectedSessionID") for w in rows(before.get("windows"))]
+    before = s.reply("before")
     for stem in stems:
         now = s.reply(stem)
         s.check(f"{stem}-tabs", tab_ids(now), tab_ids(before))
         s.check(f"{stem}-panes", [p.get("id") for p in panes(now)], [p.get("id") for p in panes(before)])
-        s.check(f"{stem}-front", [w.get("selectedSessionID") for w in rows(now.get("windows"))], front)
+        s.check(f"{stem}-front", fronts(now), fronts(before))
 
 
 def bells_of(s, stem, tab):
@@ -896,22 +838,8 @@ def bells_of(s, stem, tab):
 NOT_LISTED = "there is no such terminal, or this Mac may not see it"
 
 
-def still_hidden(s, name, child, remote, server):
-    """The child runs on, without a Tab here and with nobody in control."""
-    row = terminals(s.reply(remote)).get(child, {})
-    s.check(f"{name}-not-open", [row.get("state"), row.get("openTabID"), row.get("own", False)], ["running", None, False])
-    controller = (s.load(worked(s, server)).get("clientRequests") or {}).get("controller") or {}
-    s.check(f"{name}-controlled", controller.get("controlled", MISSING), False)
-
-
-def one_question(s, stem, tab, name=""):
-    """One bell, which says how many Allow would open (here one) and nothing of the program's."""
-    rang = bells_of(s, stem, tab)
-    s.check(f"{name}rang-once", len(rang), 1)
-    s.check(f"{name}bell-text", [SHOW_BELL in json.dumps(rang), LOOP_REASON in json.dumps(rang)], [True, False])
-
-
-def show_ask(s):
+def show(s):
+    """`terminal show` opens at once, beside the asking Tab, and asks nobody."""
     s.check("created", s.load("created.json").get("exit", MISSING), 0, needed=True)
     ids = s.load("ids.json")
     unknown = refused_inside(s, "unknown", "failed", 4)
@@ -935,33 +863,42 @@ def show_ask(s):
     sent = [[r.get("id") for r in rows(requests_on_server(s, f"too-many-{end}").get("requests"))] for end in ("before", "after")]
     s.check("too-many-server-tells", len(sent[0]) > 0, True)
     s.check("too-many-not-sent", sent[1], sent[0])
-    s.check("asked-nobody-yet", bells_of(s, "quiet-bells", ids.get("tab")), [])
+    nothing_opened(s, "quiet")
 
-    refused_inside(s, "second", "busy", 4)
-    s.check("changed-meanwhile", inside(s, "second-change").get("changed", MISSING), True)
-    s.check("asked-is-open", s.load("asked-open.json").get("open", MISSING), True)
-    nothing_opened(s, "during")
-    still_hidden(s, "child", ids.get("child"), "during-remote", "child-server")
-    one_question(s, "bells", ids.get("tab"))
+    shown_ = inside(s, "shown")
+    entry = (rows(shown_.get("terminals")) or [{}])[0]
+    new = ident(entry, "tabID")
+    s.check("opened-has-tab-id", new is not MISSING, True, needed=True)
+    s.check("opened", [shown_.get("changed"), shown_.get("terminals")],
+            [True, [{"terminalID": ids.get("child"), "state": "opened", "tabID": new, "paneID": pane, "role": "controller"}]])
+    before, during = s.reply("before"), s.reply("during")
+    s.check("one-new-tab", tab_ids(during), sorted([*tab_ids(before), new]))
+    s.check("no-new-pane", [p.get("id") for p in panes(during)], [p.get("id") for p in panes(before)])
+    home = next((p for p in panes(during) if p.get("id") == pane), {})
+    order = [t.get("id") for t in rows(home.get("tabs"))]
+    s.check("right-after-the-asking-one", order[order.index(ids.get("tab")) + 1:][:1] if ids.get("tab") in order else MISSING, [new])
+    was = next((p for p in panes(before) if p.get("id") == pane), {})
+    s.check("not-selected", home.get("activeTabID", MISSING), was.get("activeTabID"))
+    s.check("same-front", fronts(during), fronts(before))
+    row = terminals(s.reply("during-remote")).get(ids.get("child"), {})
+    s.check("controlled-here", [row.get("state"), row.get("controlledHere"), row.get("openTabID")], ["running", True, new])
+    again = inside(s, "again")
+    s.check("again-says", [again.get("changed"), [[t.get("state"), t.get("tabID")] for t in rows(again.get("terminals"))]], [False, [["shown", new]]])
+    s.check("again-tabs", tab_ids(s.reply("again-list")), tab_ids(during))
+    s.reply("close-child")
 
-    s.reply("close")
-    detached(s, "asked")
-    s.check("after-tabs", tab_ids(s.reply("after")), [t for t in tab_ids(s.reply("before")) if t != ids.get("tab")])
-    s.check("renamed", ["Loop renamed" in s.text(f"{stem}.json") for stem in ("before", "during")], [False, True])
-
-    again = ident(s.reply("attach"), "tabID")
-    s.check("again-has-tab-id", again is not MISSING, True, needed=True)
-    s.check("again-in-a-pane", pane_of(s.reply("shown-again"), again) != "no Pane", True)
-    refused_inside(s, "several-second", "busy", 4)
-    s.check("several-is-open", s.load("several-open.json").get("open", MISSING), True)
-    nothing_opened(s, "several-during", since="shown-again")
-    still_hidden(s, "several-child", ids.get("child"), "several-remote", "several-child")
-    one_question(s, "several-bells", again, "several-")
-    s.reply("close-again")
-    detached(s, "several")
-    s.check("several-after-tabs", tab_ids(s.reply("several-after")), [t for t in tab_ids(s.reply("shown-again")) if t != again])
-    s.reply("terminated-child")
-    s.reply("terminated")
+    several = inside(s, "several", 14)
+    found = rows(several.get("terminals"))
+    s.check("several-says", [several.get("changed"), [[t.get("terminalID"), t.get("state")] for t in found]],
+            [True, [[ids.get("child"), "opened"], ["no-such-terminal", "notShown"], [ids.get("terminal"), "shown"]]], needed=True)
+    beside, start, now = found[0].get("tabID"), s.reply("several-before"), s.reply("several-during")
+    s.check("several-one-new-tab", tab_ids(now), sorted([*tab_ids(start), str(beside)]))
+    s.check("several-one-new-pane", len(panes(now)) - len(panes(start)), 1)
+    s.check("several-own-pane", pane_of(now, beside) not in ("no Pane", pane_of(now, ids.get("tab"))), True)
+    s.check("several-same-front", fronts(now), fronts(start))
+    s.check("asked-nobody", [b for tab in (ids.get("tab"), new, beside) for b in bells_of(s, "bells", tab)], [])
+    for stem in ("close-several", "terminated-child", "terminated"):
+        s.reply(stem)
 
 
 def pane_output(s, stem, id, state, code, lines):
@@ -1064,21 +1001,6 @@ def tab_new(s):
     s.check("tab-gone", tab_ids(s.reply("left")), sorted([*tab_ids(before), new[0]]))
     for stem in ("close-front", "terminated-front", "terminated-back", "terminated"):
         s.reply(stem)
-
-
-def show_unanswered(s):
-    s.check("created", s.load("created.json").get("exit", MISSING), 0, needed=True)
-    ids = s.load("ids.json")
-    refused_inside(s, "question", "waiting", 12)
-    seconds = s.load("question.json").get("seconds")
-    s.check("asked-for-100-s", isinstance(seconds, (int, float)) and seconds >= 95, True)
-    s.check("question-on-server", outcome(find_request(s, "question-server", "question-sent")), ["answered", "done", None])
-    refused_inside(s, "third", "busy", 4)
-    nothing_opened(s, "during")
-    s.reply("close")
-    s.check("after-tabs", tab_ids(s.reply("after")), [t for t in tab_ids(s.reply("before")) if t != ids.get("tab")])
-    s.reply("terminated-child")
-    s.reply("terminated")
 
 
 ICON = re.compile(r"\] icon: active=(\d+) needsYou=(\d+) disconnected=(\d+) tint=(\w+)\s*$")
@@ -1246,25 +1168,6 @@ def unshown_many(s):
     opened, most = most_at_once(s.text("events.txt").split("\n"))
     s.check("opened", opened, 12)
     s.check("four-at-a-time", most <= 4, True)
-
-
-def unshown_question(s):
-    s.check("created", s.load("created.json").get("exit", MISSING), 0, needed=True)
-    ids = s.load("ids.json")
-    s.check("controlled", bool(s.load(worked(s, "server-after")).get("controller")), True, needed=True)
-    not_shown(s, ids)
-    refused_inside(s, "second", "busy", 4)
-    before, after = (find_request(s, f"kept-{stem}", "question-sent") for stem in ("before", "after"))
-    s.check("asked", outcome(before), ["received", None, None], needed=True)
-    s.check("kept", [after.get("id"), *outcome(after)], [before.get("id"), "received", None, None])
-    refused_inside(s, "third", "busy", 4)
-    s.check("still-waiting", s.load("question-open.json").get("open", MISSING), True)
-    s.check("same-stream", [len(logged(s, "RemoteTerminalBridge", text)) for text in (" opening as controller", " shown on the stream it listened on")], [1, 1])
-    screen(s)
-    s.reply("close")
-    detached(s, "question")
-    nothing_shown(s, "end-remote")
-    s.reply("terminated")
 
 
 # --- A Project that its server keeps running (#1023) -------------------------------
@@ -1996,9 +1899,9 @@ def left_out(root, name, pid):
 
 STAND_IN = {"servers": servers, "list": list_, "refused": refused, "attach": attach, "observe": observe, "detach": detach, "off": off}
 REAL = {"create": create, "drop": drop, "half-open": half_open, "half-open-path": half_open_path, "relaunch": relaunch, "relaunch-quick": relaunch_quick, "requests": requests, "changes": changes,
-        "ask-dropped": ask_dropped, "ask-unanswered": ask_unanswered, "no-client": no_client, "close-keeps": close_keeps, "child-request": child_request,
-        "show-ask": show_ask, "split": split, "split-wait": split_wait, "tab-new": tab_new, "show-unanswered": show_unanswered,
-        "unshown": unshown, "unshown-elsewhere": unshown_elsewhere, "unshown-ended": unshown_ended, "unshown-many": unshown_many, "unshown-question": unshown_question, "child": child, "modes-late": modes_late, "control-named": control_named,
+        "no-client": no_client, "close-keeps": close_keeps, "child-request": child_request,
+        "show": show, "split": split, "split-wait": split_wait, "tab-new": tab_new,
+        "unshown": unshown, "unshown-elsewhere": unshown_elsewhere, "unshown-ended": unshown_ended, "unshown-many": unshown_many, "child": child, "modes-late": modes_late, "control-named": control_named,
         "needs-you": needs_you, "needs-you-alone": needs_you_alone, "ended": ended,
         "server-back": server_back, "project-save": project_save, "project-start": project_start, "project-again": project_again, "project-relaunch": project_relaunch,
         "project-relaunch-elsewhere": project_relaunch_elsewhere, "project-relaunch-closed": project_relaunch_closed,
@@ -2009,11 +1912,11 @@ REAL = {"create": create, "drop": drop, "half-open": half_open, "half-open-path"
         "project-reconnect-held": project_reconnect_held, "project-end": project_end, "project-end-frozen": project_end_frozen, "project-commands": project_commands,
         "server-restart": server_restart, "project-server-restart": project_server_restart, "server-gone": server_gone, "view-only": view_only}
 SCENARIOS = {**STAND_IN, **REAL}
-SLOW = {"ask-unanswered", "show-unanswered", "unshown-many", "needs-you-alone", "server-back"}
+SLOW = {"unshown-many", "needs-you-alone", "server-back"}
 BY_NAME = {"server-restart"}
 TYPES = {"project-commands", "project-server-restart"}  # into a login shell, whose history keeps it
 SAVES = {name for name in REAL if name.startswith("project-")} - TYPES
-RESTARTS = {"off", "control-named", "project-relaunch", "project-relaunch-elsewhere", "project-relaunch-closed", "project-relaunch-ended", "project-relaunch-away", "project-twice", "project-elsewhere", "project-ended-tab", "project-detach", "project-arranged-both", "project-arranged-away", "project-added", "project-end", "project-commands", "server-restart", "project-server-restart", "relaunch", "relaunch-quick", "unshown", "unshown-elsewhere", "unshown-ended", "unshown-many", "unshown-question", "view-only"}
+RESTARTS = {"off", "control-named", "project-relaunch", "project-relaunch-elsewhere", "project-relaunch-closed", "project-relaunch-ended", "project-relaunch-away", "project-twice", "project-elsewhere", "project-ended-tab", "project-detach", "project-arranged-both", "project-arranged-away", "project-added", "project-end", "project-commands", "server-restart", "project-server-restart", "relaunch", "relaunch-quick", "unshown", "unshown-elsewhere", "unshown-ended", "unshown-many", "view-only"}
 
 
 # `only_reads` in remote-loop-scenarios.zsh: calls that may be asked again though nothing says whether they were done.

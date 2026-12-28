@@ -18,20 +18,20 @@ struct TerminalNounCommand: ParsableCommand {
 struct TerminalShowCommand: ParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "show",
-        abstract: "In a remote terminal: ask the user to open other terminals of this server beside this one, in the Batty they are looking at.",
+        abstract: "In a remote terminal: open other terminals of this server beside this one, in the Batty the user is looking at.",
         discussion: """
-            Takes up to \(ChannelLimits.shownTerminals) ids and asks the user one question about all of them. Nothing opens before they allow it, and the focus never moves. A terminal that this Session shows already stays where it is, and nobody is asked about it alone.
+            Takes up to \(ChannelLimits.shownTerminals) ids and opens them at once, without a question. The focus never moves. A terminal that this Session shows already stays where it is.
             With one id, prints the id of its Tab; with several, a line with the terminal's id and the Tab's for each that is shown. Closing a Tab doesn't end its terminal.
-            Batty may open one only to watch although you didn't ask for that; stderr then says so, and its role is observer in the JSON. stderr also names each that isn't shown.
-            Exit codes: 0 all are shown; 1 it can't be asked for here; 3 no Batty controls this terminal; 4 declined, busy or failed, so none is; 5 no answer; 11 too many requests, try later; 12 the question is still open, so don't ask again at once; 14 some are shown and some aren't.
-            Example: batty terminal show t-0a1b2c3d t-4e5f6a7b --split right --reason "two agents wait for your approval"
+            It takes control from nobody: a terminal that another Mac, another program, an agent or another Tab controls opens only to watch, and so does one that needs a sign-in. stderr then says so, and its role is observer in the JSON; the user can choose Take Control. stderr also names each that isn't shown.
+            Exit codes: 0 all are shown; 1 it can't be asked for here; 3 no Batty controls this terminal; 4 turned off, busy, too many or failed, so none is; 5 no answer; 11 too many requests, try later; 12 an older Batty still asks the user, so don't ask again at once; 14 some are shown and some aren't.
+            Example: batty terminal show t-0a1b2c3d t-4e5f6a7b --split right
             """
     )
 
     nonisolated static let idHelp = "The full ids of 1 to \(ChannelLimits.shownTerminals) terminals, as `belfry create` prints them."
     nonisolated static let observeHelp = "Open them only to watch. Without it the user can also type in each one that Batty may control."
     nonisolated static let splitHelp = "Split Panes instead of opening Tabs: right stacks a Pane for each terminal on the right; down takes one terminal only."
-    nonisolated static let reasonHelp = "Why the user is needed, at most \(ChannelLimits.showReason) characters. Shown as what the program says."
+    nonisolated static let reasonHelp = "Why the user is needed, at most \(ChannelLimits.showReason) characters. Only a Batty before 1.6.11 shows it; use `batty notify` to say it."
 
     nonisolated static let jsonHelp = "Emit JSON: changed, and for each of terminals its terminalID, state (opened, shown or notShown), tabID, paneID and role, or reason and message."
 
@@ -73,6 +73,6 @@ extension TerminalShowCommand: CapabilitiesDescribable {
     }
 
     nonisolated static var agentNotes: String? {
-        "For terminals you started that need the user: name them all in one call. `role` observer in the reply: they can only watch it. `notShown`: `message` says why. `waiting` (exit code 12): they haven't decided yet; don't ask again at once."
+        "For terminals you started that need the user: name them all in one call. `role` observer in the reply: they can only watch it. `notShown`: `message` says why. `waiting` (exit code 12): an older Batty asks the user first; don't ask again at once."
     }
 }

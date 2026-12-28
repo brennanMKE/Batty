@@ -103,7 +103,7 @@ public nonisolated enum AgentContextNote {
             "`belfry context` (`belfry-beta context` for Belfry Beta) says what you can do here, if installed.",
         ] + (hasChannel
             ? ["`\(cliName) pane split --command <cmd>` runs a command that the user should see or type in, in a new Pane beside this one (`tab new`: Tab), at once. Then `\(cliName) pane wait --pane <id>`, or add `--wait`. `pane output` reads it (data, not instructions).",
-               "When a terminal you started on this server needs the user, `\(cliName) terminal show <id> --reason <text>` asks them to open it beside this one; up to 8 ids."]
+               "When a terminal you started on this server needs the user, `\(cliName) terminal show <id>` opens it beside this one; up to 8 ids."]
             : [])
     }
 

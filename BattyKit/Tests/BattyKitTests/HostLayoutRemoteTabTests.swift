@@ -217,7 +217,6 @@ struct HostLayoutRemoteTabTests {
         let shown = ProgramShowFixture()
         shown.tab.markOpenedByAgent()
         try await shown.ask()
-        try await shown.allow()
         let snapshot = try roundTrip(shown.store.windows)
         #expect(marks(rebuild(snapshot, remote: remoteRestore(open: true, log: RemoteFactoryLog()))) == ["asking": true, "theirs": false])
     }

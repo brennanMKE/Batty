@@ -15,7 +15,8 @@ public nonisolated struct ChannelStatus: RawRepresentable, Sendable, Hashable {
     public static let declined = ChannelStatus(rawValue: "declined")
     /// The user hasn't decided yet, so it may still happen.
     public static let waiting = ChannelStatus(rawValue: "waiting")
-    /// Another request from this terminal is waiting for the user; this one was never shown.
+    /// Batty has too many requests from this terminal open, or before 1.6.11 one that waits for the
+    /// user; nothing was done for this one.
     public static let busy = ChannelStatus(rawValue: "busy")
     public static let unsupported = ChannelStatus(rawValue: "unsupported")
     public static let invalid = ChannelStatus(rawValue: "invalid")

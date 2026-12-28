@@ -630,14 +630,6 @@ struct GatewayBelfryRequestEndToEndTests {
         return .object(fields)
     }
 
-    private func expectDeclined(_ run: World.Run?) throws {
-        let run = try #require(run)
-        #expect(run.exitCode == 4)
-        let text = "Declined in Batty on the Mac showing this terminal."
-        #expect(run.reports == ["batty: \(text)"])
-        #expect(try withoutAnswerer(run.json) == .object(["status": .string("declined"), "message": .string(text), "exitCode": .int(4)]))
-    }
-
     /// The command as an agent typed it, from its arguments to what it prints.
     @Test func aCommandSavesTheSessionAsAProjectWithoutAClick() async throws {
         let world = try await World()
@@ -693,8 +685,6 @@ struct GatewayBelfryRequestEndToEndTests {
 
     // MARK: - Showing another terminal
 
-    private func row(_ offer: RemoteRequestOffer, _ label: String) -> String? { offer.question.rows.first { $0.label == label }?.after }
-
     private func remoteTabs(_ session: SessionRuntime) -> [TabRuntime] { session.tree.allPanes.flatMap(\.tabs).filter { $0.remote != nil } }
 
     /// A command that ended without a question, and why.
@@ -705,27 +695,17 @@ struct GatewayBelfryRequestEndToEndTests {
         #expect(run.reports == ["batty: Batty on \(ServerShortName.thisMacName()) couldn't do it: \(why)"], sourceLocation: sourceLocation)
     }
 
-    /// The whole of it, with no more than the usual permission: an agent's terminal makes another,
-    /// asks, the user allows and types there.
+    /// The whole of it, with no more than the usual permission: an agent's terminal makes another
+    /// and shows it at once, and the user types there.
     @Test func aTerminalMadeAsItsParentIsShownAndTypedIn() async throws {
         let world = try await World(permissions: .controlOwn, attachesIfUncontrolled: true)
         let (tab, session, store) = try await world.showingTab()
         let child = try await world.create()
         #expect(child.creator == world.harness.creator && child.client == "belfry" && child.parent == "t1")
 
-        let runs = try world.command(["terminal", "show", child.id, "--reason", "asks before it deletes a folder"])
-        let offer = try await world.offer(on: tab)
-        #expect(offer.question.kind == .show(terminalIDs: [child.id]))
-        #expect(row(offer, "Says it runs") == "claude")
-        #expect(row(offer, "Started")?.hasSuffix(", from this terminal") == true)
-        #expect(row(offer, "You can") == "Type in it")
-        #expect(row(offer, "The program says") == "asks before it deletes a folder")
-        #expect(remoteTabs(session).map(\.id) == [tab.id] && runs.buffered.isEmpty)
-
         let pane = session.tree.allPanes[0]
         let active = pane.activeTabID
-        tab.remote?.requestOffers.allow(offer.id)
-        let run = try #require(await runs.next())
+        let run = try #require(try await world.command(["terminal", "show", child.id]).next())
         #expect(run.exitCode == 0)
         try #require(remoteTabs(session).count == 2)
         let new = remoteTabs(session)[1]
@@ -743,7 +723,7 @@ struct GatewayBelfryRequestEndToEndTests {
         guard case .sequencedInput(_, let bytes)? = typed else { Issue.record("nothing was typed"); return }
         #expect(bytes == Data("yes\r".utf8))
 
-        // Asked again, it is there already, and nobody is asked.
+        // Asked again, it is there already.
         let again = try #require(try await world.command(["terminal", "show", child.id, "--json"]).next())
         #expect(again.exitCode == 0)
         #expect(try JSONDecoder().decode(ChannelTerminalsShown.self, from: Data(again.output.joined(separator: "\n").utf8))
@@ -754,38 +734,13 @@ struct GatewayBelfryRequestEndToEndTests {
         await world.shutdown()
     }
 
-    @Test func dontAllowOpensNothing() async throws {
+    @Test func aTerminalThatEndedIsNotShown() async throws {
         let world = try await World(attachesIfUncontrolled: true)
         let (tab, session, _) = try await world.showingTab()
         let child = try await world.create()
-        let runs = try world.command(["terminal", "show", child.id, "--json"])
-        tab.remote?.requestOffers.decline(try await world.offer(on: tab).id)
-        try expectDeclined(await runs.next())
-        // And at once the second time.
-        try expectDeclined(try await world.command(["terminal", "show", child.id, "--json"]).next())
-        #expect(tab.remote?.requestOffers.offer == nil)
-        #expect(remoteTabs(session).map(\.id) == [tab.id])
-        tab.remoteBridge?.close()
-        await world.shutdown()
-    }
-
-    /// Before the question, and between the question and Allow.
-    @Test(arguments: [false, true])
-    func aTerminalThatEndedIsNotShown(isAsked: Bool) async throws {
-        let world = try await World(attachesIfUncontrolled: true)
-        let (tab, session, _) = try await world.showingTab()
-        let child = try await world.create()
-        let me = ClientIdentity(deviceName: "Batty", keyHash: world.harness.gateway.pin.hex)
-        if !isAsked { try await world.harness.provider.terminate(child.id, by: me) }
-        let runs = try world.command(["terminal", "show", child.id])
-        if isAsked {
-            let offer = try await world.offer(on: tab)
-            try await world.harness.provider.terminate(child.id, by: me)
-            tab.remote?.requestOffers.allow(offer.id)
-        }
-        try expectRefused(await runs.next(), "that terminal has ended.")
-        #expect(tab.remote?.requestOffers.offer == nil)
-        #expect(tab.remote?.notice == (isAsked ? "The terminal couldn't be opened: it has ended." : nil))
+        try await world.harness.provider.terminate(child.id, by: ClientIdentity(deviceName: "Batty", keyHash: world.harness.gateway.pin.hex))
+        try expectRefused(try await world.command(["terminal", "show", child.id]).next(), "that terminal has ended.")
+        #expect(tab.remote?.requestOffers.offer == nil && tab.remote?.notice == nil)
         #expect(remoteTabs(session).map(\.id) == [tab.id])
         tab.remoteBridge?.close()
         await world.shutdown()
@@ -809,10 +764,6 @@ struct GatewayBelfryRequestEndToEndTests {
             await world.shutdown()
             return
         }
-        let offer = try await world.offer(on: tab)
-        #expect(row(offer, "Started")?.hasSuffix(", from another terminal") == true)
-        #expect(row(offer, "You can") == "Only watch it: it wasn't started from this Mac")
-        tab.remote?.requestOffers.allow(offer.id)
         #expect(await runs.next()?.reports.last?.hasSuffix("it was opened only to watch") == true)
         let new = try #require(remoteTabs(session).last { $0.id != tab.id })
         new.remoteBridge?.start()

@@ -2,10 +2,9 @@
 
 import XCTest
 
-/// What a program in a remote terminal may ask of this Mac, from its request to its answer, with
-/// the clicks a person makes. The stand-in Paired Server plays Belfry's part. How a request ends
-/// without a click is in `RemoteProgramRequestDeliveryTests` (BattyKit), and its bell in
-/// `ProgramShowBellTests`.
+/// What a program in a remote terminal may do on this Mac, from its request to its answer. The
+/// stand-in Paired Server plays Belfry's part. How a request ends is in
+/// `RemoteProgramRequestDeliveryTests` (BattyKit).
 nonisolated final class RemoteRequestTests: RemoteRequestUITestCase {
 
     // MARK: - A change
@@ -23,19 +22,14 @@ nonisolated final class RemoteRequestTests: RemoteRequestUITestCase {
         XCTAssertFalse(paneNotice(in: app).exists, "a rename shows a notice")
         keepScreenshot("renamed")
 
-        // Never in Settings ends a question that nobody has answered, and declines what needs none.
-        let waiting = try requests.ask("terminal.show", Self.show)
-        waitForMark(in: app)
-        XCTAssertNil(requests.answer(to: waiting))
         let picker = requestsPicker(in: app)
         choose("Never", in: picker, app: app)
         keepScreenshot("settings")
-        assertStatus("off", of: try requests.waitForAnswer(to: waiting))
-        waitForMark(false, in: app)
-        for (verb, arguments) in [("session.rename", ["name": "Later"]), ("id", [:])] {
+        for (verb, arguments) in [("session.rename", ["name": "Later"]), ("id", [:]), ("terminal.show", Self.show)] as [(String, [String: any Sendable])] {
             assertStatus("off", of: try requests.waitForAnswer(to: requests.ask(verb, arguments)))
         }
         XCTAssertFalse(isMarked(app), "a request is shown although the setting is Never")
+        XCTAssertFalse(workerChip(in: app).exists, "a terminal opened although the setting is Never")
         XCTAssertEqual(BattyCLI.topology()?.session(before.id)?.name, "Deploys")
         choose("Allow", in: picker, app: app)
         try requests.settle()
@@ -52,6 +46,11 @@ nonisolated final class RemoteRequestTests: RemoteRequestUITestCase {
     /// back into the terminal.
     @MainActor
     func testKeysAnswerNothingAndTypingReachesTheTerminal() throws {
+        throw XCTSkip("Nothing asks this question since #1339 phase C; phase D removes it and this test.")
+    }
+
+    @MainActor
+    private func keysAnswerNothing() throws {
         let app = try launchWithAskingTab()
         defer { app.terminate() }
 
@@ -109,30 +108,7 @@ nonisolated final class RemoteRequestTests: RemoteRequestUITestCase {
         let tabs = try XCTUnwrap(BattyCLI.topology()?.pane(pane)?.tabIDs)
         let index = try XCTUnwrap(tabs.firstIndex(of: try XCTUnwrap(before.tab)))
 
-        let id = try requests.ask("terminal.show", Self.show, requester: "deploy-bot")
-        waitForMark(in: app)
-        XCTAssertFalse(allow(in: app).exists, "the question opened by itself")
-        let notice = paneNotice(in: app)
-        XCTAssertTrue(notice.waitForExistence(timeout: 5), "nothing in the Pane says that a program asks")
-        XCTAssertEqual(BattyUITestHarness.text(of: notice), "A program on UITest Server is asking. Click the bubble on the Tab.")
-        XCTAssertEqual(try front(), before, "a request changed what is in front")
-        clickBubble(in: app)
-        assertQuestion(shows: [
-            "A program on UITest Server wants to show another terminal", "Terminal: \(Self.worker)", "Says it runs: claude --resume",
-            "Folder: /srv/uitest", "Opens: In a new Tab beside this one", "You can: Type in it", "The program says: The build needs you",
-            "Change this for UITest Server in Settings \u{2192} Remote Terminals.",
-        ], in: app)
-        let texts = questionTexts(in: app)
-        XCTAssertTrue(texts.contains { $0.hasPrefix("Started: ") && $0.hasSuffix(", from this terminal") }, "no row says where it came from: \(texts)")
-        XCTAssertTrue(texts.contains { $0.contains("deploy-bot") }, "the question doesn't say who the program says it is: \(texts)")
-        XCTAssertEqual(decline(in: app).label, "Don't Allow")
-        XCTAssertEqual(allow(in: app).label, "Allow")
-        XCTAssertNil(requests.answer(to: id), "answered before a click")
-        XCTAssertFalse(workerChip(in: app).exists, "the Tab opened before a click")
-        keepScreenshot("show")
-
-        allow(in: app).click()
-        let answer = try requests.waitForAnswer(to: id)
+        let answer = try requests.waitForAnswer(to: requests.ask("terminal.show", Self.show, requester: "deploy-bot"))
         assertStatus("ok", of: answer)
         XCTAssertTrue(workerChip(in: app).waitForExistence(timeout: 10), "no Tab for the terminal")
         let after = try XCTUnwrap(BattyCLI.topology()?.pane(pane)?.tabIDs)
@@ -140,6 +116,8 @@ nonisolated final class RemoteRequestTests: RemoteRequestUITestCase {
         XCTAssertEqual(after.firstIndex { !tabs.contains($0) }, index + 1, "the new Tab isn't next to the asking one")
         XCTAssertGreaterThan(workerChip(in: app).frame.minX, askingChip(in: app).frame.minX)
         XCTAssertEqual(try front(), before, "the new Tab took the front")
+        XCTAssertFalse(isMarked(app), "a shown terminal leaves a bubble")
+        XCTAssertFalse(paneNotice(in: app).exists, "a shown terminal leaves a notice")
         keepScreenshot("shown")
 
         app.typeText("still-here")
@@ -154,13 +132,7 @@ nonisolated final class RemoteRequestTests: RemoteRequestUITestCase {
 
         app.typeText("one-")
         let id = try requests.ask("terminal.show", Self.show)
-        app.typeText("two-")
-        waitForMark(in: app)
-        app.typeText("three-")
-        clickBubble(in: app)
-        allow(in: app).click()
-        waitForNoQuestion(in: app)
-        app.typeText("four-")
+        app.typeText("two-three-four-")
         assertStatus("ok", of: try requests.waitForAnswer(to: id))
         XCTAssertTrue(workerChip(in: app).waitForExistence(timeout: 10), "no Tab for the terminal")
         app.typeText("five")
@@ -184,8 +156,8 @@ nonisolated final class RemoteRequestTests: RemoteRequestUITestCase {
             pane.scroll(byDeltaX: 0, deltaY: picker.frame.midY > pane.frame.midY ? -80 : 80)
         }
         XCTAssertEqual(picker.value as? String, "Allow")
-        let explanation = app.staticTexts.matching(NSPredicate(format: "value CONTAINS %@", "Batty still asks before one shows another terminal")).firstMatch
-        XCTAssertTrue(explanation.exists, "the setting doesn't say what Batty still asks about")
+        let explanation = app.staticTexts.matching(NSPredicate(format: "value CONTAINS %@", "They take control of a terminal from nobody")).firstMatch
+        XCTAssertTrue(explanation.exists, "the setting doesn't say what programs may do")
         return picker
     }
 

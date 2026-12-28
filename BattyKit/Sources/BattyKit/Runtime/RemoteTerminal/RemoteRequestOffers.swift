@@ -169,7 +169,7 @@ final class RemoteRequestOffers {
     }
 
     @ObservationIgnored private var pending: Pending?
-    /// Requests for a new Pane, which need no question and so not the Tab's one place.
+    /// Requests to show terminals, which need no question and so not the Tab's one place.
     @ObservationIgnored private var splits: [UUID: Split] = [:]
     /// On the clock's uptime. Kept with the Tab, so a reconnect doesn't end it.
     @ObservationIgnored private var pausedUntil: Duration?
@@ -265,12 +265,20 @@ final class RemoteRequestOffers {
         var lookup: RemoteTerminalLookup?
     }
 
-    /// Starts looking up a request for a new Pane or Tab, or returns false when there are too many.
+    /// Starts looking up a request to show terminals, or returns false when there are too many.
     /// Whatever ends the request ends the lookup.
     func beginSplit(_ requestID: UUID, answer: @escaping @MainActor (RemoteRequestReply) -> Void, lookUp: () -> RemoteTerminalLookup) -> Bool {
         guard splits.count < Self.splitLimit, splits[requestID] == nil else { return false }
         splits[requestID] = Split(answer: answer, lookup: lookUp())
         return true
+    }
+
+    func isLookingUp(_ requestID: UUID) -> Bool { splits[requestID] != nil }
+
+    /// Asks the server once more for the same request, unless that ended.
+    func lookUpAgain(_ requestID: UUID, lookUp: () -> RemoteTerminalLookup) {
+        guard splits[requestID] != nil else { return }
+        splits[requestID]?.lookup = lookUp()
     }
 
     /// False when the request ended meanwhile, so that nothing may happen for it.

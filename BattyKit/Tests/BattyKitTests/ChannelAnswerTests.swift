@@ -129,9 +129,9 @@ nonisolated struct ChannelAnswerTests {
         }
     }
 
-    @Test func helloSaysWhichVerbsAsk() {
+    @Test func helloSaysThatNoVerbAsks() {
         #expect(ChannelHello(handled: [.id, .terminalShow]).verbs
-            == [.init(verb: "id", asks: false), .init(verb: "terminal.show", asks: true)])
+            == [.init(verb: "id", asks: false), .init(verb: "terminal.show", asks: false)])
     }
 
     @Test(arguments: ChannelStatus.known)
@@ -238,7 +238,7 @@ nonisolated struct ChannelAnswerTests {
             == "Waiting for the user in Batty on the Mac showing this terminal. It isn't done yet.")
         #expect(problem(.waiting, verb: .sessionRename) == "Batty on MacBook hasn't done it yet. It may be waiting for the user.")
         #expect(problem(.busy)
-            == "Another request from this terminal is waiting for the user. This one wasn't shown.")
+            == "Batty on MacBook is still busy with other requests from this terminal. This one wasn't done.")
         #expect(problem(.unsupported)
             == "Batty on MacBook doesn't support `terminal show` from a remote terminal.")
         #expect(problem(.failed) == "Batty on MacBook couldn't do it.")

@@ -22,7 +22,7 @@ public nonisolated extension ChannelAnswer {
         case .waiting:
             return "Waiting for the user in Batty \(place). It isn't done yet."
         case .busy:
-            return "Another request from this terminal is waiting for the user. This one wasn't shown."
+            return "Batty \(place) is still busy with other requests from this terminal. This one wasn't done."
         case .unsupported:
             return "Batty \(place) doesn't support `\(verb.commandPath)` from a remote terminal."
         case .invalid:

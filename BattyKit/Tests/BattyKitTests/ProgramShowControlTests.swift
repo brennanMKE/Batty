@@ -13,7 +13,7 @@ import Testing
 struct ProgramShowControlTests {
     typealias Fixture = ProgramShowFixture
     private typealias Base = RemoteTerminalBridgeTests
-    private let f = Fixture()
+    private let f = Fixture(asksTheUser: true)
 
     private static let moves = "Type in it. Control moves here from another Tab on this Mac."
 
@@ -34,15 +34,9 @@ struct ProgramShowControlTests {
         ControllerStreamName.of(GatewayStreamName.of(terminalID: id, client: "batty-test"))
     }
 
-    /// A Tab in the other Session that controls the terminal.
     @discardableResult
     private func holdHere(_ id: String = "theirs", channel: FakeRemoteChannel = FakeRemoteChannel()) throws -> TabRuntime {
-        let spec = RemoteTabSpec(server: Fixture.server, request: .attach(terminalID: id, role: .controller), channel: channel, clock: f.clock)
-        let tab = try #require(f.front.tree.allPanes[0].addRemoteTab(f.store.stampingRemoteControl(spec), select: false))
-        tab.remoteBridge?.start()
-        tab.remoteBridge?.handleResize(Base.grid)
-        #expect(f.store.remoteInputOwner(pin: Fixture.server.pin, terminalID: id) == .person)
-        return tab
+        try f.holdHere(id, channel: channel)
     }
 
     private func role(_ index: Int = 0) -> TerminalRole? { f.opened[index].remoteBridge?.persistedRecord?.role }

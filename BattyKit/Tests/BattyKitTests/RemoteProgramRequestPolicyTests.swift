@@ -14,10 +14,10 @@ struct RemoteProgramRequestPolicyTests {
         #expect(Store.programPolicy(pin: "aa", defaults: d.defaults) == .allow)
     }
 
-    @Test func allowPerformsEditsAndAsksForShowAndChange() {
+    @Test func allowPerformsShowsAndEditsAndAsksForChange() {
         #expect(RemoteProgramRequestPolicy.allow.decision(for: .tell) == .answer)
         #expect(RemoteProgramRequestPolicy.allow.decision(for: .edit) == .perform)
-        #expect(RemoteProgramRequestPolicy.allow.decision(for: .show) == .ask)
+        #expect(RemoteProgramRequestPolicy.allow.decision(for: .show) == .perform)
         #expect(RemoteProgramRequestPolicy.allow.decision(for: .change) == .ask)
     }
 
@@ -28,11 +28,9 @@ struct RemoteProgramRequestPolicyTests {
         #expect(RemoteProgramRequestPolicy.never.decision(for: .change) == .refuse)
     }
 
-    @Test func noValueLetsAShowOrChangeVerbThroughWithoutAsking() {
+    @Test func noValueLetsAChangeVerbThroughWithoutAsking() {
         for policy in RemoteProgramRequestPolicy.allCases {
-            for kind in [ChannelVerb.Kind.show, .change] {
-                #expect(![.answer, .perform].contains(policy.decision(for: kind)), "\(policy) \(kind)")
-            }
+            #expect(![.answer, .perform].contains(policy.decision(for: .change)), "\(policy)")
         }
     }
 

@@ -397,7 +397,7 @@ extension MCPInstructionsTests {
         #expect(text.contains("`batty-beta project create --from-session`. It is saved at once."))
         #expect(!text.contains("Save Session as Project…"))
         #expect(!text.contains("s3cret"))
-        #expect(text.contains("`batty-beta terminal show <id> --reason <text>`"))
+        #expect(text.contains("`batty-beta terminal show <id>`"))
         #expect(text.contains("`batty-beta pane split --command <cmd>`"))
         #expect(!MCPInstructions.text(environment: Self.belfry, listing: Self.remote(catalog(MCPToolGroupsTests.remoteOn), all: allGroups), cliName: "batty-beta", own: .beta).contains("terminal show"))
         #expect(listing.unloadedGroups == (allGroups ? [] : MCPToolGroup.allCases))

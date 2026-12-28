@@ -294,7 +294,7 @@ wait_mine() {  # wait_mine <secs> <name>: the Tab controls the terminal again
 
 # --- Requests from the program in the terminal (#1051, #1047) -------------------
 #
-# Nobody clicks here, and nothing may answer a question for the user.
+# Nobody clicks here.
 
 # inside <name> <folder> <batty args...>: `batty` run by that terminal's program.
 inside() { local name=$1 folder=$2; shift 2; tell "$name" "$folder" run "$CLI" "$@"; }
@@ -309,23 +309,6 @@ wait_server() {  # wait_server <secs> <state in words> <name> <terminal> <expres
     sleep 0.5
   done
 }
-last_request() { /usr/bin/python3 -I -c 'import json, sys
-try: print(json.load(open(sys.argv[1]))["clientRequests"]["requests"][-1]["id"])
-except Exception: print("")' "$D/$1.json"; }
-
-# ask <name>: a question, left open: may $child be shown? Returns once the app has it, or
-# has answered it already, which the checker then says.
-ask() { ask_for "$1" terminal show "$child" --reason "Remote loop reason" --json; }
-ask_for() {  # ask_for <name> <batty args...>: the same for any question
-  local name=$1; shift
-  record_belfry "$name-before" info "$term" --json
-  tell "$name-started" "$dir" start "$name" "$CLI" "$@"
-  WANT=$(last_request "$name-before") wait_server 20 "the app has the question '$name'" "$name-sent" "$term" \
-    "[(r['id'] != want, r['stage'] != 'delivered') for r in d['clientRequests']['requests'][-1:]] == [(True, True)]"
-}
-# question_open <name>: whether a question is open in $dir's terminal. `busy` says yes; without
-# one it is `failed`, since there is no such terminal, and nothing opens.
-question_open() { inside "$1" "$dir" terminal show no-such-terminal --json; }
 # The color of the Remote Terminals button: the app logs it after a refresh that changed it.
 icon_lines() { /usr/bin/grep -aF 'RemoteTerminalRegistry] icon: '; }
 # await_icon <secs> <state>: the button shows <state> by now, seen from icon_from on.
@@ -371,11 +354,10 @@ drop_child() {
   record terminated-child remote terminate "$child" --json
   wait_for 20 "the new terminal's program has ended" terminal_ended "$(/usr/bin/python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["pid"])' "$child_dir/info.json")"
 }
-answered() {  # answered <secs> <name>: the program's question has ended; its answer is <name>.json
-  wait_for $1 "the program's question '$2' ended" test -s "$dir/started/$2.json"
+answered() {  # answered <secs> <name>: the command that `tell … start` began has ended; its answer is <name>.json
+  wait_for $1 "the program's '$2' ended" test -s "$dir/started/$2.json"
   /bin/cp "$dir/started/$2.json" "$D/$2.json"
 }
-unanswered() { print -r -- "{\"open\": $([[ -e "$dir/started/$1.json" ]] && print false || print true)}" > "$D/$1-open.json"; }
 # Only the app's own word that the terminal has no Tab, since the server hears of it later.
 wait_detached() { WANT=$term wait_json 20 "nobody controls the terminal" "$1" "t(want).get('controlled') is False and not t(want).get('openTabID')" remote list --json; }
 drop_terminal() {
@@ -582,6 +564,11 @@ print(*(tabs.get(os.environ[one]) or "-" for one in ("FRONT", "BACK")))' "$D/dur
   record terminated-front remote terminate "$front" --json
   [[ -z "$back" ]] || record terminated-back remote terminate "$back" --json
   drop_terminal
+}
+entry_tab() {  # entry_tab <name>: the Tab that the answer of `terminal show --json` opened
+  /usr/bin/python3 -I -c 'import json,sys
+try: print(next(t["tabID"] for t in json.loads(json.load(open(sys.argv[1]))["stdout"])["terminals"] if t["state"] == "opened"))
+except Exception: print("")' "$D/$1.json"
 }
 split_id() {  # split_id <name>: the id in the answer of `pane split --json` or `tab new --json`
   /usr/bin/python3 -I -c 'import json,sys
@@ -797,46 +784,6 @@ project_save() {
   record after list --json
   record bells bell list --json
   record close tab close --tab "$tab" --json
-  drop_terminal
-}
-
-# A question that is open when the Tab is shown for the first time stays open. In a
-# terminal of its own, so that no other scenario meets what the question leaves.
-unshown_question() {
-  local front_tab
-  new_terminal "unseen-$EPOCHSECONDS" || err "remote open made no terminal: $(/usr/bin/head -c 200 "$D/open.json")"
-  wait_mine 20 mine
-  say "$dir" 2
-  wait_screen started "$tab" "$dir"
-  make_child unseen-child || return 0
-  unshown_front
-  quit_app
-  mark
-  open_real
-  # Without control nobody would hear a question, and that is the result.
-  unshown_until 30 server-after "d.get('controller')" record_belfry info "$term" --json || { record after list --json; unshown_show; record close tab close --tab "$tab" --json; drop_child; drop_terminal; return 0; }
-  record after list --json
-  WANT=$child wait_json 30 "Batty Beta lists the other terminal again" listed-again "t(want)" remote list --json
-  ask question
-  say "$dir" 1
-  question_open second
-  record_belfry kept-before info "$term" --json
-  unshown_show
-  wait_drawn
-  record_belfry kept-after info "$term" --json
-  # `busy` is the app's word that the question is still open there too.
-  question_open third
-  unanswered question
-  say "$dir" 1
-  wait_screen screen "$tab" "$dir"
-  probe "$dir"
-  events "$term" > "$D/events.txt"
-  record close tab close --tab "$tab" --json
-  answered 30 question
-  record_belfry question-server info "$term" --json
-  record end list --json
-  record end-remote remote list --json
-  drop_child
   drop_terminal
 }
 
@@ -1955,69 +1902,6 @@ print(next(w["selectedSessionID"] for w in json.load(open(sys.argv[1]))["windows
     record close tab close --tab "$elsewhere_tab" --json
     record after list --json ;;
   changes) changes ;;
-  ask-dropped)
-    new_terminal "dropped-$EPOCHSECONDS" || err "remote open made no terminal: $(/usr/bin/head -c 200 "$D/open.json")"
-    wait_mine 20 mine
-    make_child dropped-child || return 0
-    record before list --json
-    # 1. The connection drops while the question is open.
-    ask dropped
-    question_open dropped-second
-    mark
-    relay_down
-    answered 30 dropped
-    record_belfry dropped-server info "$term" --json
-    relay_up
-    wait_event 60 "the Tab is live again" "$term" 'live as '
-    wait_mine 20 back
-    # 2. The server stops answering, with a new question open, and goes on.
-    ask frozen
-    question_open frozen-second
-    pid=$(state pid)
-    trap "kill -CONT $pid" EXIT
-    kill -STOP "$pid" || err "SIGSTOP"
-    inside frozen-id "$dir" id --json
-    kill -CONT "$pid"; trap - EXIT
-    question_open thawed-second
-    unanswered frozen
-    # 3. The Tab is closed with that question still open.
-    record close tab close --tab "$tab" --json
-    answered 30 frozen
-    record_belfry frozen-server info "$term" --json
-    wait_detached left
-    record after list --json
-    record after-remote remote list --json
-    drop_child
-    drop_terminal ;;
-  ask-unanswered)
-    new_terminal "unanswered-$EPOCHSECONDS" || err "remote open made no terminal: $(/usr/bin/head -c 200 "$D/open.json")"
-    wait_mine 20 mine
-    make_child unanswered-child || return 0
-    record before list --json
-    ask question
-    question_open second
-    answered 150 question
-    record_belfry question-server info "$term" --json
-    # The program has its answer, but the user can still decide.
-    question_open third
-    record close tab close --tab "$tab" --json
-    wait_detached left
-    # Shown again, it takes a new question, so the old one is gone.
-    record attach remote attach "$term" --json
-    tab=$(field attach tabID)
-    [[ -n "$tab" ]] || return 0
-    opened "$tab"
-    wait_mine 20 again
-    ask fresh
-    question_open fresh-second
-    unanswered fresh
-    record close-again tab close --tab "$tab" --json
-    answered 30 fresh
-    record_belfry fresh-server info "$term" --json
-    record after list --json
-    record after-remote remote list --json
-    drop_child
-    drop_terminal ;;
   no-client)
     new_terminal "shown-$EPOCHSECONDS" || err "remote open made no terminal: $(/usr/bin/head -c 200 "$D/open.json")"
     wait_mine 20 mine
@@ -2099,13 +1983,13 @@ except Exception: print("")' "$D/created.json")
     inside parent "$dir" id --json
     record terminate remote terminate "$child" --json
     wait_for 20 "the new terminal's program has ended" terminal_ended "$(/usr/bin/python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["pid"])' "$child_dir/info.json")" ;;
-  show-ask)
+  show)
     new_terminal "showing-$EPOCHSECONDS" || err "remote open made no terminal: $(/usr/bin/head -c 200 "$D/open.json")"
     wait_mine 20 mine
     make_child shown-child || return 0
     record before list --json
-    # 1. Answered without asking anybody.
-    inside unknown "$dir" terminal show no-such-terminal --reason "Remote loop reason" --json
+    # 1. Refused, or there already: nothing opens.
+    inside unknown "$dir" terminal show no-such-terminal --json
     inside itself "$dir" terminal show "$term" --json
     inside child-itself "$child_dir" terminal show "$child" --json
     inside none-left "$dir" terminal show no-such-terminal-1 no-such-terminal-2 --json
@@ -2114,43 +1998,25 @@ except Exception: print("")' "$D/created.json")
     record_belfry too-many-before info "$term" --json
     inside too-many "$dir" terminal show no-such-terminal-{1..9} --json
     record_belfry too-many-after info "$term" --json
-    record quiet-bells bell list --json
-    # 2. A question that stays open. Nothing opens, and there is room for no other.
-    ask_for asked terminal show "$child" --reason "Remote loop reason" --json
-    inside second "$dir" terminal show "$child" --json
-    # Its own Session changes at once meanwhile, and the question stays.
-    inside second-change "$dir" session rename "Loop renamed" --json
-    unanswered asked
+    record quiet list --json
+    # 2. The Tab is there with the answer; nobody clicks.
+    inside shown "$dir" terminal show "$child" --reason "Remote loop reason" --json
     record during list --json
-    record during-remote remote list --json
-    record bells bell list --json
-    record_belfry child-server info "$child" --json
-    # 3. The Tab goes, and the question with it.
-    record close tab close --tab "$tab" --json
-    answered 30 asked
-    record_belfry asked-server info "$term" --json
-    wait_detached left
-    record after list --json
-    # 4. Shown again, one question about several: the child twice, one that isn't there, and the
-    # asking terminal, so Allow would open one. Nobody clicks it.
-    record attach remote attach "$term" --json
-    tab=$(field attach tabID)
-    [[ -n "$tab" ]] || return 0
-    opened "$tab"
-    wait_mine 20 again
-    record shown-again list --json
-    ask_for several terminal show "$child" no-such-terminal "$child" "$term" --split right --reason "Remote loop reason" --json
-    inside several-second "$dir" terminal show "$child" --json
-    unanswered several
+    WANT=$child unshown_until 20 during-remote "t(want).get('controlledHere')" record remote list --json || :
+    child_tab=$(entry_tab shown)
+    [[ -z "$child_tab" ]] || opened "$child_tab"
+    inside again "$dir" terminal show "$child" --json
+    record again-list list --json
+    [[ -z "$child_tab" ]] || record close-child tab close --tab "$child_tab" --json
+    WANT=$child wait_json 20 "nobody controls the other terminal" child-left "t(want).get('controlled') is False and not t(want).get('openTabID')" remote list --json
+    # 3. Several, in a Pane beside this one: the child twice, one that isn't there, and the asking terminal.
+    record several-before list --json
+    inside several "$dir" terminal show "$child" no-such-terminal "$child" "$term" --split right --json
     record several-during list --json
-    record several-remote remote list --json
-    record several-bells bell list --json
-    record_belfry several-child info "$child" --json
-    record close-again tab close --tab "$tab" --json
-    answered 30 several
-    record_belfry several-server info "$term" --json
-    wait_detached left-again
-    record several-after list --json
+    child_tab=$(entry_tab several)
+    [[ -z "$child_tab" ]] || opened "$child_tab"
+    record bells bell list --json
+    [[ -z "$child_tab" ]] || record close-several tab close --tab "$child_tab" --json
     drop_child
     drop_terminal ;;
   split)
@@ -2201,27 +2067,10 @@ print(next((t.get("openTabID") or "" for t in json.load(open(sys.argv[1]))["term
     drop_terminal ;;
   split-wait) split_wait ;;
   tab-new) tab_new ;;
-  show-unanswered)
-    new_terminal "waiting-$EPOCHSECONDS" || err "remote open made no terminal: $(/usr/bin/head -c 200 "$D/open.json")"
-    wait_mine 20 mine
-    make_child waiting-child || return 0
-    record before list --json
-    ask_for question terminal show "$child" --reason "Remote loop reason" --json
-    answered 150 question
-    record_belfry question-server info "$term" --json
-    # The program has its answer, but the user can still decide.
-    inside third "$dir" terminal show "$child" --json
-    record during list --json
-    record close tab close --tab "$tab" --json
-    wait_detached left
-    record after list --json
-    drop_child
-    drop_terminal ;;
   unshown) unshown ;;
   unshown-elsewhere) unshown_elsewhere ;;
   unshown-ended) unshown_ended ;;
   unshown-many) unshown_many ;;
-  unshown-question) unshown_question ;;
   server-restart) server_restarts ;;
   project-*) project_scenario "$1" ;;
   child)

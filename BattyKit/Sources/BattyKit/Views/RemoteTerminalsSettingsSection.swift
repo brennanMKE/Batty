@@ -405,7 +405,7 @@ private struct RemoteServerRow: View {
                     }
                     .fixedSize()
                     .accessibilityIdentifier("settings.remoteTerminals.server.\(row.pin.prefix(8)).requests")
-                    Text("Programs in terminals on this server can change their own Session, as in a local terminal: its names, color, symbol, Theme, background, Reminder and mute. They can also save it as a Project, change the Project it belongs to, open a Pane beside theirs, read their Session's name and layout, and send notifications. Batty still asks before one shows another terminal. Never declines everything.")
+                    Text("Programs in terminals on this server can change their own Session, as in a local terminal: its names, color, symbol, Theme, background, Reminder and mute. They can also save it as a Project, change the Project it belongs to, open Panes and Tabs beside theirs, also for other terminals on this server, read their Session's name and layout, and send notifications. They take control of a terminal from nobody. Never declines everything.")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }

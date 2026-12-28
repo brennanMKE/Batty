@@ -976,9 +976,9 @@ Hints: destructive
 
 ### `batty terminal show`
 
-In a remote terminal: ask the user to open other terminals of this server beside this one, in the Batty they are looking at.
+In a remote terminal: open other terminals of this server beside this one, in the Batty the user is looking at.
 
-For terminals you started that need the user: name them all in one call. `role` observer in the reply: they can only watch it. `notShown`: `message` says why. `waiting` (exit code 12): they haven't decided yet; don't ask again at once.
+For terminals you started that need the user: name them all in one call. `role` observer in the reply: they can only watch it. `notShown`: `message` says why. `waiting` (exit code 12): an older Batty asks the user first; don't ask again at once.
 
 Hints: idempotent
 
@@ -987,7 +987,7 @@ Hints: idempotent
 | `<ids>` | positional | array | yes |  |  |  | The full ids of 1 to 8 terminals, as `belfry create` prints them. |
 | `--json` | flag | boolean | no | false |  |  | Emit JSON: changed, and for each of terminals its terminalID, state (opened, shown or notShown), tabID, paneID and role, or reason and message. |
 | `--observe` | flag | boolean | no | false |  |  | Open them only to watch. Without it the user can also type in each one that Batty may control. |
-| `--reason` | option | string | no |  |  |  | Why the user is needed, at most 200 characters. Shown as what the program says. |
+| `--reason` | option | string | no |  |  |  | Why the user is needed, at most 200 characters. Only a Batty before 1.6.11 shows it; use `batty notify` to say it. |
 | `--split` | option | string | no |  | right, down |  | Split Panes instead of opening Tabs: right stacks a Pane for each terminal on the right; down takes one terminal only. |
 
 ## `agent`

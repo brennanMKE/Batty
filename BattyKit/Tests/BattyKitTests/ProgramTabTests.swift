@@ -112,13 +112,12 @@ struct ProgramTabTests {
     }
 
     @Test(arguments: ProgramSplitTests.Lack.allCases.filter { ![.observeOnly, .asTab].contains($0) })
-    func withoutAnyOneOfTheConditionsTheUserIsAsked(lack: ProgramSplitTests.Lack) async throws {
+    func withoutAnyOneOfTheConditionsItOpensWithoutTheFocus(lack: ProgramSplitTests.Lack) async throws {
         let f = fixture(Self.pane { info in
             switch lack {
             case .anotherParent: info.parent = "another"
             case .noParent: info.parent = nil
             case .noLabel: info.labels = [:]
-            case .anotherMacsTerminal: info.creator = .device(name: "Other", keyHash: "dd44")
             case .controlled: info.controller = "This Mac"
             case .controlledByName: info.controlledBy = .device(name: "This Mac", keyHash: F.myKey)
             case .controlledBefore: info.lastControlledAt = F.created
@@ -128,25 +127,21 @@ struct ProgramTabTests {
             case .observeOnly, .asTab: break
             }
         })
+        f.pane.activeTabID = f.before.id
         try await f.askForTab()
-        #expect(f.question != nil)
-        #expect(f.answers.isEmpty)
-        f.expectNothingOpened()
-        try f.decline()
-        #expect(f.statuses == [.declined])
-        // The user said no to this terminal, so it isn't opened after that either.
-        f.serve([Self.pane()])
-        try await f.askForTab()
-        #expect(f.statuses == [.declined, .declined])
-        f.expectNothingOpened()
+        #expect(f.question == nil && f.statuses == [.ok])
+        #expect(f.pane.activeTabID == f.before.id)
+        #expect(f.pane.tabs.map { $0.remote?.terminalID } == [nil, "asking", "theirs", nil])
+        #expect(f.opened.first?.remoteBridge?.persistedRecord?.role == (lack.isOnlyWatched ? .observer : .controller))
     }
 
-    @Test func aSignInIsStillAskedFor() async throws {
+    @Test func aTabThatNeedsASignInOpensToWatch() async throws {
         let f = fixture(Self.pane())
         f.requireSignIn()
         try await f.askForTab()
-        #expect(f.question != nil)
-        f.expectNothingOpened()
+        #expect(f.question == nil && f.store.remoteSignInTask == nil)
+        #expect(try f.shown().role == "observer")
+        #expect(f.pane.activeTabID == f.opened.first?.id)
     }
 
     @Test func neverRefusesIt() async throws {
@@ -182,13 +177,14 @@ struct ProgramTabTests {
         g.expectNothingOpened()
     }
 
-    /// Batty 1.6.10 asks for it too, and what a program means by it can't be told from the request.
-    @Test func terminalShowInATabStillAsks() async throws {
+    /// What a program means by it can't be told from the request, so nothing is selected.
+    @Test func terminalShowInATabSelectsNothing() async throws {
         for args in [[:], ["placement": .string("tab")]] as [[String: ChannelJSON]] {
             let f = fixture(Self.pane())
+            f.pane.activeTabID = f.before.id
             try await f.ask(args)
-            #expect(f.question != nil && f.answers.isEmpty)
-            f.expectNothingOpened()
+            #expect(f.question == nil && f.statuses == [.ok])
+            #expect(f.opened.count == 1 && f.pane.activeTabID == f.before.id)
         }
     }
 

@@ -7,13 +7,19 @@ import Foundation
 import GatewayProtocol
 import Testing
 
-/// `terminal.show`, from the store to the new Tab (#1234).
+/// `terminal.show`, from the store to the new Tab: at once, without a question, and without taking
+/// control from anybody.
 @MainActor
 struct ProgramShowTests {
     typealias Fixture = ProgramShowFixture
     private let f = Fixture()
 
     private static let notListed = "there is no such terminal, or this Mac may not see it"
+
+    /// The role that the new Tab asks the server for.
+    private func role(_ index: Int = 0) -> TerminalRole? {
+        f.opened.indices.contains(index) ? f.opened[index].remoteBridge?.persistedRecord?.role : nil
+    }
 
     // MARK: - On
 
@@ -28,162 +34,29 @@ struct ProgramShowTests {
         try f.send(policy: .never)
         #expect(f.statuses == [.off])
         #expect(f.lookups == 0)
-    }
-
-    // MARK: - The question
-
-    @Test func theQuestionSaysWhatTheServerSays() async throws {
-        try await f.ask(["reason": .string("wants to edit files outside its folder")])
-        let question = try #require(f.question)
-        #expect(question.title == "A program on cameron wants to show another terminal")
-        #expect(question.kind == .show(terminalIDs: ["theirs"]))
-        #expect(question.action == .allow)
-        let started = Fixture.created.formatted(.dateTime.day().month(.abbreviated).hour().minute())
-        #expect(question.rows.map(\.label) == ["Terminal", "Runs", "Folder", "Started", "Opens", "You can", "The program says"])
-        #expect(question.rows.map(\.after) == [
-            "Claude: website", "/bin/zsh -lic claude", "/srv/website", "\(started), by another program", "In a new Tab beside this one",
-            "Type in it", "wants to edit files outside its folder",
-        ])
-        #expect(question.rows.allSatisfy { $0.before == nil })
-        #expect(question.note == "Closing the new Tab doesn't end the terminal. Check what it shows before you type a password or approve anything.")
-        #expect(f.offers.offer?.requester == "claude")
-        #expect(f.answers.isEmpty)
-    }
-
-    @Test func missingValuesAreEmptyAndNoReasonHasNoRow() async throws {
-        f.serve([Fixture.terminal(title: "", folder: nil, command: nil, description: nil)])
-        try await f.ask(["placement": .string("right")])
-        #expect(f.row("Terminal") == "")
-        #expect(f.row("Runs") == "")
-        #expect(f.row("Folder") == "")
-        #expect(f.row("Opens") == "In a new Pane to the right")
-        #expect(f.row("The program says") == nil)
-    }
-
-    @Test func aFolderInTheServersHomeIsShortened() async throws {
-        f.tab.remote?.apply(RemoteTerminalSnapshot(terminalID: "asking", connection: .live(.controller), home: "/Users/joe"))
-        f.serve([Fixture.terminal(folder: "/Users/joe/Developer/website")])
-        try await f.ask()
-        #expect(f.row("Folder") == "~/Developer/website")
-        try f.decline()
-        await f.clock.advance(by: .seconds(600))
-        f.serve([Fixture.terminal(folder: "/Users/joey/website")])
-        try await f.ask()
-        #expect(f.row("Folder") == "/Users/joey/website")
-    }
-
-    @Test func aTerminalOfThisAppSaysSo() async throws {
-        f.store.belfryClientName = "batty-test"
-        f.serve([Fixture.terminal(client: "batty-test")])
-        try await f.ask()
-        #expect(f.row("Started")?.hasSuffix(", by Batty on this Mac") == true)
-    }
-
-    /// The client's name says nothing then, also this app's own.
-    @Test(arguments: ["batty-test", nil, "belfry"])
-    func startedSaysFromWhichTerminal(client: String?) async throws {
-        f.store.belfryClientName = "batty-test"
-        for (parent, words) in [("asking", ", from this terminal"), ("t-9", ", from another terminal")] {
-            f.serve([Fixture.terminal(client: client, parent: parent)])
-            try await f.ask()
-            #expect(f.row("Started")?.hasSuffix(words) == true)
-            #expect(f.row("You can") == "Type in it")
-            try f.decline()
-            await f.clock.advance(by: .seconds(600))
-        }
-    }
-
-    /// `belfry create --display` sets the command that Belfry lists, so it is only a claim for a
-    /// terminal started on the server.
-    @Test func aCommandThatAProgramChoseIsOnlyAClaim() async throws {
-        let onServer = [
-            Fixture.terminal(command: "claude", parent: "asking"),
-            Fixture.terminal(command: "claude", creator: .local(client: "belfry")),
-            Fixture.terminal(command: "claude", creator: nil),
-        ]
-        for terminal in onServer {
-            f.serve([terminal], permissions: ["controlOwn", "observeOthers", "observeLocal"])
-            try await f.ask()
-            #expect(f.row("Says it runs") == "claude")
-            #expect(f.row("Runs") == nil)
-            try f.decline()
-            await f.clock.advance(by: .seconds(600))
-        }
-        f.serve([Fixture.terminal(command: "claude")])
-        try await f.ask()
-        #expect(f.row("Runs") == "claude")
-        #expect(f.row("Says it runs") == nil)
-    }
-
-    static let claims: [(TerminalCreator, String?)] = [
-        (.local(client: "batty-test"), "batty-test"), (.device(name: "This Mac", keyHash: "ffee"), "batty-test"),
-        (.device(name: "This Mac", keyHash: ProgramShowFixture.myKey), nil),
-    ]
-
-    /// A name alone is only a claim.
-    @Test(arguments: 0..<3)
-    func aProgramThatTakesThisAppsNameIsAnotherProgram(claim: Int) async throws {
-        f.store.belfryClientName = "batty-test"
-        f.serve([Fixture.terminal(creator: Self.claims[claim].0, client: Self.claims[claim].1)], permissions: ["controlOwn", "observeOthers", "observeLocal"])
-        try await f.ask()
-        #expect(f.row("Started")?.hasSuffix(", by another program") == true)
-    }
-
-    /// A Pane's command may be as long as this, and is shown whole.
-    @Test func aCommandAsLongAsAPanesIsShownWhole() async throws {
-        let command = "/bin/first " + String(repeating: "x", count: ChannelPane.commandLimit - 16) + " last"
-        #expect(command.unicodeScalars.count == ChannelPane.commandLimit)
-        f.serve([Fixture.terminal(command: command)])
-        try await f.ask()
-        #expect(f.row("Runs") == command)
-    }
-
-    @Test func aLongCommandIsCutInTheMiddle() async throws {
-        f.serve([Fixture.terminal(command: "/bin/first " + String(repeating: "x", count: 5_000) + " last")])
-        try await f.ask()
-        let runs = try #require(f.row("Runs"))
-        #expect(runs.unicodeScalars.count <= ChannelPane.commandLimit)
-        #expect(runs.hasPrefix("/bin/first xx"))
-        #expect(runs.contains("x…x"))
-        #expect(runs.hasSuffix("xx last"))
-    }
-
-    /// The server's texts are as untrusted as the program's.
-    @Test func hostileFactsAreCleaned() async throws {
-        f.serve([Fixture.terminal(folder: "/srv\u{1B}[2J\n/x", command: "a\u{202E}b", description: "one\ntwo\u{200B}")])
-        try await f.ask(["reason": .string("line\nnext\u{202E}\u{1B}[31m")])
-        #expect(f.row("Terminal") == "onetwo")
-        #expect(f.row("Runs") == "ab")
-        #expect(f.row("Folder") == "/srv[2J /x")
-        #expect(f.row("The program says") == "line next[31m")
+        f.expectNothingOpened()
     }
 
     // MARK: - Opening
 
-    @Test func nothingOpensBeforeAllow() async throws {
+    @Test func itOpensAtOnce() async throws {
         try await f.ask()
-        #expect(f.question != nil)
-        f.tab.remote?.openRequestQuestion()
-        f.expectNothingOpened()
-        f.offers.closeQuestion()
-        f.expectNothingOpened()
-        let calls = f.lookups
-        f.offers.allow(try #require(f.offers.offer).id)
-        // The server is asked again first.
-        f.expectNothingOpened()
-        await f.lookedUp()
-        #expect(f.lookups == calls + 1)
+        #expect(f.question == nil && !f.offers.isBusy)
+        #expect(f.statuses == [.ok])
         #expect(f.opened.count == 1)
+        // Asked when the request came, and again right before the Tab opened.
+        #expect(f.lookups == 2)
+        #expect(f.store.bellFeed.entries.isEmpty && f.tab.unseenBellCount == 0 && f.tab.remote?.notice == nil)
+        #expect(f.store.bellDecisionHistory.records.isEmpty)
     }
 
     @Test(arguments: [false, true])
-    func theTabOpensBesideTheAskingOneWithoutFocus(isInFront: Bool) async throws {
+    func itOpensBesideTheAskingTabWithoutFocus(isInFront: Bool) async throws {
         let window = f.store.windows[0]
         window.selectedSessionID = isInFront ? f.session.id : f.front.id
         f.pane.activeTabID = isInFront ? f.tab.id : f.before.id
         let (selected, active, focused) = (window.selectedSessionID, f.pane.activeTabID, f.session.tree.focusedPaneID)
         try await f.ask()
-        try await f.allow()
         #expect(f.statuses == [.ok])
         let new = try #require(f.opened.first)
         #expect(f.pane.tabs.map(\.id) == [f.before.id, f.tab.id, new.id, f.after.id])
@@ -201,8 +74,6 @@ struct ProgramShowTests {
         #expect(record.role == .controller)
         #expect(record.agreed)
         #expect(record.agreedToControl)
-        #expect(f.offers.offer == nil)
-        #expect(!f.offers.isBusy)
     }
 
     @Test(arguments: [("right", SplitDirection.horizontal), ("down", .vertical)])
@@ -210,7 +81,6 @@ struct ProgramShowTests {
         f.store.windows[0].selectedSessionID = f.session.id
         let (focused, active) = (f.session.tree.focusedPaneID, f.pane.activeTabID)
         try await f.ask(["placement": .string(placement)])
-        try await f.allow()
         let panes = f.session.tree.allPanes
         try #require(panes.count == 2)
         #expect(panes[0].tabs.map(\.id) == [f.before.id, f.tab.id, f.after.id])
@@ -225,31 +95,31 @@ struct ProgramShowTests {
 
     @Test func itOpensInTheAskingTabsSessionWhileAnotherIsInFront() async throws {
         try await f.ask()
-        try await f.allow()
         #expect(f.opened.count == 1)
         #expect(f.front.tree.allPanes.flatMap(\.tabs).count == 1)
         #expect(f.store.windows[0].selectedSessionID == f.front.id)
     }
 
-    /// Moved while the question is open, and while the server is asked again.
+    /// Moved while the server is asked for the first time, and for the second.
     @Test(arguments: [false, true])
-    func aTabThatMovedToAnotherSessionTakesItAlong(afterAllow: Bool) async throws {
-        try await f.ask()
-        if !afterAllow { f.moveTabToFront() }
-        f.offers.allow(try #require(f.offers.offer).id)
-        if afterAllow { f.moveTabToFront() }
+    func aTabThatMovedToAnotherSessionTakesItAlong(beforeOpening: Bool) async throws {
+        let gate = f.calls.gate("terminals")
+        try f.send()
+        let first = f.offers.latestLookup
+        if !beforeOpening { f.moveTabToFront() }
+        gate.put(.success(.terminals([Fixture.terminal()])))
+        await first?.work?.value
+        #expect(f.answers.isEmpty)
+        if beforeOpening { f.moveTabToFront() }
+        gate.put(.success(.terminals([Fixture.terminal()])))
         await f.lookedUp()
         #expect(f.statuses == [.ok])
         #expect(f.pane.tabs.count == 2)
-        let tabs = f.front.tree.allPanes[0].tabs
-        try #require(tabs.count == 3)
-        #expect(tabs[1].id == f.tab.id)
-        #expect(tabs[2].remote?.terminalID == "theirs")
+        #expect(f.front.tree.allPanes[0].tabs.map { $0.remote?.terminalID } == [nil, "asking", "theirs"])
     }
 
     @Test func closingTheNewTabEndsNothing() async throws {
         try await f.ask()
-        try await f.allow()
         let new = try #require(f.opened.first)
         #expect(new.remoteBridge?.persistedRecord?.agreed == true)
         f.store.closeTab(id: new.id)
@@ -260,17 +130,15 @@ struct ProgramShowTests {
 
     @Test func theNewTabIsNotMarkedForAgents() async throws {
         try await f.ask()
-        try await f.allow()
         #expect(f.opened.first?.openedByAgent == false)
     }
 
     @Test func theNewTabMayAskToo() async throws {
         try await f.ask()
-        try await f.allow()
         #expect(f.opened.first?.remote?.onProgramRequest != nil)
     }
 
-    // MARK: - Refused without a question
+    // MARK: - Refused
 
     private func expectRefused(_ why: String, sourceLocation: SourceLocation = #_sourceLocation) {
         #expect(f.statuses == [.failed], sourceLocation: sourceLocation)
@@ -283,7 +151,7 @@ struct ProgramShowTests {
         f.expectNothingOpened(sourceLocation: sourceLocation)
     }
 
-    @Test func aTerminalOfAnotherServerIsRefusedWithoutAQuestion() async throws {
+    @Test func aTerminalOfAnotherServerIsRefused() async throws {
         var spec = RemoteTabSpec(server: Fixture.otherServer, request: .attach(terminalID: "elsewhere", role: .controller), channel: FakeRemoteChannel(), clock: f.clock)
         spec.acceptsProgramRequests = false
         let other = TabRuntime(hostBridgeFactory: .disabled, remote: spec)
@@ -294,20 +162,23 @@ struct ProgramShowTests {
         #expect(f.calls.received.buffered.allSatisfy { $0.target?.pin == Fixture.server.pin })
     }
 
-    /// Listed or not, the answer is one.
-    @Test(arguments: [true, false])
-    func aTerminalThisMacCannotSeeIsRefusedWithoutAQuestion(isListed: Bool) async throws {
-        f.serve(isListed ? [Fixture.terminal(creator: .local(client: "belfry"))] : [])
-        try await f.ask()
-        expectRefused(Self.notListed)
-    }
-
-    /// Listed all the same: that it ended, or is of a new kind, would tell that there is one.
-    @Test(arguments: [TerminalState.exited(code: 1), .unknown("frozen")])
-    func whatHappenedToATerminalThisMacCannotSeeIsNotTold(_ state: TerminalState) async throws {
-        f.serve([Fixture.terminal(state: state, creator: .device(name: "MacBook", keyHash: "ffee"))], permissions: ["controlOwn"])
-        try await f.ask()
-        expectRefused(Self.notListed)
+    /// Not listed, the server's own, and another device's that ended: one answer, to the byte but for the id.
+    @Test func missingAndInvisibleGetTheSameAnswer() async throws {
+        let listings: [[TerminalInfo]] = [
+            [], [Fixture.terminal(creator: .local(client: "belfry"))],
+            [Fixture.terminal(state: .exited(code: 1), creator: .device(name: "MacBook", keyHash: "ffee"))],
+            [Fixture.terminal(state: .unknown("frozen"), creator: .device(name: "MacBook", keyHash: "ffee"))],
+        ]
+        for listing in listings {
+            f.serve(listing, permissions: ["controlOwn"])
+            try await f.ask()
+        }
+        #expect(f.statuses == Array(repeating: .failed, count: listings.count))
+        #expect(Set(f.answers.map(\.message)) == [Self.notListed])
+        #expect(f.answers.allSatisfy { $0.result == nil && $0.field == nil })
+        // Nor does it take longer: nothing is asked a second time.
+        #expect(f.lookups == listings.count)
+        f.expectNothingOpened()
     }
 
     @Test func anEndedTerminalIsRefused() async throws {
@@ -325,7 +196,6 @@ struct ProgramShowTests {
     @Test func aSlowServerIsAFailure() async throws {
         let gate = f.calls.gate("terminals")
         try f.send()
-        #expect(f.offers.isBusy)
         #expect(await f.clock.waitForSleepers(1))
         #expect(await f.clock.advance(by: .seconds(7)) == 0)
         #expect(f.answers.isEmpty)
@@ -345,12 +215,20 @@ struct ProgramShowTests {
         expectRefused("couldn't ask the server about it")
     }
 
+    @Test func aServerThatStopsAnsweringOpensNothing() async throws {
+        let gate = f.calls.gate("terminals")
+        try f.send()
+        gate.put(.success(.terminals([Fixture.terminal()])))
+        gate.put(.failure(.belfry(.http(status: 500, message: "no"))))
+        await f.lookedUp()
+        expectRefused("couldn't ask the server about it")
+    }
+
     // MARK: - Shown already
 
     @Test(arguments: [TerminalRole.controller, .observer])
     func aTerminalShownHereIsNotOpenedAgain(role: TerminalRole) async throws {
         try await f.ask()
-        try await f.allow()
         let new = try #require(f.opened.first)
         new.remote?.apply(RemoteTerminalSnapshot(terminalID: "theirs", connection: .live(role)))
         let (lookups, bells) = (f.lookups, f.store.bellFeed.entries.count)
@@ -371,224 +249,188 @@ struct ProgramShowTests {
     /// A Tab whose terminal ended or was released there shows nothing any more.
     @Test func aStoppedTabDoesNotCountAsShown() async throws {
         try await f.ask()
-        try await f.allow()
         f.opened.first?.remote?.apply(RemoteTerminalSnapshot(terminalID: "theirs", connection: .stopped(.released)))
         try await f.ask()
-        #expect(f.question != nil)
-        #expect(f.statuses == [.ok])
+        #expect(f.statuses == [.ok, .ok])
+        #expect(f.opened.count == 2)
     }
 
-    /// The user opened it by hand: during the lookup, during the question or after Allow.
-    @Test(arguments: 0..<3)
-    func openedByHandMeanwhileItIsNotOpenedTwice(stage: Int) async throws {
+    @Test(arguments: [false, true])
+    func openedByHandMeanwhileItIsNotOpenedTwice(beforeOpening: Bool) async throws {
+        let gate = f.calls.gate("terminals")
+        try f.send()
+        let first = f.offers.latestLookup
         func openByHand() {
             _ = f.pane.addRemoteTab(f.store.remoteTabSpecFactory(Fixture.server, .attach(terminalID: "theirs", role: .observer)), select: false)
         }
-        try f.send()
-        if stage == 0 { openByHand() }
+        if !beforeOpening { openByHand() }
+        gate.put(.success(.terminals([Fixture.terminal()])))
+        await first?.work?.value
+        if beforeOpening { openByHand() }
+        gate.put(.success(.terminals([Fixture.terminal()])))
         await f.lookedUp()
-        if stage > 0 {
-            if stage == 1 { openByHand() }
-            f.offers.allow(try #require(f.offers.offer).id)
-            if stage == 2 { openByHand() }
-            await f.lookedUp()
-        }
         #expect(f.statuses == [.ok])
         #expect(try f.shown().state == "shown")
         #expect(try f.shown().role == "observer")
         #expect(f.opened.count == 1)
     }
 
-    @Test func anotherSessionsTabIsNeverMentionedToTheProgram() async throws {
-        let theirs = try #require(f.front.tree.allPanes[0].addRemoteTab(
-            f.store.remoteTabSpecFactory(Fixture.server, .attach(terminalID: "theirs", role: .controller)), select: false))
-        theirs.remoteBridge?.start()
-        theirs.remoteBridge?.handleResize(RemoteTerminalBridgeTests.grid)
-        #expect(f.store.remoteInputOwner(pin: Fixture.server.pin, terminalID: "theirs") == .person)
-        try await f.ask()
-        #expect(f.row("You can") == "Type in it. Control moves here from another Tab on this Mac.")
-        try await f.allow()
-        let shown = try f.shown()
-        #expect(shown.state == "opened")
-        #expect(shown.role == "controller")
-        #expect(shown.tabID == f.opened.first?.id)
-        let text = String(decoding: try #require(f.bytes.first), as: UTF8.self)
-        for secret in [theirs.id.uuidString, f.front.id.uuidString, "another Tab", "Other"] { #expect(!text.contains(secret), "\(secret)") }
-    }
-
-    // MARK: - Changed before Allow
-
-    private func expectNotOpened(_ why: String, sourceLocation: SourceLocation = #_sourceLocation) {
-        #expect(f.statuses == [.failed], sourceLocation: sourceLocation)
-        #expect(f.answers.first?.message == why, sourceLocation: sourceLocation)
-        #expect(f.tab.remote?.notice != nil, sourceLocation: sourceLocation)
-        #expect(!f.offers.isBusy, sourceLocation: sourceLocation)
-        f.expectNothingOpened(sourceLocation: sourceLocation)
-    }
-
-    nonisolated static let replacements: [TerminalInfo] = [
-        ProgramShowFixture.terminal(created: ProgramShowFixture.created.addingTimeInterval(1)),
-        ProgramShowFixture.terminal(command: "/bin/zsh -lic other"),
-        ProgramShowFixture.terminal(client: "other"),
-        ProgramShowFixture.terminal(parent: "asking"),
-        ProgramShowFixture.terminal(creator: .device(name: "This Mac 2", keyHash: ProgramShowFixture.myKey)),
-    ]
-
-    @Test(arguments: replacements)
-    func aTerminalReplacedBeforeAllowDoesNotOpen(_ replacement: TerminalInfo) async throws {
-        try await f.ask()
-        f.serve([replacement])
-        try await f.allow()
-        expectNotOpened("that terminal isn't the one the question was about any more")
-        #expect(f.tab.remote?.notice == "The terminal wasn't opened: it isn't the one you were asked about any more.")
-    }
-
-    @Test func aTerminalThatEndedBeforeAllowDoesNotOpen() async throws {
-        try await f.ask()
-        f.serve([Fixture.terminal(state: .exited(code: 0))])
-        try await f.allow()
-        expectNotOpened("that terminal has ended")
-        #expect(f.tab.remote?.notice == "The terminal couldn't be opened: it has ended.")
-    }
-
-    @Test func aTerminalGoneBeforeAllowDoesNotOpen() async throws {
-        try await f.ask()
-        f.serve([])
-        try await f.allow()
-        expectNotOpened(Self.notListed)
-        #expect(f.tab.remote?.notice == "The terminal couldn't be opened: cameron doesn't list it any more.")
-    }
-
-    @Test func aServerThatDoesNotAnswerAfterAllowOpensNothing() async throws {
-        try await f.ask()
-        let gate = f.calls.gate("terminals")
-        f.offers.allow(try #require(f.offers.offer).id)
-        let timer = f.offers.latestLookup?.timer
-        #expect(await f.clock.waitForSleepers(1))
-        await f.clock.advance(by: RemoteTerminalLookup.limit)
-        await timer?.value
-        expectNotOpened("couldn't ask the server about it")
-        #expect(f.tab.remote?.notice == "The terminal couldn't be opened: cameron didn't answer.")
-        gate.put(.success(.terminals([Fixture.terminal()])))
-        await f.lookedUp()
-        f.expectNothingOpened()
-    }
-
-    @Test func aNewTitleBeforeAllowStillOpens() async throws {
-        try await f.ask()
-        f.serve([Fixture.terminal(title: "vim", folder: "/tmp", description: "Something else")])
-        try await f.allow()
-        #expect(f.statuses == [.ok])
-        #expect(f.opened.count == 1)
-    }
-
     // MARK: - Typing or watching
 
-    @Test func controlTakenBeforeAllowOpensNothingMoreThanWatching() async throws {
-        try await f.ask()
-        #expect(f.row("You can") == "Type in it")
-        f.serve([Fixture.terminal(controller: "MacBook Pro")])
-        try await f.allow()
-        #expect(try f.shown().role == "observer")
-        #expect(f.opened.first?.remoteBridge?.persistedRecord?.role == .observer)
-        #expect(f.opened.first?.remoteBridge?.persistedRecord?.agreedToControl == true)
+    private func expectWatches(_ index: Int = 0, sourceLocation: SourceLocation = #_sourceLocation) throws {
+        #expect(f.answers[index].status == .ok, sourceLocation: sourceLocation)
+        #expect(try f.shown(index).role == "observer", sourceLocation: sourceLocation)
+        #expect(role(index) == .observer, sourceLocation: sourceLocation)
+        #expect(f.question == nil, sourceLocation: sourceLocation)
     }
 
-    /// Control that became free after the question isn't taken: it said watching.
-    @Test func aQuestionForWatchingNeverGivesMore() async throws {
+    @Test func aTerminalOfAnotherMacOpensToWatch() async throws {
         f.serve([Fixture.terminal(controller: "MacBook Pro")])
         try await f.ask()
-        #expect(f.row("You can") == "Only watch it: another device controls it")
-        f.serve([Fixture.terminal()])
-        try await f.allow()
-        #expect(try f.shown().role == "observer")
-        #expect(f.opened.first?.remoteBridge?.persistedRecord?.role == .observer)
+        try expectWatches()
+        f.serve([Fixture.terminal("made-there", creator: .device(name: "MacBook", keyHash: "ffee"))])
+        try await f.ask(["ids": Fixture.ids("made-there")])
+        try expectWatches(1)
     }
 
-    @Test func watchOnlyIsSaidAndAnswered() async throws {
-        try await f.ask(["mode": .string("observe")])
-        #expect(f.row("You can") == "Only watch it")
-        try await f.allow()
-        #expect(try f.shown().role == "observer")
-        // Take Control stays the user's to choose.
-        #expect(f.opened.first?.remoteBridge?.persistedRecord?.agreed == true)
-        #expect(f.opened.first?.remoteBridge?.persistedRecord?.agreedToControl == false)
-    }
-
-    @Test func aTerminalOfAnotherKeyIsOnlyWatched() async throws {
-        f.serve([Fixture.terminal(creator: .device(name: "MacBook", keyHash: "ffee"))])
-        try await f.ask()
-        #expect(f.row("You can") == "Only watch it: it wasn't started from this Mac")
-    }
-
-    @Test func aServerThatCannotKeepControlOfOthersIsOnlyWatched() async throws {
-        f.serve([Fixture.terminal()], capabilities: [])
-        try await f.ask()
-        #expect(f.row("You can") == "Only watch it: Belfry on the server may need an update")
-    }
-
-    @Test func withoutControlOwnItIsOnlyWatched() async throws {
-        f.serve([Fixture.terminal()], permissions: ["observeOthers"])
-        try await f.ask()
-        #expect(f.row("You can") == "Only watch it: this Mac may only watch on this server")
-    }
-
-    /// The creator is this Mac's key, and the user agrees to this very terminal.
-    @Test func aTerminalOnlyItsCreatorControlsCanBeTypedIn() async throws {
-        var terminal = Fixture.terminal()
-        terminal.controllerPolicy = .creatorOnly
-        f.serve([terminal])
-        try await f.ask()
-        #expect(f.row("You can") == "Type in it")
-        try await f.allow()
-        #expect(f.opened.first?.remoteBridge?.persistedRecord?.agreedToControl == true)
-    }
-
-    /// Such as `belfry`. The first attach leaves control to it.
     @Test(arguments: [nil, RunMemberControlTests.otherStream])
-    func controlOfAnotherProgramOfThisMacIsSaid(stream: String?) async throws {
+    func aTerminalOfAnotherProgramOpensToWatch(stream: String?) async throws {
         var terminal = Fixture.terminal(controller: "This Mac")
         terminal.controllerStream = stream
         terminal.controlledBy = .device(name: "This Mac", keyHash: Fixture.myKey)
         f.serve([terminal])
         try await f.ask()
-        #expect(f.row("You can") == "Only watch it: another program on this Mac controls it")
-        try await f.allow()
-        #expect(try f.shown().role == "observer")
-        #expect(f.opened.first?.remoteBridge?.persistedRecord?.agreedToControl == false)
+        try expectWatches()
     }
 
-    /// The server still counts the stream of a Tab closed here, or of before a crash.
-    @Test func thisAppsOwnLostStreamKeepsNobodyOut() async throws {
-        f.store.belfryClientName = "batty-test"
-        var terminal = Fixture.terminal(controller: "This Mac")
-        terminal.controlledBy = .device(name: "This Mac", keyHash: Fixture.myKey)
-        terminal.controllerStream = ControllerStreamName.of(GatewayStreamName.of(terminalID: terminal.id, client: "batty-test"))
-        f.serve([terminal])
-        try await f.ask()
-        #expect(f.row("You can") == "Type in it")
+    @Test func aTerminalAnotherTabControlsKeepsItsControl() async throws {
+        let holding = FakeRemoteChannel()
+        let holder = try f.holdHere(channel: holding)
+        try #require(await holding.opens.next()).events(.frame(.replayEnd))
+        #expect(holder.remoteBridge?.snapshot.connection == .live(.controller))
+        // As the server sees that Tab, and while it reconnects.
+        var held = Fixture.terminal(controller: "This Mac")
+        held.controlledBy = .device(name: "This Mac", keyHash: Fixture.myKey)
+        for terminal in [held, Fixture.terminal()] {
+            f.serve([terminal])
+            try await f.ask()
+            try expectWatches()
+            #expect(holder.remoteBridge?.controlClaim != nil)
+            #expect(holder.remoteBridge?.snapshot.connection == .live(.controller))
+            let new = try #require(f.opened.first)
+            #expect(new.remoteBridge?.persistedRecord?.agreedToControl == true, "Take Control stays the user's")
+            f.store.closeTab(id: new.id)
+            f.forgetAnswers()
+        }
+        holder.remoteBridge?.close()
     }
 
     /// An agent here types without holding control, so the server calls the terminal free.
-    @Test func aTerminalOfAnAgentIsNotTakenOver() async throws {
+    @Test func aTerminalOfAnAgentOpensToWatch() async throws {
         f.store.belfryClientName = "batty-test"
         var terminal = Fixture.terminal(client: "batty-test")
         terminal.labels = RemoteAgentLabels.createLabels(name: "build", reason: nil, agent: "claude")
         f.serve([terminal])
         try await f.ask()
-        #expect(f.row("You can") == "Only watch it: an agent controls it")
-        try await f.allow()
-        #expect(try f.shown().role == "observer")
-        #expect(f.opened.first?.remoteBridge?.persistedRecord?.role == .observer)
+        try expectWatches()
         #expect(f.store.remoteInputOwner(pin: Fixture.server.pin, terminalID: "theirs") == .agent)
     }
 
-    /// Allow then signs in first (`ProgramShowControlTests`).
-    @Test func withoutARecentSignInTheQuestionSaysSo() async throws {
-        f.requireSignIn()
+    @Test func withoutARecentSignInItOpensToWatchAndNoPageOpens() async throws {
+        let kit = SignInKit()
+        f.store.accountSignIn = kit.store
+        var info = ServerInfo(name: "cameron", serverVersion: "1", keyHash: Fixture.server.pin, capabilities: [ServerCapability.streamIfUncontrolled])
+        info.account = FakeOIDCServer.account
+        f.calls.answer("info", with: .success(.info(info)))
         #expect(f.store.remoteSignInNeeded(pin: Fixture.server.pin) == nil)
         try await f.ask()
-        #expect(f.row("You can") == "Type in it, after you sign in")
         #expect(f.store.remoteSignInNeeded(pin: Fixture.server.pin) != nil)
+        try expectWatches()
+        #expect(f.store.remoteSignInTask == nil && kit.presenter.urls.isEmpty)
+        // Take Control signs in, also when only the creator may control it.
+        #expect(f.opened.first?.remoteBridge?.persistedRecord?.agreedToControl == true)
+    }
+
+    @Test func controlTakenBetweenTheLookupsOpensToWatch() async throws {
+        let gate = f.calls.gate("terminals")
+        try f.send()
+        gate.put(.success(.terminals([Fixture.terminal()])))
+        gate.put(.success(.terminals([Fixture.terminal(controller: "MacBook Pro")])))
+        await f.lookedUp()
+        try expectWatches()
+    }
+
+    /// Another terminal can get the id of one that ended.
+    @Test func oneReplacedBetweenTheLookupsDoesNotOpen() async throws {
+        let gate = f.calls.gate("terminals")
+        try f.send()
+        gate.put(.success(.terminals([Fixture.terminal()])))
+        gate.put(.success(.terminals([Fixture.terminal(created: Fixture.created.addingTimeInterval(1))])))
+        await f.lookedUp()
+        expectRefused("that terminal isn't the same one any more")
+    }
+
+    @Test func onlyToWatchWhenTheProgramAsksForThat() async throws {
+        try await f.ask(["mode": .string("observe")])
+        try expectWatches()
+        #expect(f.opened.first?.remoteBridge?.persistedRecord?.agreed == true)
+        #expect(f.opened.first?.remoteBridge?.persistedRecord?.agreedToControl == false)
+    }
+
+    /// Without the permission, and with a Belfry that would take control from others.
+    @Test func whereThisMacMayNotControlItOpensToWatch() async throws {
+        f.serve([Fixture.terminal()], permissions: ["observeOthers"])
+        try await f.ask()
+        try expectWatches()
+        f.serve([Fixture.terminal("second")], capabilities: [])
+        try await f.ask(["ids": Fixture.ids("second")])
+        try expectWatches(1)
+    }
+
+    /// The creator is this Mac's key.
+    @Test func aTerminalOnlyItsCreatorControlsCanBeTypedIn() async throws {
+        var terminal = Fixture.terminal()
+        terminal.controllerPolicy = .creatorOnly
+        f.serve([terminal])
+        try await f.ask()
+        #expect(role() == .controller)
+        #expect(f.opened.first?.remoteBridge?.persistedRecord?.agreedToControl == true)
+    }
+
+    @Test func anotherSessionsTabIsNeverMentionedToTheProgram() async throws {
+        let theirs = try f.holdHere()
+        try await f.ask()
+        let shown = try f.shown()
+        #expect(shown.state == "opened" && shown.role == "observer")
+        #expect(shown.tabID == f.opened.first?.id)
+        let text = String(decoding: try #require(f.bytes.first), as: UTF8.self)
+        for secret in [theirs.id.uuidString, f.front.id.uuidString, "another Tab", "Other"] { #expect(!text.contains(secret), "\(secret)") }
+    }
+
+    // MARK: - The limit
+
+    /// All or none, and what was refused doesn't count.
+    @Test func aRequestOverTheLimitOpensNothing() async throws {
+        let limit = AppStateStore.programSplitLimit
+        let ids = (0..<limit + 4).map { "t\($0)" }
+        f.serve(ids.map { Fixture.terminal($0) })
+        func show(_ range: Range<Int>) async throws { try await f.ask(["ids": .array(ids[range].map { .string($0) })]) }
+        try await show(0..<3)
+        await f.clock.advance(by: .seconds(20))
+        try await show(3..<8)
+        #expect(f.statuses == [.ok, .ok] && f.opened.count == 8)
+        await f.clock.advance(by: .seconds(10))
+        try await show(8..<11)
+        #expect(f.answers.last?.status == .failed)
+        #expect(f.answers.last?.message == "too many new Panes and Tabs from this server; try again in 30 s")
+        #expect(f.opened.count == 8 && f.question == nil)
+        // One shown already takes no room.
+        try await f.ask(["ids": Fixture.ids("t0", "t8", "t9")])
+        #expect(f.answers.last?.status == .ok && f.opened.count == limit)
+        try await show(10..<11)
+        #expect(f.answers.last?.status == .failed && f.opened.count == limit)
+        await f.clock.advance(by: .seconds(30))
+        try await show(10..<13)
+        #expect(f.answers.last?.status == .ok && f.opened.count == limit + 3)
     }
 }

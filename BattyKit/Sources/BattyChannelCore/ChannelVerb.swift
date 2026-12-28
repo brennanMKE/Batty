@@ -33,7 +33,8 @@ public nonisolated enum ChannelVerb: String, CaseIterable, Sendable {
         /// Changes the asking terminal's own Session on this Mac or its Project, or saves it as one,
         /// as a local `batty` does; done without asking.
         case edit
-        /// Shows something of the server's; can ask.
+        /// Shows terminals of the server beside the asking one, and takes control from nobody; done
+        /// without asking.
         case show
         /// Asks. No verb does this any more.
         case change

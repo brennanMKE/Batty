@@ -82,25 +82,19 @@ struct ProgramCloseTests {
         #expect(try !close(f, "asking"))
         #expect(tabs(f).contains(own.id) && tabs(f).contains(f.tab.id))
 
-        // Also when the program asked to show it and the user allowed that.
+        // Also when the program showed it and another program had started it.
         let g = fixture(F.terminal(parent: "asking"))
-        let allowed = try await split(g, allowing: true)
+        let shown = try await split(g)
         #expect(try !close(g))
-        #expect(tabs(g).contains(allowed.id))
+        #expect(tabs(g).contains(shown.id))
     }
 
-    /// A split that came with a question, for example because of a sign-in, is still a split.
-    @Test func aSplitTheUserAllowedIsClosed() async throws {
+    /// One that somebody controlled before opens as any other terminal, and is still a split.
+    @Test func aSplitThatWasControlledBeforeIsClosed() async throws {
         let f = fixture(ProgramSplitTests.pane("theirs") { $0.lastControlledAt = F.created })
-        let opened = try await split(f, allowing: true)
+        let opened = try await split(f)
         #expect(try close(f))
         #expect(!tabs(f).contains(opened.id))
-    }
-
-    private func split(_ f: F, allowing: Bool) async throws -> TabRuntime {
-        try await f.ask(["placement": .string("right")])
-        try await f.allow()
-        return try #require(f.opened.first)
     }
 
     @Test func aMovedTabIsFound() async throws {

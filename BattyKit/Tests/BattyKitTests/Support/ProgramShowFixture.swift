@@ -7,7 +7,7 @@ import Foundation
 import GatewayProtocol
 import Testing
 
-/// Requests to show another terminal, sent to a store whose server is scripted. The requesting Tab
+/// Requests to show other terminals, sent to a store whose server is scripted. The requesting Tab
 /// is the second of three in its Pane, and another Session is in front.
 @MainActor
 final class ProgramShowFixture {
@@ -26,10 +26,13 @@ final class ProgramShowFixture {
     let session: SessionRuntime
     let front: SessionRuntime
     let store: AppStateStore
+    /// Sends `terminal.show` to the question, where no request leads any more. Goes with its code.
+    let asksTheUser: Bool
     private(set) var answers: [ChannelAnswer] = []
     private(set) var bytes: [Data] = []
 
-    init(server: RemoteServerRef = server, data: any RemoteDataSubscribing = GatewayRemoteData.shared) {
+    init(server: RemoteServerRef = server, data: any RemoteDataSubscribing = GatewayRemoteData.shared, asksTheUser: Bool = false) {
+        self.asksTheUser = asksTheUser
         func local() -> TabRuntime { TabRuntime(workingDirectory: "/Users/me", hostBridgeFactory: .disabled) }
         var spec = RemoteTabSpec(server: server, request: .attach(terminalID: "asking", role: .controller), channel: channel, clock: clock)
         spec.acceptsProgramRequests = true
@@ -127,6 +130,20 @@ final class ProgramShowFixture {
 
     @discardableResult
     func send(_ request: ValidatedChannelRequest, policy: RemoteProgramRequestPolicy = .allow) throws -> UUID {
+        if asksTheUser, case .terminalShow(let show) = request.action {
+            store.askTheUser(show, requestID: request.id, requester: "claude", at: try #require(store.controllingLocation(ofTab: tab.id))) { [weak self] reply in
+                let answer: ChannelAnswer = switch reply {
+                case .outcome(.ok(let result, let message)): .init(id: request.id, status: .ok, result: result, message: message)
+                case .outcome(.failed(let why)): .init(id: request.id, status: .failed, message: why)
+                case .outcome(.declined): .init(id: request.id, status: .declined)
+                case .busy: .init(id: request.id, status: .busy)
+                case .off: .init(id: request.id, status: .off)
+                }
+                self?.bytes.append((try? answer.encoded()) ?? Data())
+                self?.answers.append(answer)
+            }
+            return request.id
+        }
         store.receiveProgramRequest(.success(request), from: tab.id, policy: policy, requester: "claude", mac: "Test MacBook") { [weak self] data in
             guard let answer = try? ChannelAnswer.decode(data) else {
                 Issue.record("unreadable answer")
@@ -139,15 +156,21 @@ final class ProgramShowFixture {
     }
 
     /// Everything the last lookup leads to has happened after this.
-    func lookedUp() async { await offers.latestLookup?.work?.value }
+    func lookedUp() async {
+        var last: RemoteTerminalLookup?
+        while let lookup = offers.latestLookup, lookup !== last {
+            await lookup.work?.value
+            last = lookup
+        }
+    }
 
-    /// Up to the question, or the answer without one.
+    /// Up to the answer, or the question.
     func ask(_ args: [String: ChannelJSON] = [:]) async throws {
         try send(args)
         await lookedUp()
     }
 
-    /// A new Tab for `tab new`, up to the question or the answer.
+    /// A new Tab for `tab new`, up to the answer.
     func askForTab(_ id: String = "theirs", background: Bool = false) async throws {
         try send(Self.tabRequest(id, background: background))
         await lookedUp()
@@ -161,6 +184,8 @@ final class ProgramShowFixture {
     func decline() throws { offers.decline(try #require(offers.offer).id) }
 
     static func ids(_ ids: String...) -> ChannelJSON { .array(ids.map { .string($0) }) }
+
+    func forgetAnswers() { (answers, bytes) = ([], []) }
 
     /// What an answer says of its only terminal.
     func shown(_ index: Int = 0) throws -> ChannelTerminalsShown.Terminal {
@@ -182,6 +207,17 @@ final class ProgramShowFixture {
     }
 
     func row(_ label: String) -> String? { question?.rows.first { $0.label == label }?.after }
+
+    /// A Tab in the other Session that controls the terminal.
+    @discardableResult
+    func holdHere(_ id: String = "theirs", channel: FakeRemoteChannel = FakeRemoteChannel()) throws -> TabRuntime {
+        let spec = RemoteTabSpec(server: Self.server, request: .attach(terminalID: id, role: .controller), channel: channel, clock: clock)
+        let tab = try #require(front.tree.allPanes[0].addRemoteTab(store.stampingRemoteControl(spec), select: false))
+        tab.remoteBridge?.start()
+        tab.remoteBridge?.handleResize(RemoteTerminalBridgeTests.grid)
+        #expect(store.remoteInputOwner(pin: Self.server.pin, terminalID: id) == .person)
+        return tab
+    }
 
     func moveTabToFront() {
         pane.tabs.removeAll { $0.id == tab.id }

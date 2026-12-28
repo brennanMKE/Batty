@@ -275,16 +275,18 @@ nonisolated struct RemotePane {
         }
         try withdrawal.finish()
         // With `--json` the wait prints everything as one object at its end.
-        if split.waitSeconds == nil || !split.json { printID(id, split: split, answer: answer) }
-        if shown.role != "controller" {
-            let what = split.command == nil ? "the shell" : "the command"
-            report("batty: the \(split.noun) can only watch for now; \(what) starts when the user clicks Take Control there")
-        }
+        let watches = shown.role == "controller" ? nil
+            : "the \(split.noun) can only watch for now; \(split.command == nil ? "the shell" : "the command") starts when the user clicks Take Control there"
+        if split.waitSeconds == nil || !split.json { printID(id, split: split, answer: answer, role: shown.role, message: watches) }
+        if let watches { report("batty: \(watches)") }
     }
 
-    private func printID(_ id: String, split: Split, answer: ChannelAnswer? = nil, status: String? = nil) {
+    private func printID(_ id: String, split: Split, answer: ChannelAnswer? = nil, status: String? = nil, role: String? = nil, message: String? = nil) {
         guard split.json else { return output(id) }
         var fields = createdFields(id, answer: answer)
+        fields["role"] = role.map { .string($0) }
+        // `batty mcp` gives an agent only this, not stderr.
+        fields["message"] = message.map { .string($0) }
         fields["status"] = status.map { .string($0) }
         output(RemoteChannelClient.jsonText(.object(fields)))
     }

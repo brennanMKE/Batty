@@ -95,9 +95,9 @@ extension AppStateStore {
         }
     }
 
-    /// Takes a request that arrived on `tabID`'s stream. An Edit verb is done at once, unless its
-    /// preparation says that the user has to agree, which none does. Then it is offered on that
-    /// Tab. Everything else is answered at once.
+    /// Takes a request that arrived on `tabID`'s stream. A Show verb is done at once, and so is an
+    /// Edit verb, unless its preparation says that the user has to agree, which none does. Then it is
+    /// offered on that Tab. Everything else is answered at once.
     /// `answer` runs at most once, and never when nothing may be sent; the bridge may have answered
     /// by then. `key` is what `cancelProgramRequest` names it by; without one, the request's own
     /// id. Event-origin only.
@@ -142,14 +142,13 @@ extension AppStateStore {
             }
         }
 
-        // It looks at the same pauses, but a new Pane or Tab needs no question and so doesn't wait for one.
         switch validated.action {
         case .terminalShow(let show):
-            return askToShow(show, opening: show.placement == .tab ? nil : .pane(show.placement == .down ? .vertical : .horizontal),
-                             requestID: key ?? validated.id, requester: requester, at: location, answer: { pass($0) })
+            return showForProgram(show, opening: show.placement == .tab ? nil : .pane(show.placement == .down ? .vertical : .horizontal),
+                                  requestID: key ?? validated.id, at: location, answer: { pass($0) })
         case .tabNew(let new):
-            return askToShow(new.show, opening: .tab(isBackground: new.isBackground),
-                             requestID: key ?? validated.id, requester: requester, at: location, answer: { pass($0) })
+            return showForProgram(new.show, opening: .tab(isBackground: new.isBackground),
+                                  requestID: key ?? validated.id, at: location, answer: { pass($0) })
         default: break
         }
 

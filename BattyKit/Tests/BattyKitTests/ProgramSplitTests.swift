@@ -8,8 +8,9 @@ import GatewayProtocol
 import GhosttyTerminal
 import Testing
 
-/// `pane split` in a remote terminal: its new terminal gets a Pane without a question. Each fact
-/// that this rests on comes from the server's list, and without any one of them the user is asked.
+/// `pane split` in a remote terminal: its new terminal gets a Pane as a local one does, with the focus
+/// that a local one gets. Each fact that this rests on comes from the server's list. Without any one
+/// of them the terminal opens as any other (`ProgramShowTests`).
 @MainActor
 struct ProgramSplitTests {
     private typealias F = ProgramShowFixture
@@ -142,19 +143,21 @@ struct ProgramSplitTests {
     // MARK: - What it rests on
 
     nonisolated enum Lack: CaseIterable {
-        case anotherParent, noParent, noLabel, anotherMacsTerminal, controlled, controlledByName, controlledBefore, controlledBeforeByName
+        case anotherParent, noParent, noLabel, controlled, controlledByName, controlledBefore, controlledBeforeByName
         case observeOnly, asTab, agents
+
+        /// Somebody else controls it, or the program asked for no more.
+        var isOnlyWatched: Bool { [.controlled, .controlledByName, .observeOnly, .agents].contains(self) }
     }
 
     @Test(arguments: Lack.allCases)
-    func withoutAnyOneOfThemTheUserIsAsked(lack: Lack) async throws {
+    func withoutAnyOneOfThemItOpensWithoutTheFocus(lack: Lack) async throws {
         var args = Self.right
         let pane = Self.pane { info in
             switch lack {
             case .anotherParent: info.parent = "another"
             case .noParent: info.parent = nil
             case .noLabel: info.labels = [:]
-            case .anotherMacsTerminal: info.creator = .device(name: "Other", keyHash: "dd44")
             case .controlled: info.controller = "This Mac"
             case .controlledByName: info.controlledBy = .device(name: "This Mac", keyHash: F.myKey)
             case .controlledBefore: info.lastControlledAt = F.created
@@ -165,36 +168,68 @@ struct ProgramSplitTests {
             }
         }
         let f = fixture(pane)
+        f.session.tree.focusedPaneID = f.pane.id
+        let active = f.pane.activeTabID
         try await f.ask(args)
-        #expect(f.question != nil)
-        #expect(f.answers.isEmpty)
-        f.expectNothingOpened()
-        try f.decline()
-        #expect(f.statuses == [.declined])
-        #expect(f.lookups == 1)
+        #expect(f.question == nil && f.statuses == [.ok])
+        #expect(f.opened.count == 1 && f.lookups == 2)
+        #expect(f.session.tree.focusedPaneID == f.pane.id && f.pane.activeTabID == active)
+        let role: TerminalRole = lack.isOnlyWatched ? .observer : .controller
+        #expect(try f.shown().role == role.rawValue)
+        #expect(f.opened.first?.remoteBridge?.persistedRecord?.role == role)
     }
 
-    @Test func severalTerminalsAreAskedAbout() async throws {
+    @Test func severalTerminalsOpenWithoutTheFocus() async throws {
         let f = fixture(Self.pane(), Self.pane("second"))
+        f.session.tree.focusedPaneID = f.pane.id
         try await f.ask(Self.right.merging(["ids": F.ids("theirs", "second")]) { $1 })
-        #expect(f.question != nil)
-        f.expectNothingOpened()
+        #expect(f.statuses == [.ok] && f.opened.count == 2)
+        #expect(f.session.tree.focusedPaneID == f.pane.id)
     }
 
-    @Test func aMacThatMayNotTypeThereIsAsked() async throws {
+    /// Its command waits for somebody who can type there. Here the user never could, so the program is
+    /// told instead, and `batty` ends the terminal.
+    @Test(arguments: [false, true])
+    func oneThatThisMacCouldOnlyEverWatchIsRefused(anotherMacs: Bool) async throws {
         let f = F()
-        f.serve([Self.pane()], permissions: ["observeOthers"])
-        try await f.ask(Self.right)
-        #expect(f.question != nil)
+        let pane = Self.pane { if anotherMacs { $0.creator = .device(name: "Other", keyHash: "dd44") } }
+        f.serve([pane], permissions: anotherMacs ? ["controlOwn", "observeOthers"] : ["observeOthers"])
+        let why = anotherMacs
+            ? "another Mac opened this terminal, so the user could only watch a new one from it, and it would never start"
+            : "that Mac may only watch terminals on this server, so nobody could start it there"
+        for request in [try F.request(Self.right), try F.tabRequest()] {
+            try f.send(request)
+            await f.lookedUp()
+            #expect(f.answers.last?.message == why)
+        }
+        #expect(f.statuses == [.failed, .failed])
+        #expect(f.question == nil)
         f.expectNothingOpened()
     }
 
-    @Test func aSignInIsStillAskedFor() async throws {
+    /// The command runs there by now, so it is only shown.
+    @Test func anotherMacsThatIsControlledOpensToWatch() async throws {
+        let f = fixture(Self.pane {
+            $0.creator = .device(name: "Other", keyHash: "dd44")
+            $0.controller = "Other"
+        })
+        try await f.ask(Self.right)
+        #expect(f.statuses == [.ok])
+        #expect(try f.shown().role == "observer")
+    }
+
+    /// In the place and with the focus of any split. Take Control there signs in, and the command starts.
+    @Test func aSplitThatNeedsASignInOpensToWatch() async throws {
         let f = fixture(Self.pane())
         f.requireSignIn()
+        f.session.tree.focusedPaneID = f.pane.id
         try await f.ask(Self.right)
-        #expect(f.question != nil)
-        f.expectNothingOpened()
+        #expect(f.question == nil && f.store.remoteSignInTask == nil)
+        #expect(try f.shown().role == "observer")
+        let record = try #require(f.opened.first?.remoteBridge?.persistedRecord)
+        #expect(record.role == .observer && record.agreedToControl)
+        #expect(f.opened.first?.holdsAfterExit == true)
+        #expect(f.session.tree.allPanes.count == 2 && f.session.tree.focusedPaneID != f.pane.id)
     }
 
     @Test func oneThatHasEndedOrIsUnknownOrTheServersOwnIsNotShown() async throws {
@@ -230,26 +265,6 @@ struct ProgramSplitTests {
     }
 
     // MARK: - Beside other requests
-
-    /// Another program's open question, and the pause after one, are about questions.
-    @Test func anOpenQuestionDoesNotHoldItUp() async throws {
-        let f = fixture(F.terminal("other"), Self.pane())
-        try await f.ask(["ids": F.ids("other")])
-        let question = try #require(f.question)
-        try f.send(Self.right)
-        await f.lookedUp()
-        #expect(f.statuses == [.ok])
-        #expect(f.opened.count == 1)
-        #expect(f.question == question)
-        try f.decline()
-        // The user said no to that one. A new terminal of its own is another matter.
-        f.serve([Self.pane("next"), F.terminal("other")])
-        try await f.ask(Self.right.merging(["ids": F.ids("next")]) { $1 })
-        #expect(f.statuses == [.ok, .declined, .ok])
-        // And what needs a question still waits.
-        try await f.ask(Self.right.merging(["ids": F.ids("other")]) { $1 })
-        #expect(f.statuses.last == .declined)
-    }
 
     @Test func aWithdrawnRequestOpensNothing() async throws {
         let f = fixture(Self.pane())

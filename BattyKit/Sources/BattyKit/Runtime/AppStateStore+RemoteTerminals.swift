@@ -300,11 +300,11 @@ extension AppStateStore {
         return tab
     }
 
-    /// Opens Tabs the user allowed (`RemoteTabSpec.isAgreed`) on other terminals, in the order given:
+    /// Opens Tabs that may show other terminals (`RemoteTabSpec.isAgreed`) for a program, in the order given:
     /// next to `tabID`, or in `paneCount` new Panes beside its Pane (`ProgramShowPlan.columns`),
     /// wherever that Tab is now. Selects and focuses nothing, and they aren't Tabs that local agents
     /// may read. One place for each, or nil and nothing opened when the gate is off or `tabID` is gone.
-    /// Call from user-event handlers.
+    /// Event-origin only.
     func showRemoteTerminals(
         _ specs: [RemoteTabSpec], beside tabID: UUID, placement: ChannelTerminalShow.Placement, paneCount: Int
     ) -> [WindowRuntime.BellLocation]? {

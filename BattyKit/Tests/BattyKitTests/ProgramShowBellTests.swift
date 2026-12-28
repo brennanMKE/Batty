@@ -11,7 +11,7 @@ import Testing
 @MainActor
 struct ProgramShowBellTests {
     typealias Fixture = ProgramShowFixture
-    private let f = Fixture()
+    private let f = Fixture(asksTheUser: true)
     private var rows: [BellFeedEntry] { f.store.bellFeed.entries }
 
     @Test func oneRequestRingsOnce() async throws {

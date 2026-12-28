@@ -120,7 +120,7 @@ struct TerminalShowCommandTests {
         let cases: [(ChannelStatus, String?, Int32, String)] = [
             (.declined, nil, 4, "Declined in Batty on the Mac showing this terminal."),
             (.off, nil, 4, ChannelAnswer.offProblem),
-            (.busy, nil, 4, "Another request from this terminal is waiting for the user. This one wasn't shown."),
+            (.busy, nil, 4, "Batty on MacBook is still busy with other requests from this terminal. This one wasn't done."),
             (.failed, "that terminal has ended", 4, "Batty on MacBook couldn't do it: that terminal has ended."),
             (.waiting, nil, 12, "Waiting for the user in Batty on MacBook. It isn't done yet."),
             (.unsupported, nil, 1, "Batty on MacBook doesn't support `terminal show` from a remote terminal."),
@@ -324,7 +324,7 @@ struct TerminalShowCommandTests {
             AgentContextNote.remoteTerminalLines(
                 context: RemoteChannelClientTests.context, cliName: "batty", hasChannel: channel, own: .prod).joined(separator: "\n")
         }
-        #expect(text(channel: true).contains("`batty terminal show <id> --reason <text>` asks them to open it beside this one; up to 8 ids."))
+        #expect(text(channel: true).contains("`batty terminal show <id>` opens it beside this one; up to 8 ids."))
         #expect(!text(channel: false).contains("terminal show"))
     }
 }
