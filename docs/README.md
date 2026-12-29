@@ -324,6 +324,9 @@ top-level project documents at the repo root (`PRD.md`, `Concepts.md`,
   `AGENTS.md` "Asynchronous tests (binding)".
 - [`design/remote-traffic.md`](design/remote-traffic.md) (#1352) — a
   proposal for 1.8.0: less traffic for remote terminals on slow connections.
+- [`design/server-screenshots.md`](design/server-screenshots.md) (#1365) — a
+  plan for 1.8.0, not approved: a view Pane with a picture of a Paired Server's
+  screen, taken by a helper in Belfry.
 - [`design/projects-sharing.md`](design/projects-sharing.md) (#0501) — shared
   versus local Projects: the definition / device-state split that is the sync
   contract (`ProjectSyncRecord`; `lastOpenedAt` and `approvedCommandsHash` never
