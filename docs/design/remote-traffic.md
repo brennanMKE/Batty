@@ -102,7 +102,9 @@ so that the echo stays fast. Frames that a program marks as one update (mode 202
    after 20 seconds without data from the viewer and ends the stream 10 seconds later. The ping
    waits behind the output that is still being sent. At 1 Mbps the stream was cut at the end of
    a full 4 MiB replay in all 3 runs. At 0.5 Mbps 4 of 5 replays never finished, and the viewer
-   noticed nothing for more than a minute, so nothing reconnected.
+   noticed nothing for more than a minute. That last part may come from the test's own relay.
+   Belfry issue 0274 has the server's side. Batty can avoid the cut by sending pings during the
+   replay as well (#1353).
 2. **The reason for a cut can get lost,** so the viewer sees a plain disconnect.
 3. **After a cut** the viewer first gets the old queue and then up to 4 MiB again.
 4. **Batty's gateway holds output without a limit** when the app is slow. Read in the code only.
