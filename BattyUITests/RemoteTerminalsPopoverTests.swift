@@ -9,8 +9,22 @@ import XCTest
 /// in `ProjectsStartupTests/testTrustSheetEscapeCancelsTheOpenAndReturnRunsNothing`.
 nonisolated final class RemoteTerminalsPopoverTests: XCTestCase {
 
+    /// What the app did with each key, without what was typed. macOS drops the
+    /// app's log when a popover opens.
+    private let trace = FileManager.default.temporaryDirectory.appending(path: "typeahead-\(UUID().uuidString).log")
+
     override func setUpWithError() throws {
         continueAfterFailure = false
+    }
+
+    override func tearDownWithError() throws {
+        guard let text = try? String(contentsOf: trace, encoding: .utf8) else { return }
+        print("PickerTypeAhead:\n\(text)")
+        let attachment = XCTAttachment(string: text)
+        attachment.name = "PickerTypeAhead"
+        attachment.lifetime = .keepAlways
+        add(attachment)
+        try? FileManager.default.removeItem(at: trace)
     }
 
     @MainActor
@@ -22,7 +36,8 @@ nonisolated final class RemoteTerminalsPopoverTests: XCTestCase {
     /// then opens the popover.
     @MainActor
     private func launchAndOpen(scenario: String, extraArguments: [String] = []) -> XCUIApplication {
-        let app = BattyUITestHarness.launchBattyWithRemoteServer(scenario: scenario, extraArguments: extraArguments)
+        let app = BattyUITestHarness.launchBattyWithRemoteServer(
+            scenario: scenario, extraArguments: extraArguments, extraEnvironment: ["BATTY_UI_TEST_TYPEAHEAD_TRACE": trace.path])
         let window = app.windows.firstMatch
         XCTAssertTrue(window.waitForExistence(timeout: 10))
         XCTAssertTrue(window.buttons["toolbar.remote-terminals"].waitForExistence(timeout: 15), "the Remote Terminals toolbar item shows")
@@ -77,7 +92,7 @@ nonisolated final class RemoteTerminalsPopoverTests: XCTestCase {
         XCTAssertTrue(row.waitForExistence(timeout: 10))
 
         // A click on the row's name, then one between its texts and its buttons,
-        // takes the keyboard from the search field: letters start a new search.
+        // leaves the keyboard in the search field: letters go on with the search.
         let field = element("remote-terminals.filter", in: app)
         let noMatches = element("remote-terminals.no-matches", in: app)
         for (place, offset) in [("name", CGVector(dx: 0.06, dy: 0.25)), ("empty part", CGVector(dx: 0.55, dy: 0.5))] {
@@ -87,17 +102,85 @@ nonisolated final class RemoteTerminalsPopoverTests: XCTestCase {
             XCTAssertTrue(row.waitForExistence(timeout: 5), "the row matches")
             row.coordinate(withNormalizedOffset: offset).click()
             app.typeText("zz")
-            XCTAssertTrue(noMatches.waitForExistence(timeout: 5), "typing on the list searches")
-            XCTAssertEqual(field.value as? String, "zz", "a click on the row's \(place) goes to the list, so the letters replace the text")
+            XCTAssertTrue(noMatches.waitForExistence(timeout: 5), "letters typed after a click on the row's \(place) arrive")
+            XCTAssertEqual(field.value as? String, "uitestzz", "a click on the row's \(place) leaves the keyboard in the field")
             app.typeKey(.escape, modifierFlags: [])
             XCTAssertTrue(row.waitForExistence(timeout: 5), "Escape clears the search")
         }
 
-        app.typeKey(.downArrow, modifierFlags: [])
+        // Nothing is selected now, so Return needs the click.
+        row.coordinate(withNormalizedOffset: CGVector(dx: 0.06, dy: 0.25)).click()
         app.typeKey(.return, modifierFlags: [])
 
         let chip = BattyUITestHarness.tabChip(named: "uitest-remote-ready", in: app)
-        XCTAssertTrue(chip.waitForExistence(timeout: 10), "Return on the selected row reconnects it")
+        XCTAssertTrue(chip.waitForExistence(timeout: 10), "Return on the clicked row reconnects it")
+    }
+
+    /// The list has the keyboard when the popover opens, and after Tab in the field.
+    @MainActor
+    func testTypingOnTheListSearches() throws {
+        let app = launchAndOpen(scenario: "disconnected")
+        defer { app.terminate() }
+        let row = element("remote-terminals.row.uitest-disconnected", in: app)
+        XCTAssertTrue(row.waitForExistence(timeout: 10))
+        let field = element("remote-terminals.filter", in: app)
+        let noMatches = element("remote-terminals.no-matches", in: app)
+
+        app.typeText("zz")
+        XCTAssertTrue(noMatches.waitForExistence(timeout: 5), "letters typed on the list search")
+        XCTAssertEqual(field.value as? String, "zz")
+
+        app.typeKey(.tab, modifierFlags: [])
+        app.typeText("uitest")
+        XCTAssertTrue(row.waitForExistence(timeout: 5), "after Tab the letters start a new search")
+        XCTAssertEqual(field.value as? String, "uitest")
+
+        app.typeKey(.return, modifierFlags: [])
+        let chip = BattyUITestHarness.tabChip(named: "uitest-remote-ready", in: app)
+        XCTAssertTrue(chip.waitForExistence(timeout: 10), "Return on the match reconnects it")
+        XCTAssertTrue(waitFor({ !self.element("remote-terminals.list", in: app).exists }, timeout: 5), "the popover closes after Return")
+        assertALetterIsNotForThePopover(in: app, "after Return")
+    }
+
+    /// However the popover was closed, the terminal's letters stay its own.
+    @MainActor
+    func testLettersAreTheTerminalsOnceThePopoverIsClosed() throws {
+        let app = launchAndOpen(scenario: "disconnected")
+        defer { app.terminate() }
+        let list = element("remote-terminals.list", in: app), window = app.windows.firstMatch
+        let ways: [(String, () -> Void)] = [
+            ("Escape", { app.typeKey(.escape, modifierFlags: []) }),
+            ("the shortcut", { app.typeKey("u", modifierFlags: .command) }),
+            // Left of the popover, below the prompt.
+            ("a click into the terminal", { window.coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: 0.85)).click() }),
+        ]
+        for (index, (name, close)) in ways.enumerated() {
+            if index > 0 { XCTAssertTrue(BattyUITestHarness.openRemoteTerminals(app).exists, "the popover opens again") }
+            close()
+            XCTAssertTrue(waitFor({ !list.exists }, timeout: 5), "\(name) closes the popover")
+            assertALetterIsNotForThePopover(in: app, "after \(name)")
+        }
+
+        // In one go, so the letter comes while the popover fades out. Who gets that one depends
+        // on the moment: the trace says it. The terminal has the keyboard afterwards.
+        XCTAssertTrue(BattyUITestHarness.openRemoteTerminals(app).exists, "the popover opens again")
+        let before = tracedKeys().count
+        app.typeText(XCUIKeyboardKey.escape.rawValue + "x")
+        XCTAssertTrue(waitFor({ self.tracedKeys().count >= before + 2 }, timeout: 5), "the app got both keys")
+        XCTAssertTrue(waitFor({ !list.exists }, timeout: 5), "Escape with a letter right behind it closes the popover")
+        assertALetterIsNotForThePopover(in: app, "after Escape and a letter")
+    }
+
+    private func tracedKeys() -> [Substring] {
+        ((try? String(contentsOf: trace, encoding: .utf8)) ?? "").split(separator: "\n").filter { $0.contains(" key: ") }
+    }
+
+    @MainActor
+    private func assertALetterIsNotForThePopover(in app: XCUIApplication, _ when: String, line: UInt = #line) {
+        let before = tracedKeys().count
+        app.typeText("x")
+        XCTAssertTrue(waitFor({ self.tracedKeys().count > before }, timeout: 5), "the app got no key \(when)", line: line)
+        for key in tracedKeys().dropFirst(before) { XCTAssertFalse(key.contains("target=popover"), "a letter \(when) went to the popover: \(key)", line: line) }
     }
 
     @MainActor

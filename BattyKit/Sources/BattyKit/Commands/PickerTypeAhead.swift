@@ -1,7 +1,10 @@
 // PickerTypeAhead.swift
 
 import AppKit
+import OSLog
 import SwiftUI
+
+nonisolated private let logger = Logger(subsystem: Logging.subsystem, category: "PickerTypeAhead")
 
 /// The toolbar popovers that a shortcut, a menu or a click opens.
 enum TypeAheadPopover {
@@ -99,7 +102,11 @@ final class PickerTypeAhead {
     /// Ends a popover's hold, also when no other key comes.
     private(set) var timer: Task<Void, Never>?
 
+    /// Keys that were held are sent now. They stay with the window they name.
+    private var isDelivering = false
+
     /// Test seams.
+    var isOnScreen: @MainActor (NSWindow) -> Bool = { $0.isVisible }
     var schedule: (@escaping @MainActor () -> Void) -> Void = { work in DispatchQueue.main.async { work() } }
     var send: @MainActor (NSEvent, NSWindow) -> Void = PickerTypeAhead.send
     var now: () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }
@@ -156,6 +163,18 @@ final class PickerTypeAhead {
         }
     }
 
+    /// The window that `event` is for. On macOS 26 a key for a popover names the
+    /// popover's host, and the host is the application's key window, while the
+    /// popover's own window says that it is key. It goes on saying so once it has
+    /// closed, but then a terminal of the host has the keyboard again. Not so while keys are held for a
+    /// sheet or a popover that opens on the host, or once the popover was told to close.
+    private func target(of event: NSEvent) -> NSWindow? {
+        guard event.window == nil || event.window === shownHost, !isDelivering, !isHolding || isForSearch, shownSearch != nil,
+              let shownWindow, shownWindow !== closingPopover, shownWindow.isKeyWindow, isOnScreen(shownWindow),
+              shownHost.flatMap(terminalWithKeyboard) == nil else { return event.window }
+        return shownWindow
+    }
+
     /// ⌘F in `popover`: what is typed next is for its search field.
     func searches(_ popover: TypeAheadPopover) {
         guard !isHolding, shown == popover, let shownWindow else { return }
@@ -166,7 +185,11 @@ final class PickerTypeAhead {
     /// `window` has the keyboard. False: it has it, or there is none.
     @discardableResult
     private func startSearch(in window: NSWindow, with events: [NSEvent]) -> Bool {
-        guard window === shownWindow, let search = shownSearch, !Self.isInField(window), search.isOffered() else { return false }
+        guard window === shownWindow, !Self.isInField(window) else { return false }
+        guard let search = shownSearch, search.isOffered() else {
+            logger.notice("a letter starts no search: popover=\(self.shown.map { "\($0)" } ?? "none", privacy: .public) hasSearch=\(self.shownSearch != nil, privacy: .public)")
+            return false
+        }
         startedAt = now()
         host = shownHost
         popover = shown
@@ -211,6 +234,8 @@ final class PickerTypeAhead {
     /// Whether a key press was taken and must go no further.
     func hold(_ event: NSEvent) -> Bool {
         guard event.type == .keyDown else { return false }
+        let window = target(of: event)
+        trace(event, for: window)
         if !event.isARepeat {
             openingKey = nil
         } else if event.keyCode == openingKey {
@@ -220,10 +245,10 @@ final class PickerTypeAhead {
         if let closingPopover, event.window === closingPopover, event.timestamp - closedAt <= Self.closingTime,
            !event.modifierFlags.contains(.command) || Self.buttonKeys.union(Self.deleteKeys).contains(event.keyCode) { return true }
         guard let startedAt else {
-            guard !event.isARepeat, let window = event.window, Self.startsSearch(event) else { return false }
+            guard !event.isARepeat, let window, Self.startsSearch(event) else { return false }
             return startSearch(in: window, with: [event])
         }
-        guard let window = event.window else { return false }
+        guard let window else { return false }
         if isForSearch {
             guard window === popoverWindow else { return false }
         } else {
@@ -287,6 +312,8 @@ final class PickerTypeAhead {
         let events = held, isPopover = popover != nil, isSearch = isForSearch
         end()
         var isDone = false
+        isDelivering = true
+        defer { isDelivering = false }
         // Return on a palette row opens the next sheet; the keys after it are
         // for that one.
         for (index, event) in events.enumerated() where !hold(event) {
@@ -324,7 +351,10 @@ final class PickerTypeAhead {
     /// are dropped.
     private func giveBack() {
         // Typed in the popover, so never for the terminal.
-        if isForSearch { return end() }
+        if isForSearch {
+            logger.notice("the search field didn't get the keyboard: keys=\(self.held.count, privacy: .public) isKey=\(self.popoverWindow?.isKeyWindow == true, privacy: .public)")
+            return end()
+        }
         let events = held, host = host, terminal = terminal, start = terminalKeysStart
         let isStale = startedAt.map { now() - $0 > Self.staleAfter } ?? true
         end()
@@ -349,6 +379,21 @@ final class PickerTypeAhead {
     }
 
     private static let spaceKey: UInt16 = 49
+
+    /// For UI tests. Never what was typed.
+    private func trace(_ event: NSEvent, for window: NSWindow?) {
+        guard UITestDriver.tracesTypeAhead else { return }
+        func name(_ window: NSWindow?) -> String {
+            guard let window else { return "none" }
+            return window === shownWindow ? "popover" : window === host || window === shownHost ? "host" : "\(type(of: window))"
+        }
+        UITestDriver.noteTypeAhead("""
+            key: window=\(name(event.window)) target=\(name(window)) key=\(name(NSApp.keyWindow)) popoverIsKey=\(shownWindow?.isKeyWindow == true) \
+            popoverIsVisible=\(shownWindow?.isVisible == true) hostIsKey=\(shownHost?.isKeyWindow == true) hostHasTerminal=\(shownHost.flatMap(terminalWithKeyboard) != nil) \
+            startsSearch=\(Self.startsSearch(event)) isARepeat=\(event.isARepeat) hasSearch=\(shownSearch != nil) isHolding=\(isHolding) isForSearch=\(isForSearch) \
+            isInField=\(shownWindow.map(Self.isInField) == true)
+            """)
+    }
 
     private static func isPrinted(_ event: NSEvent) -> Bool {
         guard let characters = event.characters else { return false }

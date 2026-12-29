@@ -66,6 +66,7 @@ struct RemoteTerminalsPopoverFilterTests {
                 size: CGSize(width: 420, height: 900), isDeferred: false)
             snapshot.probe.window.actsAsKey = true
             typeAhead.now = { 10 }
+            typeAhead.isOnScreen = { _ in true }
             typeAhead.keepsField(in: snapshot.probe.window)
         }
 
@@ -87,11 +88,11 @@ struct RemoteTerminalsPopoverFilterTests {
         }
 
         /// As the app's key monitor and `NSApplication` send it: a chord is first offered as a key equivalent.
-        func press(_ key: (String, UInt16), _ modifiers: NSEvent.ModifierFlags = [], isARepeat: Bool = false) throws {
+        func press(_ key: (String, UInt16), _ modifiers: NSEvent.ModifierFlags = [], isARepeat: Bool = false, namesWindow: Bool = true) throws {
             let event = try #require(NSEvent.keyEvent(
-                with: .keyDown, location: .zero, modifierFlags: modifiers, timestamp: 0, windowNumber: window.windowNumber, context: nil,
+                with: .keyDown, location: .zero, modifierFlags: modifiers, timestamp: 0, windowNumber: namesWindow ? window.windowNumber : 0, context: nil,
                 characters: key.0, charactersIgnoringModifiers: key.0, isARepeat: isARepeat, keyCode: key.1))
-            try #require(event.window === window)
+            try #require(event.window === (namesWindow ? window : nil))
             if typeAhead.hold(event) { return }
             if modifiers.contains(.command), window.performKeyEquivalent(with: event) { return }
             window.sendEvent(event)
@@ -114,8 +115,8 @@ struct RemoteTerminalsPopoverFilterTests {
 
         var isCollapsed: Bool { f.defaults.bool(forKey: SettingsPreference.remoteTerminalsDisconnectedCollapsedKey) }
 
-        func type(_ text: String) throws {
-            for letter in text { try press((String(letter), 7)) }
+        func type(_ text: String, namesWindow: Bool = true) throws {
+            for letter in text { try press((String(letter), 7), namesWindow: namesWindow) }
         }
 
         func shows(_ names: [String]) -> Bool {
@@ -146,6 +147,25 @@ struct RemoteTerminalsPopoverFilterTests {
             try #require(buttons.count == 5, sourceLocation: sourceLocation)
             #expect(window.makeFirstResponder(buttons[row]), sourceLocation: sourceLocation)
             #expect(window.firstResponder === buttons[row], sourceLocation: sourceLocation)
+        }
+
+        /// SwiftUI's taps need a window that is ordered in; this one is left of every
+        /// display. AppKit then gives the keyboard to the first field.
+        func orderIn() async {
+            snapshot.probe.window.orderInOffscreen()
+            await snapshot.probe.settleConverged()
+        }
+
+        /// A click on the row with `name`.
+        func click(_ name: String, sourceLocation: SourceLocation = #_sourceLocation) async throws {
+            let frame = try #require(snapshot.text(name), sourceLocation: sourceLocation).frame
+            let place = snapshot.probe.root.convert(CGPoint(x: frame.midX, y: frame.midY), to: nil)
+            for (type, pressure) in [(NSEvent.EventType.leftMouseDown, Float(1)), (.leftMouseUp, 0)] {
+                NSApplication.shared.sendEvent(try #require(NSEvent.mouseEvent(
+                    with: type, location: place, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                    windowNumber: window.windowNumber, context: nil, eventNumber: 1, clickCount: 1, pressure: pressure)))
+                await snapshot.probe.settleConverged(sourceLocation: sourceLocation)
+            }
         }
 
         func goToList(sourceLocation: SourceLocation = #_sourceLocation) async throws {
@@ -502,10 +522,12 @@ struct RemoteTerminalsPopoverFilterTests {
 
     // MARK: - Typing on the list
 
-    @Test func typingOnTheListSearches() async throws {
+    /// Also with events that name no window.
+    @Test(arguments: [true, false])
+    func typingOnTheListSearches(namesWindow: Bool) async throws {
         try await popover { shown in
             #expect(!shown.isInField)
-            try shown.type("shop gord")
+            try shown.type("shop gord", namesWindow: namesWindow)
             try await shown.arriveInField()
             #expect(shown.field?.stringValue == "shop gord", "every letter arrives, in its order")
             await shown.snapshot.wait { shown.shows([Self.alpha]) }
@@ -579,6 +601,63 @@ struct RemoteTerminalsPopoverFilterTests {
             try await shown.arriveInField()
             #expect(shown.field?.stringValue == "api")
             await shown.snapshot.wait { shown.shows([Self.bravo, Self.cobalt]) }
+        }
+    }
+
+    // MARK: - Clicks
+
+    @Test func aClickLeavesTheKeyboardInTheSearchField() async throws {
+        try await popover { shown in
+            await shown.orderIn()
+            try await shown.goToField()
+            try shown.type("shop")
+            await shown.snapshot.wait { shown.shows([Self.alpha, Self.delta]) }
+            try shown.stayInField()
+            try await shown.click(Self.delta)
+            #expect(shown.isInField)
+            try shown.type("zz")
+            #expect(shown.field?.stringValue == "shopzz")
+            await shown.snapshot.wait { shown.shows([]) }
+        }
+    }
+
+    /// Delta isn't what a search or an arrow selects first.
+    @Test(arguments: [true, false])
+    func aClickSelectsTheRowForReturn(inField: Bool) async throws {
+        try await popover { shown in
+            await shown.orderIn()
+            if inField {
+                try await shown.goToField()
+                try shown.type("shop")
+                await shown.snapshot.wait { shown.shows([Self.alpha, Self.delta]) }
+                try shown.stayInField()
+            } else {
+                try await shown.goToList()
+            }
+            #expect(shown.isInField == inField)
+            try await shown.click(Self.delta)
+            #expect(shown.isInField == inField)
+            try shown.press(Key.returnKey)
+            await shown.snapshot.wait { shown.dismissals() > 0 }
+            #expect(shown.opened == ["delta"])
+        }
+    }
+
+    /// Tab went to the list, so Delete there is for the clicked row and not for the text.
+    @Test func aClickDuringASearchLeavesTheKeyboardOnTheList() async throws {
+        try await popover { shown in
+            await shown.orderIn()
+            try await shown.goToField()
+            try shown.type("apis")
+            await shown.snapshot.wait { shown.shows([Self.bravo, Self.cobalt]) }
+            try shown.stayInField()
+            try await shown.leaveField()
+            try await shown.click(Self.cobalt)
+            #expect(!shown.isInField)
+            try shown.press(Key.delete)
+            await shown.snapshot.wait { !shown.removed.isEmpty }
+            #expect(shown.removed == ["forget cobalt"])
+            #expect(shown.field?.stringValue == "apis")
         }
     }
 

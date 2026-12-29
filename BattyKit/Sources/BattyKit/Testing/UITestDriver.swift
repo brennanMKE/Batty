@@ -65,6 +65,31 @@ public enum UITestDriver {
         return URL(fileURLWithPath: path)
     }
 
+    /// A file for what `PickerTypeAhead` does with each key, without what was
+    /// typed: macOS drops a process's log when it logs much, as it does when a
+    /// popover opens. Honored only for an absolute path.
+    public static let typeAheadTraceEnvVar = "BATTY_UI_TEST_TYPEAHEAD_TRACE"
+
+    private static let typeAheadTrace = typeAheadTraceFile()
+    static var tracesTypeAhead: Bool { typeAheadTrace != nil }
+
+    static func typeAheadTraceFile(environment: [String: String] = ProcessInfo.processInfo.environment) -> URL? {
+        guard environment["BATTY_UI_TEST_MODE"] == "1", let path = environment[typeAheadTraceEnvVar], path.hasPrefix("/") else { return nil }
+        return URL(filePath: path, directoryHint: .notDirectory)
+    }
+
+    static func noteTypeAhead(_ line: String) {
+        guard let typeAheadTrace else { return }
+        let data = Data("\(ProcessInfo.processInfo.systemUptime) \(line)\n".utf8)
+        if let file = try? FileHandle(forWritingTo: typeAheadTrace) {
+            defer { try? file.close() }
+            _ = try? file.seekToEnd()
+            try? file.write(contentsOf: data)
+        } else {
+            try? data.write(to: typeAheadTrace)
+        }
+    }
+
     /// A folder that stands in for `https://batty.sstools.co/backgrounds/`, so
     /// Background Sets never reaches the website in a UI test. Honored only
     /// alongside the script variable and for an absolute path.
