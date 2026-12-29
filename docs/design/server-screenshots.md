@@ -16,7 +16,8 @@ let belfry-host take the picture.**
 
 - A new program inside Belfry.app, working name `belfry-screen`, holds the Screen Recording
   permission and does nothing but take one reduced picture with ScreenCaptureKit. launchd starts
-  it in the user's session, and only belfry-host (checked by code signature) can ask it.
+  it in the user's session, and it answers only a belfry-host with our signature. That doesn't protect
+  the pictures from a program on the server that wants them ("Who may ask").
 - `shotd` stays what it is: the user's own tool for pictures over SSH. Belfry neither needs nor
   touches it.
 - Belfry carries the picture as the answer to a request on the data connection, a new service
@@ -72,7 +73,7 @@ same way.
 | | `shotd` | belfry-host itself | Helper in Belfry.app (recommended) |
 |---|---|---|---|
 | Who holds Screen Recording | `shotd` | belfry-host, and most likely all its terminals (E2) | `belfry-screen` only |
-| Who can ask for a picture | Anything that can write to `~/.shotd/requests` as that user (Windows `README.md:280-281`) | Any paired Mac with a terminal, by running a capture tool in it | belfry-host only, checked by signature |
+| Who can ask for a picture | Anything that can write to `~/.shotd/requests` as that user (Windows `README.md:280-281`) | Any paired Mac with a terminal, by running a capture tool in it | Any belfry-host with our signature, also one that a program started with its own folder. Harder than with the other two, but not prevented; only question 3 (b) would |
 | Install | By hand, from source. `install.sh` skips it without a signing identity (`install.sh:69-74`); the Homebrew formula leaves it out (Windows `issues/0034.md:20`); it is installed but not loaded (`install.sh:38-40`) | Nothing more | Nothing more: it comes with Belfry.app |
 | Survives updates | Yes, if signed with the same identity | Yes | Yes |
 | The picture | One window, full-size PNG through `/usr/sbin/screencapture -l` (Windows `Sources/WindowKit/WindowCapture.swift:10`, `:29`). No whole display, no size, no other format | To build | To build |
@@ -81,8 +82,20 @@ same way.
 | Locked screen | Only when the screen is locked: wakes the display first, also for `list` (`main.swift:103-119`) | Our choice | Our choice |
 | Oldest macOS | 26 (Windows `Package.swift:8`) | 15 (Belfry `Package.swift:8`) | 15 |
 
-`shotd` would need a new protocol, a new capture path, a way to install it and a way to stop other
-programs from asking. That is a rewrite, in a tool that was made for one person's Macs.
+**Against `shotd`, protection isn't the reason.** Both can be used by a program of the same user that
+wants a picture. With `shotd` it writes one file, with the helper it has to set up a server of its own.
+That stops an agent that just tries commands, no more. The helper is still the better choice, because:
+
+- it comes with Belfry.app, with its signature and its updates; `shotd` is installed by hand
+- it takes the whole display, already reduced; `shotd` would need that added
+- it leaves no pictures or requests on disk; `shotd` works through files, kept up to 24 hours
+- it runs on macOS 15, as Belfry does
+
+What speaks for `shotd`: it exists, and whole display and size could be added to it. Installing it and
+its files would stay.
+
+**Against belfry-host** the reason is E2: there, every program in a terminal could most likely record
+the screen with one ordinary command. If E2 shows that it can't, this comparison is made again.
 
 **A shared library from the Windows package** doesn't fit either: the package declares no library
 product (`Package.swift` has no `products:`), needs macOS 26, and Belfry pins its few dependencies
@@ -195,15 +208,34 @@ the server refuses only programs in terminals of the kind `agent`, or in termina
 (`Sources/BelfryServer/LocalAdminRoutes.swift`, `LocalAdmin.check`, which says so itself). An agent
 that the user started in an ordinary terminal, as in Batty's remote terminals, gets through.
 
-**What is certain and what isn't.** Only macOS's own permission surely needs a person. Belfry.app
-talks to the server over the same local socket as the CLI, so the server has to tell the two apart,
-for example by the caller's signature. The switch and the paired devices are files that programs of
-the same user may be able to write. Whether "only in Belfry.app" is proof against such programs is
-to be checked in B2 and B3, and until then neither the Settings text nor Help claims it.
+**What "only in Belfry.app" protects against** (Belfry `issues/0284.md`, "Notes"; read in the code,
+nothing run). It keeps out an agent that just runs commands. It doesn't keep out a program of the same
+user that wants to get around it:
+
+- **Telling Belfry.app from the CLI** needs work, since both use the same local socket. A process ID
+  isn't safe enough: a program can send its request and then turn into Belfry.app under the same ID.
+  It takes the caller's audit token, which PhotonHTTP doesn't pass on today (it reads only
+  `LOCAL_PEERPID`), or XPC with a code-signing requirement.
+- **First way around:** the switch and the paired devices are plain files of the user, read when the
+  server starts (`Sources/BelfryHost/BelfryHost.swift:344`, `:372`). A program can change them, and
+  they count from the next start.
+- **Second way around:** a program can start the released belfry-host with a folder of its own
+  (`--data`) and a device of its own. The helper sees a correct signature and gives it pictures.
+- A program with the Accessibility permission could also click in Belfry.app's Settings.
+
+Only macOS's own permission surely needs a person. Once the helper has it, count on this: a program of
+the same user on that server can get pictures if it tries hard enough. Belfry's Settings and Help say
+so at the switch.
+
+**The stronger level** (question 3, b): the helper keeps the switch and the allowed devices itself, in
+storage that other programs can't write, takes changes only from Belfry.app, and gets the asking
+device's key hash with every request. That should close both ways, not the clicks **(not verified)**.
+It makes B1 to B3 larger. A Keychain access group probably needs a new provisioning profile, which only
+the user can make; an app group container may do without (E9).
 
 **The picture goes to a paired device only.** There is no CLI verb that returns one, nothing on
 the local tier, nothing in MCP, nothing in the browser UI. `belfry screen` knows `off` and
-`status`. So a program on the server, including an agent, can't get a picture through Belfry.
+`status`. So an agent that asks Belfry gets no picture. One that sets out to get around it can (above).
 
 ### Format, quality and size
 
@@ -465,13 +497,14 @@ only for macOS 26.6.2 with one display. If the user leaves a part of P1 out, it 
 | | Question | Who | If the result is bad |
 |---|---|---|---|
 | E1 | Can a launchd agent inside Belfry.app hold Screen Recording under its own name, keep it over an update of the app, and be started on demand? What does System Settings call it? What does `CGPreflightScreenCaptureAccess` say right after the grant and right after the update, does the helper need a new start, and does a try to capture without the permission raise a dialog? | **Person**, on a test Mac or in a VM: install two signed builds one after the other, grant once | A tiny app bundle as the helper; else Belfry.app itself captures (works only while it runs) |
-| E2 | With Screen Recording given to a program, can the programs in its terminals record too? (Checked with the VM's granted guest agent and a child of it.) | Agent, VM | If children can't: capture in belfry-host becomes possible, but the helper stays the plan. If they can (expected): the helper is required, and Belfry's Settings must never suggest granting belfry-host |
+| E2 | With Screen Recording given to a program, can the programs in its terminals record too? (Checked with the VM's granted guest agent and a child of it.) | Agent, VM | If children can't: capture in belfry-host becomes possible, and the helper's main advantage over it is gone. Compare again at the gate. If they can (expected): the helper is required, and Belfry's Settings must never suggest granting belfry-host |
 | E3 | Unlocked: does a picture of the whole display show each kind of prompt, the secure ones too (keychain, administrator password, the password field)? On macOS 26 and 27, with ScreenCaptureKit and not `screencapture`, which is what was seen so far (#1365, "Does a picture show the prompt?") | Agent, VM, for 26.6.2 with one display. **Person** for macOS 27 | Prompts that don't show are listed in Help; the view still serves the rest, and the words from `prompts/1` cover them |
 | E4 | Locked: what does the whole display show (lock screen, black, the desktop)? Does a picture of one prompt window work, for a prompt from before the lock and for one raised behind it? Does a 4 × 4 prompt grow at the unlock? | Agent, VM, for 26.6.2: locked by display sleep, with an unlock by waking; locked with a password, without the unlock. **Person** for the unlock with a password, and for macOS 27 | Expected bad for the whole display: layer 1 of "The locked screen" is the answer. Layer 2 is filed only on a yes |
 | E5 | Display asleep, screen saver running, no display attached, two displays, another user's session in front: what do the display list and a picture give? Does a power assertion hold off the lock? Does one picture, or one every 5 seconds, keep the display awake by itself (`pmset -g assertions`)? | Agent, VM, for sleep, screen saver, the power assertion, and the login window in front. **Person** for another user's session in front, a Mac without a display, one with two, and macOS 27 | `asleep` and `noDisplay` stay plain states. If captures keep the display awake: stop live sooner (question 2) |
 | E6 | The Screen Recording reminder ("…requesting to bypass the system private window picker…"): when does it come for the helper, how often, also for one picture every 5 seconds? Does the capture still work while it is unanswered, and after "Open System Settings" instead of Allow? What does the menu bar show during a capture? Apple reduced it to monthly in macOS 15, less for apps in regular use (press reports of 2024; nothing from Apple on 26 or 27) | **Person** answers the reminder; an agent can move a disposable VM's clock forward and record what appears | If captures stop until someone answers: the view says "<server> asks someone at the Mac to confirm screen recording", Belfry's Settings warn about it at the switch, and a server nobody visits is named in Help as a poor fit. If every capture reminds: the feature isn't worth shipping; stop after B1 |
 | E7 | Cost on the server of one capture and of one every 5 seconds: time, processor, memory of the helper | Agent, VM; a person once on real hardware | Longer pause between pictures |
 | E8 | Sizes of real desktops at 1600 × 1000 and 3200 × 2000, JPEG at three qualities and HEIC; whether small text stays readable, above all at 150 KB | Agent, VM, with made-up content only | HEIC in the first version, or a data connection of its own with a larger target |
+| E9 | Only if the user chooses 3 (b): can the helper keep its list where no other program of the user can write, without a new provisioning profile? | **Person** signs the builds; an agent can try to write there, in a VM | Level (a), or the user makes a profile |
 
 The results go into this document under "Results", before anything after B1 is built.
 
@@ -480,7 +513,8 @@ The results go into this document under "Results", before anything after B1 is b
 Milestone **Server screenshots**, target **1.8.0**, children of #1365 (Batty's style: `Milestone`
 and `Target` rows, `issues/1365.md:11-12`). Belfry and Windows file theirs in their own trackers;
 W1 is Windows 0039, in its milestone M8, and Belfry's are 0282 to 0286.
-Batty's are filed: A1 to A5
+With question 3 (b), B1 to B3 get
+larger. Batty's are filed: A1 to A5
 are #1366 to #1370. Each is one plan, implement and review pass. Every issue is covered by unit tests with injected
 clocks and fakes; no waiting in tests; no UI test unless named.
 
@@ -488,9 +522,9 @@ clocks and fakes; no waiting in tests; no UI test unless named.
 |---|---|---|---|---|---|
 | B1, Belfry 0282 | Belfry | A helper takes one reduced picture of a display | New target `belfry-screen`: display list, one ScreenCaptureKit frame at a given pixel box, JPEG, hash, states (`locked`, `asleep`, `noDisplay`, `noPermission`), permission check that never asks and doesn't rest on the preflight alone. Capture behind a protocol so tests use a fake. Debug-only switch that writes one picture to a file, for section 5 | Tests: fitting and clamping the size, never enlarging, the hash, each state from fake inputs, the size cap with re-encoding. Nothing in the tests touches the real screen | none |
 | W1, Windows 0039 | Windows | VM scenarios: what a picture shows of each prompt, unlocked and locked | Scenarios in the VM bench that raise each PromptLab prompt, lock, sleep and start the screen saver, run B1's tool, and record what the pictures show (E2 to E5, E7, E8). Results as a table for this document; pictures stay in the VM's results folder | Each cell of E2 to E5 has an answer or "not possible in a VM"; what isn't possible there is in P1 | B1 |
-| P1, Belfry 0283 | Belfry | Checks for a person: granting, updating, the reminder, and what the VM can't do | A checklist for E1 and E6; for macOS 27 (E3 to E5); for two displays, none, and another user's session in front (E5); and for the unlock with a password (E4). On a test Mac that isn't in use, or in a VM where that is enough, with the two signed builds it needs. They carry B1's helper and a trial LaunchAgent, for this test only; the shipping version is B3. **The user's work**; the owner signs the builds | Each answer is in this document, or "not tested" where the user leaves it out | B1 |
+| P1, Belfry 0283 | Belfry | Checks for a person: granting, updating, the reminder, and what the VM can't do | A checklist for E1 and E6, and E9 if 3 (b) is chosen; for macOS 27 (E3 to E5); for two displays, none, and another user's session in front (E5); and for the unlock with a password (E4). On a test Mac that isn't in use, or in a VM where that is enough, with the two signed builds it needs. They carry B1's helper and a trial LaunchAgent, for this test only; the shipping version is B3. **The user's work**; the owner signs the builds | Each answer is in this document, or "not tested" where the user leaves it out | B1 |
 | | | **Gate: the user reads the results and says go, change or stop** | | | W1, P1 |
-| B2, Belfry 0284 | Belfry | `screen/1`: a paired device asks for a picture | Protocol types, the service (requests only), `screen/1`, the device permission `screen`, the switch file and `belfry screen off\|status`, turning on only for Belfry.app, limits, the wire documentation in `docs/batty-integration.md`. The helper is behind a protocol; `test-server --screen-image FILE` serves a fixed picture for Batty's tests, as `--prompt-events` does | Tests: refused without the permission, `off` without the switch, `unchanged` for an equal hash, an oversized picture, an unknown display, `busy`, no CLI verb or local route returns a picture, the CLI can't turn the switch or the permission on, not listed on Linux | B1, gate |
+| B2, Belfry 0284 | Belfry | `screen/1`: a paired device asks for a picture | Protocol types, the service (requests only), `screen/1`, the device permission `screen`, the switch file and `belfry screen off\|status`, turning on only for Belfry.app (by audit token, a change in PhotonHTTP, or by XPC), limits, the wire documentation in `docs/batty-integration.md`. The helper is behind a protocol; `test-server --screen-image FILE` serves a fixed picture for Batty's tests, as `--prompt-events` does | Tests: refused without the permission, `off` without the switch, `unchanged` for an equal hash, an oversized picture, an unknown display, `busy`, no CLI verb or local route returns a picture, the CLI can't turn the switch or the permission on, nor can a process that only takes on Belfry.app's name or process ID, not listed on Linux | B1, gate |
 | B3, Belfry 0285 | Belfry | Belfry.app ships and starts the helper | The helper and its LaunchAgent in the bundle, registered when the switch goes on and removed when it goes off; XPC with the signature check on both ends; the Settings rows (switch, permission state, the button that asks macOS); `check-signatures.sh` knows the new helper; the helper ends by itself after an update. Who registers it when the CLI turns the switch on without the app is a question only if question 3 is answered otherwise; `belfry screen off` without the app just makes the server answer `off`, and the app removes the agent when it next runs | Tests: the plist equals the generated one, registration follows the switch, a peer with another signature is refused (fake requirement). By hand in a VM, with signed builds: on, grant, a picture arrives; off, the agent is gone | B1, gate |
 | B4, Belfry 0286 | Belfry | Release with `screen/1` | The owner's release (0.6.0 by Belfry's versioning rule for new capabilities) | Batty can pin it | B2, B3 |
 | A1, #1366 | Batty | Server Screen: asking for pictures | `ServerScreenContent`: the request loop on the injected clock (5 s after arrival, 3 × transfer time, one at a time), stop rules, `ifNot`, states, size steps, pause while hidden. Reads through `RemoteDataSubscribing`. No UI | Tests by name in the plan, among them: no request while hidden; none while one is on the way; stops after 1 minute without a prompt and after 10 at the latest; a slow answer stretches the pause; `unchanged` keeps the picture and stays live; every state maps to its text; an unknown state reads as unknown | B2 merged (types); pins B4 before merge |
@@ -514,13 +548,15 @@ grayscale when not current, color with a new picture, a Refresh button with a sy
 
 1. **Where the picture is taken.** Recommended: a helper inside Belfry.app; `shotd` unchanged and unused.
 2. **How long a view stays live when no prompt is involved.** Recommended: 1 minute after opening or Refresh; with a prompt, until it is gone; never over 10 minutes.
-3. **Who may see a server's screen.** Recommended: only Macs that got a new permission for it, one by one, on top of a main switch in Belfry. Both are off by default and can be turned on only in Belfry.app, not with the `belfry` command, because an agent in an ordinary terminal could run that. Turning them off works anywhere. Only macOS's own Screen Recording permission surely needs a person; how well Belfry.app's way keeps programs out is still to be checked.
+3. **Who may see a server's screen, and how well is that protected?** On both levels only Macs that you allowed one by one may see it, on top of a main switch in Belfry. Everything is off at first, and turning it off works anywhere.
+   - **(a) Recommended: you turn it on in Belfry.app only,** not with the `belfry` command. This keeps out an agent that just runs commands. It doesn't keep out a program on that Mac that really wants to get around it: such a program could get pictures of the screen once you gave Belfry the Screen Recording permission.
+   - **(b) Stronger: the part that takes the pictures keeps the list of allowed Macs itself,** where other programs can't change it. This should stop such a program too, unless you allowed it to control the Mac (Accessibility). It is more work in Belfry, and must be tested first: it may need a new provisioning profile, which only you can make.
 4. **A switch in Batty too?** Recommended: no new setting; the view exists only where the server allows it, behind the existing remote views setting.
 5. **Several displays.** Recommended: the main display; the Pane's menu lists the others only when there are any.
 6. **May Refresh wake a sleeping display on the server?** Recommended: no in the first version; decide after E5.
 7. **May Belfry keep the server's display awake so that it doesn't lock?** Recommended: no; Help describes the user's own lock setting instead.
 8. **A button in the locked state that opens Screen Sharing to the server?** Recommended: no button at first, the text names Screen Sharing.
-9. **May a program in a remote terminal open the view?** Recommended: yes, as for the other views, under Requests from programs; it never gets the picture.
+9. **May a program in a remote terminal open the view?** Recommended: yes, as for the other views, under Requests from programs; Batty never gives it the picture.
 10. **Show Screen on a prompt's Bell Feed entry?** Recommended: yes, since the agent may be the one that hangs.
 11. **Offer the view in Projects?** Recommended: not in the first version.
 12. **The name.** Recommended: "Server Screen", `server-screen`.
