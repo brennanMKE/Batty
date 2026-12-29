@@ -32,12 +32,12 @@ extension SessionProjectCapture {
         session: SessionRuntime,
         root: String? = nil,
         homeDirectory: String = NSHomeDirectory(),
-        remote: ProjectRemote? = nil,
+        sessionRemote: ProjectRemote? = nil,
         gitDirectory: (@MainActor (PaneRuntime) -> String?)? = nil
     ) -> SessionProjectCapture {
         func captured(_ links: FolderLinks) -> SessionProjectCapture {
-            guard let gitDirectory else { return capture(session: session, root: root, homeDirectory: homeDirectory, remote: remote, links: links) }
-            return capture(session: session, root: root, homeDirectory: homeDirectory, remote: remote, links: links, gitDirectory: gitDirectory)
+            guard let gitDirectory else { return capture(session: session, root: root, homeDirectory: homeDirectory, sessionRemote: sessionRemote, links: links) }
+            return capture(session: session, root: root, homeDirectory: homeDirectory, sessionRemote: sessionRemote, links: links, gitDirectory: gitDirectory)
         }
         return captured(.real { captured($0).folders.questions })
     }
@@ -64,13 +64,13 @@ extension SaveSessionAsProject {
         return draft(for: session, onto: project, sessionRemote: sessionRemote, store: store, links: links)
     }
 
-    static func copy(of session: SessionRuntime, into draft: ProjectDraft, store: AppStateStore) -> SessionCopy {
-        copy(of: session, into: draft, store: store, links: .real { copy(of: session, into: draft, store: store, links: $0).capture.folders.questions })
+    static func copy(of session: SessionRuntime, into draft: ProjectDraft, store: AppStateStore) -> SessionProjectCapture {
+        copy(of: session, into: draft, store: store, links: .real { copy(of: session, into: draft, store: store, links: $0).folders.questions })
     }
 
     /// For `ProjectEditorViewModel(copySession:)`, with the answers given at once.
     static func copyingInOneTurn(_ closure: @escaping ProjectEditorViewModel.CopySession) -> ProjectEditorViewModel.CopySession {
-        { draft, _, id in closure(draft, .real { closure(draft, $0, id)?.capture.folders.questions ?? FolderQuestions() }, id) }
+        { draft, _, id in closure(draft, .real { closure(draft, $0, id)?.folders.questions ?? FolderQuestions() }, id) }
     }
 }
 
@@ -79,7 +79,7 @@ extension AppStateStore {
         let links = FolderLinks.real { links in
             SessionProjectCapture.capture(
                 session: session, root: project.storedRootPath, localRoots: localRoots(of: session, for: project),
-                remote: project.opensRemotely ? project.remote : nil, sessionRemote: session.oneOffRemote(for: project), links: links, savedIn: project).folders.questions
+                sessionRemote: session.remoteOverride, links: links, savedIn: project).folders.questions
         }
         settleRestoredStartupCommands(of: session, from: project, links: links)
     }

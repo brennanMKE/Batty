@@ -13,11 +13,10 @@ private enum Fixtures {
     static let cameron = RemoteServerRef(pin: "aa11", savedName: "cameron")
     static let gordon = RemoteServerRef(pin: "bb22", savedName: "gordon")
 
-    /// Opens on `server`, or here.
+    /// Has been opened on `server`, or only here.
     static func project(_ name: String, on server: RemoteServerRef? = nil, opened: TimeInterval? = nil) -> Project {
-        Project(name: name, rootPath: server == nil ? "/Users/test/\(name)" : "", color: .violet, symbol: .hammer,
-                layout: .preset(.singlePane), lastOpenedAt: opened.map(Date.init(timeIntervalSince1970:)),
-                remote: server.map { ProjectRemote(serverKeyHash: $0.pin, serverName: $0.name, rootPath: "~/x") }, opensOn: server == nil ? .thisMac : .remote)
+        Project(name: name, rootPath: "/Users/test/\(name)", color: .violet, symbol: .hammer,
+                layout: .preset(.singlePane), hosts: server.map { [$0.pin: ProjectHostUse()] } ?? [:], lastOpenedAt: opened.map(Date.init(timeIntervalSince1970:)))
     }
 
     static func rows(_ runs: [RunSummary], on server: RemoteServerRef = cameron) -> [RunningProjectRow] {
@@ -34,7 +33,7 @@ private enum Fixtures {
     }
 
     static func model(_ projects: [Project], open: Set<UUID> = [], servers: [ProjectPickerServer] = [], onServerMode: Bool = false) -> ProjectPickerModel {
-        ProjectPickerModel(projects: projects, openProjectIDs: open, homeDirectory: "/Users/test", remoteServers: [cameron, gordon],
+        ProjectPickerModel(projects: projects, openProjectIDs: open, homeDirectory: "/Users/test",
                            offersOnServer: true, onServerMode: onServerMode, servers: servers)
     }
 }
@@ -48,7 +47,8 @@ struct ProjectPickerRunningTests {
 
     // MARK: - Rows
 
-    @Test func aSavedProjectHasOneRow() throws {
+    /// Its card opens it on this Mac, its row shows what runs there.
+    @Test func aSavedProjectHasItsRowAndItsCard() throws {
         let site = F.project("Site", on: F.cameron), theirs = UUID()
         let m = F.model([F.project("Alpha"), site], servers: [F.answered(F.run(theirs, "Mine"), F.run(site.id, "Another name"))])
         let section = try #require(m.runSections.first)
@@ -57,7 +57,7 @@ struct ProjectPickerRunningTests {
         #expect(section.runs.map(\.id) == [key(theirs), key(site.id)] && section.runs.map(\.name) == ["Mine", "Site"])
         #expect(section.runs[1].color == .violet && section.runs[1].symbol == .hammer && section.runs[1].customColorHex == nil)
         #expect(section.runs[0].customColorHex == "#7F52FF" && !section.runs[0].isSaved)
-        #expect(m.cards.map(\.name) == ["Alpha"])
+        #expect(m.cards.map(\.name) == ["Alpha", "Site"] && m.selection == .project(m.cards[0].id))
     }
 
     @Test func aProjectThatOpensElsewhereHasBoth() {
@@ -105,9 +105,9 @@ struct ProjectPickerRunningTests {
 
     @Test func endIsOfferedForAnUnsavedProject() {
         let site = F.project("Site", on: F.cameron), theirs = UUID()
-        let m = F.model([site], servers: [F.answered(F.run(site.id), F.run(theirs))])
+        var m = F.model([site], servers: [F.answered(F.run(site.id), F.run(theirs))])
+        m.select(key(site.id))
         // For the row that was clicked, whatever is selected.
-        #expect(m.selection == .run(key(site.id)))
         #expect(m.endAction(for: key(theirs)) == .end(key(theirs)) && m.endAction(for: key(site.id)) == .end(key(site.id)))
         #expect(m.runSections[0].runs.allSatisfy(\.mayEnd) && m.endAction(for: key(theirs, F.gordon)) == nil && m.endAction(for: key(UUID())) == nil)
         // Return never ends anything.
@@ -130,16 +130,6 @@ struct ProjectPickerRunningTests {
         #expect(!offered(watched))
     }
 
-    @Test func onlyBesideARunningOneACardSaysNotRunning() {
-        let site = F.project("Site", on: F.cameron), here = F.project("Here")
-        func notRunning(_ servers: ProjectPickerServer...) -> [String] { F.model([site, here], servers: servers).cards.filter(\.isNotRunning).map(\.name) }
-        #expect(notRunning(F.answered(F.run(UUID()))) == ["Site"])
-        #expect(notRunning(F.answered()).isEmpty && notRunning().isEmpty)
-        #expect(notRunning(F.server(F.cameron, .unknown, [F.run(UUID())])).isEmpty, "a server that didn't answer never says so")
-        #expect(notRunning(F.server(F.cameron, .signInRequired, [F.run(UUID())])).isEmpty)
-        #expect(notRunning(F.server(F.gordon, .answered, [F.run(UUID())])).isEmpty)
-    }
-
     // MARK: - Selection
 
     @Test func theSelectionStaysWhenTheListComes() {
@@ -159,18 +149,18 @@ struct ProjectPickerRunningTests {
         #expect(more.refreshed(projects: projects, openProjectIDs: [], servers: [F.server(F.cameron, .unknown, [F.run(two, "Two")])]).selection == .run(key(two)))
     }
 
-    @Test func theSelectionFollowsItsCard() {
-        let site = F.project("Site", on: F.cameron, opened: 200), alpha = F.project("Alpha", opened: 100)
-        let m = F.model([site, alpha])
+    /// What runs on a server doesn't change what Return does with a card.
+    @Test func theSelectionStaysOnItsCard() {
+        let site = F.project("Site", on: F.cameron, opened: 200), projects = [site, F.project("Alpha", opened: 100)]
+        let m = F.model(projects)
         #expect(m.selectedID == site.id)
-        let running = m.refreshed(projects: [site, alpha], openProjectIDs: [], servers: [F.answered(F.run(site.id))])
-        #expect(running.selection == .run(key(site.id)) && running.selectedID == nil && running.cards.map(\.name) == ["Alpha"])
-        #expect(running.openAction(optionHeld: false) == .attach(key(site.id)))
-        // A click on the card just as it moves.
-        var clicked = running
-        clicked.select(alpha.id)
-        clicked.select(site.id)
-        #expect(clicked.selection == .run(key(site.id)))
+        var running = m.refreshed(projects: projects, openProjectIDs: [], servers: [F.answered(F.run(site.id))])
+        #expect(running.selection == .project(site.id) && running.cards.map(\.name) == ["Site", "Alpha"])
+        #expect(running.openAction(optionHeld: false) == .open(site.id, .focusExistingOrOpen))
+        running.select(key(site.id))
+        running.select(site.id)
+        #expect(running.openAction(optionHeld: false) == .open(site.id, .focusExistingOrOpen))
+        #expect(running.refreshed(projects: projects, openProjectIDs: [], servers: [F.answered()]).selection == .project(site.id))
     }
 
     /// The user saw Attach. It ended, and Return must not start it.
@@ -198,16 +188,6 @@ struct ProjectPickerRunningTests {
         let alpha = F.project("Alpha")
         let deleted = F.model([alpha]).refreshed(projects: [], openProjectIDs: [], servers: [F.answered(F.run(id))])
         #expect(deleted.openAction(optionHeld: false) == nil)
-    }
-
-    /// Its card moved into the section just before the click, and then it ended.
-    @Test func aClickOnACardThatMovedStartsNothingLater() {
-        let site = F.project("Site", on: F.cameron), projects = [site, F.project("Alpha")]
-        var m = F.model(projects, servers: [F.answered(F.run(site.id))])
-        m.select(site.id)
-        #expect(m.openAction(optionHeld: false) == .attach(key(site.id)))
-        let ended = m.refreshed(projects: projects, openProjectIDs: [], servers: [F.answered()])
-        #expect(ended.selection == nil && ended.openAction(optionHeld: false) == nil)
     }
 
     @Test func returnAttaches() {
@@ -261,7 +241,7 @@ struct ProjectPickerRunningTests {
         m.setQuery("their")
         #expect(m.runSections.flatMap(\.runs).map(\.name) == ["Theirs"] && m.cards.isEmpty && m.emptyState == nil && m.selection == .run(key(theirs)))
         m.setQuery("site")
-        #expect(m.runSections.flatMap(\.runs).map(\.name) == ["Site"] && m.selection == .run(key(site.id)))
+        #expect(m.runSections.flatMap(\.runs).map(\.name) == ["Site"] && m.selection == .project(site.id))
         m.setQuery("alp")
         #expect(m.runSections.isEmpty && m.selection == .project(alpha.id))
         m.setQuery("zzz")
@@ -372,8 +352,8 @@ struct ProjectPickerRunningViewTests {
             window = SessionPickerViewTests.KeyWindow(contentRect: CGRect(x: 0, y: 0, width: 860, height: 600), styleMask: [.titled], backing: .buffered, defer: false)
             window.isReleasedWhenClosed = false
             host = NSHostingView(rootView: ProjectPickerView(
-                projects: { source.projects ?? projects }, openProjectIDs: { [] }, homeDirectory: "/Users/test", flags: FeatureFlags(sharedProjectImages: false), folders: .unhurried(),
-                remoteServers: [F.cameron, F.gordon], offersOnServer: true, onAction: { source.actions.append($0) }, onSetShared: { _, _ in }, onCancel: {},
+                projects: { source.projects ?? projects }, openProjectIDs: { [] }, homeDirectory: "/Users/test", flags: FeatureFlags(sharedProjectImages: false),
+                offersOnServer: true, onAction: { source.actions.append($0) }, onSetShared: { _, _ in }, onCancel: {},
                 servers: {
                     source.reads += 1
                     return source.servers
@@ -417,19 +397,21 @@ struct ProjectPickerRunningViewTests {
     }
 
     @Test func returnAttachesWhatIsSelected() async throws {
-        let site = F.project("Site", on: F.cameron), source = Source()
-        let hosted = Hosted([site, F.project("Alpha")], source)
-        await hosted.show([F.answered(F.run(site.id))], in: source)
+        let theirs = UUID(), source = Source()
+        let hosted = Hosted([], source)
+        await hosted.show([F.answered(F.run(theirs))], in: source)
         try hosted.pressReturn()
-        #expect(source.actions == [.attach(key(site.id))])
+        #expect(source.actions == [.attach(key(theirs))])
     }
 
-    /// Neither the card that comes back nor another Project opens.
+    /// Another Project that is there by then doesn't open.
     @Test func returnAfterItEndedDoesNothing() async throws {
-        let site = F.project("Site", on: F.cameron), source = Source()
-        let hosted = Hosted([site, F.project("Alpha")], source)
-        await hosted.show([F.answered(F.run(site.id))], in: source)
+        let source = Source()
+        source.projects = []
+        let hosted = Hosted([], source)
+        await hosted.show([F.answered(F.run(UUID()))], in: source)
         // The key comes before the update.
+        source.projects = [F.project("Alpha")]
         source.servers = [F.answered()]
         try hosted.pressReturn()
         #expect(source.actions.isEmpty)

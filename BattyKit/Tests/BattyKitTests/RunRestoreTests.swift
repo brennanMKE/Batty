@@ -52,6 +52,7 @@ final class RunRestoreWorld: RunCallWaits {
 
     var store: AppStateStore { launches.last ?? first.store }
     var id: UUID { first.id }
+    var remote: ProjectRemote { first.remote }
     let pin: String
     var servers: [String] { store.remoteServerDirectory.servers.map(\.pin) }
     var session: SessionRuntime {
@@ -280,12 +281,14 @@ struct RunRestoreTests {
         for pin in pins {
             var project = w.first.f.project
             (project.id, project.name) = (id, "Site")
-            project.remote = ProjectRemote(serverKeyHash: pin, serverName: pin, rootPath: "/")
+            project.rootPath = "/"
+            project.hosts[pin] = ProjectHostUse()
             try w.store.projectStore.upsert(project)
             var run = RunningProjectFixtures.run((0..<20).map { RunningProjectFixtures.running("\($0)", terminal: "\(pin)-\($0)") })
             run.id = "run-\(pin)"
             run.projectId = id.uuidString.lowercased()
-            guard case .opened = try w.store.attachSession(id: id, pin: pin, run: run, terminals: list(pin), folders: [w.first.f.localRoot.path: .missing]) else { throw CancellationError() }
+            guard case .opened = try w.store.attachSession(id: id, pin: pin, run: run, terminals: list(pin), folders: [w.first.f.localRoot.path: .missing],
+                onServer: ProjectRemote(serverKeyHash: pin, serverName: pin, rootPath: "/")) else { throw CancellationError() }
         }
         try w.relaunch()
         let sessions = w.store.windows.flatMap(\.sessions).filter { $0.projectID == id }
@@ -347,7 +350,7 @@ struct RunRestoreTests {
         try w.store.projectStore.upsert(project)
         var run = RunningProjectFixtures.run((0..<20).map { RunningProjectFixtures.running("\($0)", terminal: "t-\($0)") })
         (run.id, run.projectId) = ("run-1", id.uuidString.lowercased())
-        guard case .opened = try w.store.attachSession(id: id, pin: pin, run: run, terminals: list, folders: [w.first.f.localRoot.path: .missing]) else { throw CancellationError() }
+        guard case .opened = try w.store.attachSession(id: id, pin: pin, run: run, terminals: list, folders: [w.first.f.localRoot.path: .missing], onServer: w.first.remote) else { throw CancellationError() }
         let data = try w.file()
         // As if each Tab had had control when Batty quit.
         let text = String(decoding: data, as: UTF8.self).replacingOccurrences(of: "\"observer\"", with: "\"controller\"")
@@ -385,7 +388,7 @@ struct RunRestoreTests {
             var run = RunningProjectFixtures.run([RunningProjectFixtures.running("a", terminal: "gone")])
             run.projectId = other.id.uuidString.lowercased()
             let info = TerminalInfo(id: "gone", title: "zsh", createdAt: Date(timeIntervalSince1970: 0), columns: 80, rows: 24)
-            guard case .opened = try w.store.attachSession(id: other.id, pin: w.pin, run: run, terminals: [info], folders: [w.first.f.localRoot.path: .missing]) else { throw CancellationError() }
+            guard case .opened = try w.store.attachSession(id: other.id, pin: w.pin, run: run, terminals: [info], folders: [w.first.f.localRoot.path: .missing], onServer: w.first.remote) else { throw CancellationError() }
             let session = try #require(try w.relaunch())
             #expect(await w.asked { await w.answer() } == ["terminals": 1, "device": 1, "runs": 1])
             let ended = try #require(w.store.windows.flatMap(\.sessions).first { $0.projectID == other.id })
@@ -474,14 +477,14 @@ struct RunRestoreTests {
             await w.answer()
             #expect(tabs(session).allSatisfy { $0.remote?.projectEnd == .ended && $0.remote?.connection == .connecting })
             var result: ProjectOpenOutcome?
-            w.store.requestOpenProject(id: w.id, completion: { result = $0 })
+            w.store.requestOpenProject(id: w.id, onServer: w.remote, completion: { result = $0 })
             await w.finish(\.projectOpenTask)
             let opened = try #require(result).get().session
             #expect(opened !== session && opened.run != session.run && w.calls.starts.count == 2)
             see(tabs(session)[0], .ended(exitCode: 0))
             #expect(tabs(session)[0].remote?.stripText == "Ended on cameron (exit 0). \(Self.startedAgain)")
             // As that says: it leads to the new Session, and starts nothing.
-            w.store.requestOpenProject(id: w.id, completion: { result = $0 })
+            w.store.requestOpenProject(id: w.id, onServer: w.remote, completion: { result = $0 })
             await w.finish(\.projectOpenTask)
             #expect(try #require(result).get().session === opened && w.calls.starts.count == 2)
         }
@@ -507,7 +510,7 @@ struct RunRestoreTests {
             await end(harness)
             // Another Mac starts it.
             let mac = try harness.otherMac()
-            let project = try w.stored()
+            let project = try w.stored().opening(on: w.first.remote)
             let opener = ProjectRunOpener(projectID: w.id, server: RemoteServerRef(pin: w.pin, name: "cameron"), calls: RunCallProxy { await mac.call($0) }, clock: PollClock()) { _ in }
             #expect(await opener.look() == .notRunning(isLost: false))
             let outcome = await opener.start(try ProjectRunDefinition.make(project), of: project)
@@ -609,7 +612,7 @@ struct RunRestoreTests {
     @Test(arguments: [false, true]) func aRelaunchWhileItsTerminalsAreEndingForgetsNoRun(startedAgain: Bool) async throws {
         try await withWorld { w, harness in
             let ids = terminals(try await w.open()), session = try #require(try w.relaunch()), run = try #require(session.run)
-            let project = try w.stored(), id = w.id.uuidString.lowercased()
+            let project = try w.stored().opening(on: w.first.remote), id = w.id.uuidString.lowercased()
             harness.provider.delayExits(of: Set(ids))
             _ = await harness.call(.runEnd(harness.target, projectID: id, membersRevision: 1, run: run.runID))
             if startedAgain {
@@ -925,7 +928,7 @@ struct RunRestoreTests {
             // Opened as a new Session it is back.
             w.store.removeSession(id: try w.session.id)
             var result: ProjectOpenOutcome?
-            w.store.requestOpenProject(id: w.id, completion: { result = $0 })
+            w.store.requestOpenProject(id: w.id, onServer: w.remote, completion: { result = $0 })
             await w.finish(\.projectOpenTask)
             #expect(terminals(try #require(result).get().session) == ids)
         }
@@ -1034,7 +1037,7 @@ struct RunRestoreTests {
                     guard case .run = call else { return nil }
                     w.hook.body = nil
                     if opensFirst {
-                        w.store.requestOpenProject(id: w.id, completion: { result = $0 })
+                        w.store.requestOpenProject(id: w.id, onServer: w.remote, completion: { result = $0 })
                         await w.finish(\.projectOpenTask)
                     } else {
                         await w.store.remoteTerminalRegistry.refresh(pins: [w.pin])
@@ -1044,7 +1047,7 @@ struct RunRestoreTests {
                 if opensFirst {
                     await w.answer()
                 } else {
-                    w.store.requestOpenProject(id: w.id, completion: { result = $0 })
+                    w.store.requestOpenProject(id: w.id, onServer: w.remote, completion: { result = $0 })
                     await w.finish(\.projectOpenTask)
                     for task in w.store.runCheckTasks.values { await w.finish(task) }
                 }

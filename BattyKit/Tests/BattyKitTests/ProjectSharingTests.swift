@@ -12,7 +12,7 @@ nonisolated private let layoutJSON = #""layout":{"root":{"type":"pane","pane":{"
 @MainActor
 struct ProjectSharingModelTests {
     private func roundTrip(_ project: Project) throws -> Project {
-        try ProjectsFile.decoder.decode(Project.self, from: ProjectsFile.encoder.encode(project))
+        try ProjectsFile.decoder().decode(Project.self, from: ProjectsFile.encoder.encode(project))
     }
 
     private func keys(of encodable: some Encodable) throws -> Set<String> {
@@ -22,7 +22,7 @@ struct ProjectSharingModelTests {
 
     @Test func aProjectWithNoIsSharedKeyDecodesAsLocal() throws {
         let json = #"{"id":"11111111-1111-1111-1111-111111111111","name":"Old","rootPath":"/tmp/a",\#(layoutJSON)}"#
-        let decoded = try ProjectsFile.decoder.decode(Project.self, from: Data(json.utf8))
+        let decoded = try ProjectsFile.decoder().decode(Project.self, from: Data(json.utf8))
         #expect(!decoded.isShared)
         #expect(decoded.modifiedAt == nil)
     }
@@ -47,14 +47,14 @@ struct ProjectSharingModelTests {
 
     @Test func anUnknownKeyInAProjectObjectIsIgnored() throws {
         let json = #"{"id":"11111111-1111-1111-1111-111111111111","name":"Future","rootPath":"/tmp/a","isShared":true,"futureField":{"x":1},\#(layoutJSON)}"#
-        let decoded = try ProjectsFile.decoder.decode(Project.self, from: Data(json.utf8))
+        let decoded = try ProjectsFile.decoder().decode(Project.self, from: Data(json.utf8))
         #expect(decoded.name == "Future")
         #expect(decoded.isShared)
     }
 
     @Test func aMalformedIsSharedOrModifiedAtDecodesAsLocalAndUndatedWithoutDroppingTheProject() throws {
         let json = #"{"id":"11111111-1111-1111-1111-111111111111","name":"Odd","rootPath":"/tmp/a","isShared":"yes","modifiedAt":"yesterday",\#(layoutJSON)}"#
-        let decoded = try ProjectsFile.decoder.decode(Project.self, from: Data(json.utf8))
+        let decoded = try ProjectsFile.decoder().decode(Project.self, from: Data(json.utf8))
         #expect(!decoded.isShared)
         #expect(decoded.modifiedAt == nil)
     }
@@ -63,7 +63,7 @@ struct ProjectSharingModelTests {
         Project(
             name: "Site", rootPath: "/Users/test/Developer/site", color: .violet, symbol: .chip,
             layout: .preset(.twoByTwoGrid), runStartupCommandsOnOpen: true,
-            approvedCommandsHash: "secret-hash", approvedHereHash: "secret-here", lastOpenedAt: Date(timeIntervalSince1970: 1_650_000_000),
+            approvedCommandsHash: "secret-hash", hosts: ["secret-pin": ProjectHostUse(approvedHash: "secret-there", lastOpenedAt: Date(timeIntervalSince1970: 1_650_000_000))], lastOpenedAt: Date(timeIntervalSince1970: 1_650_000_000),
             isShared: true, modifiedAt: Date(timeIntervalSince1970: 1_700_000_000))
     }
 
@@ -82,13 +82,13 @@ struct ProjectSharingModelTests {
         #expect(record.modifiedAt == project.modifiedAt)
     }
 
-    @Test func theSecondApprovalNeverSyncs() throws {
+    @Test func aHostNeverSyncs() throws {
         let project = deviceStateProject()
-        #expect(project.approvedHereHash == "secret-here")
+        #expect(project.hosts["secret-pin"]?.approvedHash == "secret-there")
         let record = project.syncRecord(home: "/Users/test")
-        #expect(!(try keys(of: record)).contains("approvedHereHash"))
-        #expect(!String(decoding: try ProjectsFile.encoder.encode(record), as: UTF8.self).contains("secret-here"))
-        #expect(Project(syncRecord: record, home: "/Users/other").approvedHereHash == nil)
+        #expect(!(try keys(of: record)).contains("hosts"))
+        #expect(!String(decoding: try ProjectsFile.encoder.encode(record), as: UTF8.self).contains("secret"))
+        #expect(Project(syncRecord: record, home: "/Users/other").hosts.isEmpty)
     }
 
     @Test func aRecordRootIsStandardizedAfterDecoding() {
@@ -463,18 +463,18 @@ struct ProjectSharingStoreTests {
         let callsBefore = backend.calls.count
         clock.now = Date(timeIntervalSince1970: 1_900_000_000)
 
-        try store.recordApproval(id: a.id, .asNamed("new-hash"))
+        try store.recordApproval(id: a.id, .thisMac("new-hash"))
 
         let after = try #require(ProjectStore(fileURL: url).project(id: a.id))
         #expect(after.approvedCommandsHash == "new-hash")
-        #expect(after.approvedHereHash == nil)
-        try store.recordApproval(id: a.id, .here("here-hash"))
+        #expect(after.hosts.isEmpty)
+        try store.recordApproval(id: a.id, .host(pin: "aa11", "there-hash"))
         let both = try #require(ProjectStore(fileURL: url).project(id: a.id))
-        #expect(both.approvedCommandsHash == "new-hash" && both.approvedHereHash == "here-hash")
+        #expect(both.approvedCommandsHash == "new-hash" && both.hosts["aa11"]?.approvedHash == "there-hash")
         #expect(after.modifiedAt == stamped)
         #expect(backend.calls.count == callsBefore, "an approval never reaches the backend")
         let missing = UUID()
-        #expect(throws: ProjectStoreError.unknownProject(missing)) { try store.recordApproval(id: missing, .asNamed("x")) }
+        #expect(throws: ProjectStoreError.unknownProject(missing)) { try store.recordApproval(id: missing, .thisMac("x")) }
     }
 
     @Test func recordingAnApprovalOnAFileNotFullyLoadedUpdatesMemoryOnly() throws {
@@ -486,7 +486,7 @@ struct ProjectSharingStoreTests {
         let store = store(url, Clock(Date(timeIntervalSince1970: 1_700_000_000)))
         let keep = try #require(store.projects.first)
 
-        try store.recordApproval(id: keep.id, .asNamed("h"))
+        try store.recordApproval(id: keep.id, .thisMac("h"))
 
         #expect(store.project(id: keep.id)?.approvedCommandsHash == "h")
         #expect(try Data(contentsOf: url) == original)
@@ -542,14 +542,9 @@ struct ProjectSharingPickerTests {
         Project(name: name, rootPath: root, lastOpenedAt: opened.map(Date.init(timeIntervalSince1970:)), isShared: shared)
     }
 
-    @Test func cardsCarryTheSharedFlagAndTheMissingRootFromTheInjectedCheck() {
-        let shared = project("Alpha", shared: true)
-        let missing = project("Beta", root: "/Users/test/Gone")
-        let m = ProjectPickerModel(projects: [shared, missing], openProjectIDs: [], homeDirectory: home, missingRoots: ["/Users/test/Gone"])
-        let alpha = m.cards.first { $0.name == "Alpha" }
-        let beta = m.cards.first { $0.name == "Beta" }
-        #expect(alpha?.isShared == true && alpha?.rootIsMissing == false)
-        #expect(beta?.isShared == false && beta?.rootIsMissing == true)
+    @Test func cardsCarryTheSharedFlag() {
+        let m = ProjectPickerModel(projects: [project("Alpha", shared: true), project("Beta")], openProjectIDs: [], homeDirectory: home)
+        #expect(m.cards.map(\.name) == ["Alpha", "Beta"] && m.cards.map(\.isShared) == [true, false])
     }
 
     @Test func flippingTheSharedFlagOfTheSelectedCardKeepsSelectionAndPosition() throws {
@@ -572,7 +567,7 @@ struct ProjectSharingPickerTests {
         #expect(after.tiers.featured.map(\.id) == m.tiers.featured.map(\.id))
     }
 
-    @Test func theSheetLaysOutWithASharedCardAndAMissingRootCard() {
+    @Test func theSheetLaysOutWithSharedCards() {
         let projects = [
             project("Alpha", shared: true, opened: 5), project("Beta", root: "/Users/test/Gone", opened: 4),
             project("Gamma", opened: 3), project("Delta", root: "/Users/test/Gone", shared: true, opened: 2),
@@ -581,7 +576,7 @@ struct ProjectSharingPickerTests {
         let open: Set<UUID> = [projects[0].id]
         let view = ProjectPickerView(
             projects: { projects }, openProjectIDs: { open }, homeDirectory: home, flags: FeatureFlags(sharedProjectImages: false),
-            folders: LocalFolders(), onAction: { _ in }, onSetShared: { _, _ in }, onCancel: {})
+            onAction: { _ in }, onSetShared: { _, _ in }, onCancel: {})
         let host = NSHostingView(rootView: view)
         host.frame = NSRect(x: 0, y: 0, width: 860, height: 600)
         host.layoutSubtreeIfNeeded()

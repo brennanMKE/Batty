@@ -308,9 +308,9 @@ extension AppStateStore {
                     return
                 }
                 // A server that lets this Mac start nothing doesn't name the commands, and refuses the start.
-                if mayEndProjects(on: pending.key.pin), !approval.isSaved(in: project, pin: pending.key.pin, runFolder: run.snapshot.folder) {
+                if mayEndProjects(on: pending.key.pin), !approval.isSaved(in: project, pin: pending.key.pin, runFolder: run.snapshot.folder, home: remoteServerHomes.home(pin: pending.key.pin)) {
                     let ranWithoutCommands = approval.isEmpty && project.opensRemotely && project.remote?.serverKeyHash == pending.key.pin
-                        && project.remote?.rootPath == run.snapshot.folder
+                        && RunCommandApproval.isSameFolder(project.remote?.rootPath, run.snapshot.folder, home: remoteServerHomes.home(pin: pending.key.pin))
                     if opening.fromCli || opening.withoutRunning {
                         guard !pending.isUnanswered else {
                             finish(id, with: .cancelled)
@@ -340,7 +340,8 @@ extension AppStateStore {
             } else if let answer, pending.asked?.runsTheSame(as: approval) == true, !answer || obstacle == nil {
                 runsCommands = answer
             } else if answer == nil, !pending.isUnanswered, obstacle == nil, !mayHaveRun, approval.isApproved(
-                in: projectStore.project(id: pending.key.projectID), pin: pending.key.pin, runFolder: run.snapshot.folder) {
+                in: savedProject(pending.key, on: pending.server), pin: pending.key.pin, runFolder: run.snapshot.folder,
+                home: remoteServerHomes.home(pin: pending.key.pin)) {
                 runsCommands = true
             } else {
                 ask(id, about: run, approval, obstacle: obstacle, mayHaveRun: mayHaveRun)
@@ -649,9 +650,7 @@ extension AppStateStore {
         unclearStartsAgain[id] = run.runID
     }
 
-    /// Nil when the saved Project opens on that server anyway.
-    private func placeToOpen(_ project: Project, _ pending: PendingStartAgain) -> ProjectRemote? {
-        guard !project.opensRemotely || project.remote?.serverKeyHash != pending.key.pin else { return nil }
+    private func placeToOpen(_ project: Project, _ pending: PendingStartAgain) -> ProjectRemote {
         let session = pending.sessionID.flatMap { session(id: $0) }
         return session?.remoteOverride ?? attachPlace(of: project, on: pending.server, folder: session?.runPlace?.folder)
     }

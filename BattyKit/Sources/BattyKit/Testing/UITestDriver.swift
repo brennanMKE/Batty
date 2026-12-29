@@ -322,7 +322,7 @@ public enum UITestDriver {
         case .seedProject(let json):
             let projectStore = store.projectStore
             do {
-                let project = try ProjectsFile.decoder.decode(Project.self, from: Data(json.utf8))
+                let project = try ProjectsFile.decoder().decode(Project.self, from: Data(json.utf8))
                 try projectStore.upsert(project)
                 logger.info("ui-test: seedProject id=\(project.id, privacy: .public)")
             } catch {

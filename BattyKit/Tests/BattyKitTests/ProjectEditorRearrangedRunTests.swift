@@ -36,7 +36,7 @@ struct ProjectEditorRearrangedRunTests {
             var project = try #require(f.store.projectStore.project(id: f.project.id))
             project.runStartupCommandsOnOpen = runsCommands
             try f.store.projectStore.upsert(project)
-            start = ProjectRunStart(definition: try ProjectRunDefinition.make(project), layout: project.layout)
+            start = ProjectRunStart(definition: try ProjectRunDefinition.make(project.opening(on: f.remote)), layout: project.layout)
             slots = start.definition.project.tabs.map(\.id)
         }
 
@@ -57,7 +57,7 @@ struct ProjectEditorRearrangedRunTests {
                              description: names[tab.id] ?? tab.title)
             } + extra.map { TerminalInfo(id: "t-\($0)", title: "zsh", workingDirectory: folder, createdAt: .distantPast, columns: 80, rows: 24, description: $0) }
             guard case .opened(let session, _) = try store.attachSession(
-                id: id, unsaved: unsaved, pin: "aa11", run: run, terminals: infos, folders: [f.localRoot.path: .missing]) else { throw CancellationError() }
+                id: id, unsaved: unsaved, pin: "aa11", run: run, terminals: infos, folders: [f.localRoot.path: .missing], onServer: f.remote) else { throw CancellationError() }
             return session
         }
 

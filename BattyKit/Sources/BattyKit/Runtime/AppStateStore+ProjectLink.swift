@@ -28,14 +28,16 @@ extension AppStateStore {
         }
         let resolution = project.tabImages.isEmpty ? (project: project, cachedDigests: Set<String>()) : resolveTabImages(of: project)
         window.applyProjectIdentity(project, to: session)
+        // The Session stays on its host.
+        let host = hostOfTerminals(session) ?? session.remoteHome?.server
         // All described the Project the Session came from, if any.
-        session.remoteOverride = nil
+        session.remoteOverride = host.map { ProjectServerChoice.remote(for: project, on: $0) }
         session.landedHere = nil
         session.projectBase = nil
         session.forgetRun()
         session.remoteHome = nil
         refreshRemoteHomes()
-        if project.opensRemotely, featureFlags.remoteTerminals { startFollowingRemoteServers() }
+        if host != nil, featureFlags.remoteTerminals { startFollowingRemoteServers() }
         seedProjectBackground(project, on: session)
         recordStartupCommands(of: session, source: source, saved: project)
         let waiting = applyLinkedSlotBackgrounds(resolution.project, source: source, to: session)
@@ -51,6 +53,13 @@ extension AppStateStore {
         if waiting { requestTabImages(for: resolution.project, touching: resolution.cachedDigests) }
         reconcileSharedImage(of: project)
         return session
+    }
+
+    /// The one server that all of `session`'s terminals are on.
+    func hostOfTerminals(_ session: SessionRuntime) -> RemoteServerRef? {
+        let servers = SessionTerminalHome.terminalTabs(of: session.tree).map { $0.remote?.server }
+        guard let first = servers.first ?? nil, servers.allSatisfy({ $0?.pin == first.pin }) else { return nil }
+        return first
     }
 
     /// The live terminal Pane and Tabs behind each saved slot, or nil when the

@@ -15,7 +15,7 @@ struct ProjectBackgroundModelTests {
     private func decoded(_ project: Project, background: Any) throws -> Project {
         var object = try #require(try JSONSerialization.jsonObject(with: ProjectsFile.encoder.encode(project)) as? [String: Any])
         object["background"] = background
-        return try ProjectsFile.decoder.decode(Project.self, from: JSONSerialization.data(withJSONObject: object))
+        return try ProjectsFile.decoder().decode(Project.self, from: JSONSerialization.data(withJSONObject: object))
     }
 
     private func settings(_ object: [String: Any]) throws -> TerminalBackgroundSettings {
@@ -68,7 +68,7 @@ struct ProjectBackgroundModelTests {
 
     @Test func absentBackgroundDecodesAsFollow() throws {
         let data = try ProjectsFile.encoder.encode(project())
-        #expect(try ProjectsFile.decoder.decode(Project.self, from: data).background == nil)
+        #expect(try ProjectsFile.decoder().decode(Project.self, from: data).background == nil)
     }
 
     @Test func projectWithNoBackgroundEncodesByteIdentically() throws {
@@ -83,12 +83,12 @@ struct ProjectBackgroundModelTests {
         let stripped = try JSONSerialization.data(withJSONObject: object, options: [.prettyPrinted, .sortedKeys])
         let original = try JSONSerialization.data(withJSONObject: JSONSerialization.jsonObject(with: data), options: [.prettyPrinted, .sortedKeys])
         #expect(stripped == original, "the key is the only difference")
-        #expect(try ProjectsFile.encoder.encode(ProjectsFile.decoder.decode(Project.self, from: data)) == data)
+        #expect(try ProjectsFile.encoder.encode(ProjectsFile.decoder().decode(Project.self, from: data)) == data)
     }
 
     @Test func fullBackgroundSurvivesEncodeAndDecode() throws {
         let data = try ProjectsFile.encoder.encode(project(background: full))
-        #expect(try ProjectsFile.decoder.decode(Project.self, from: data).background == full)
+        #expect(try ProjectsFile.decoder().decode(Project.self, from: data).background == full)
     }
 
     @Test(arguments: [0, 1, 2])
@@ -182,15 +182,15 @@ struct ProjectBackgroundModelTests {
         let data = try ProjectsFile.encoder.encode(plain)
         let text = String(decoding: data, as: UTF8.self)
         #expect(!text.contains("background"))
-        #expect(try ProjectsFile.encoder.encode(ProjectsFile.decoder.decode(Project.self, from: data)) == data)
+        #expect(try ProjectsFile.encoder.encode(ProjectsFile.decoder().decode(Project.self, from: data)) == data)
         let legacy = Data(#"{"title":"A","workingDirectory":".","startupCommand":"make"}"#.utf8)
-        let tab = try ProjectsFile.decoder.decode(ProjectTab.self, from: legacy)
+        let tab = try ProjectsFile.decoder().decode(ProjectTab.self, from: legacy)
         #expect(tab == ProjectTab(title: "A", startupCommand: "make"))
     }
 
     @Test func tabBackgroundSurvivesEncodeAndDecode() throws {
         let data = try ProjectsFile.encoder.encode(tabbed([ProjectTab(background: full), ProjectTab()]))
-        let loaded = try ProjectsFile.decoder.decode(Project.self, from: data)
+        let loaded = try ProjectsFile.decoder().decode(Project.self, from: data)
         #expect(loaded.layout.panes[0].tabs.map(\.background) == [full, nil])
     }
 
@@ -206,7 +206,7 @@ struct ProjectBackgroundModelTests {
         root["pane"] = pane
         layout["root"] = root
         object["layout"] = layout
-        let loaded = try ProjectsFile.decoder.decode(Project.self, from: JSONSerialization.data(withJSONObject: object))
+        let loaded = try ProjectsFile.decoder().decode(Project.self, from: JSONSerialization.data(withJSONObject: object))
         #expect(loaded.id == value.id)
         #expect(loaded.layout.panes[0].tabs.map(\.title) == ["A", "B"])
         #expect(loaded.layout.panes[0].tabs.map(\.background) == [nil, full])

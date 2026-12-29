@@ -55,7 +55,7 @@ nonisolated enum MCPRemoteTools {
         "session focus": "Works as `pane_focus`.",
         "project create": "Always pass from-session. symbol/color for a named choice (green, hammer); symbol-name/color-hex for anything else, such as the folder's accent. Saved at once, only this server's Tabs.",
         "project edit": "Only the Project of this terminal's Session. Fields not given keep their values; from-session replaces the layout. Saved at once.",
-        "project list": "Only the Projects that open on this server.",
+        "project list": "Only the Projects that the user has opened on this server or saved from it.",
         "project open": "Only a Project of `project_list`. Its startup commands must be approved already; nothing asks the user.",
         "server start": "In a Pane beside this terminal, on this server; closing it ends the server. The user sees its page only with `open`. A port in use is refused.",
         "server serve": "In a Pane beside this terminal, on this server. The user sees the page only with `open`. The same folder reuses its server.",
@@ -100,9 +100,9 @@ nonisolated enum MCPRemoteTools {
             "pane": "Beside this Pane, which this terminal opened, instead of this terminal's.",
         ],
         "project create": [
-            "remote": "This server's name.",
-            "remote-root": "The Project's folder on this server: ~/… or absolute. From a Session all on it, defaults to its folder.",
-            "opens-on": "Open its terminals on this server; the default from a Session all on it.",
+            "remote": "Ignored.",
+            "remote-root": "The Project's folder: ~/… or absolute. Defaults to the one the Tabs share.",
+            "opens-on": "Ignored.",
         ],
     ]
 

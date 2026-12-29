@@ -50,22 +50,35 @@ nonisolated struct RunCommandApproval: Sendable, Equatable {
     }
 
     /// Whether the user approved all of it already, with “Don't ask again”: each command is one of
-    /// the saved Project's in the same folder, and that Project opens in `runFolder` on that server.
-    /// A folder that the server doesn't name wasn't approved.
+    /// the saved Project's in the same folder, and `project`, as it opens on that server, does so in
+    /// `runFolder`. A folder that the server doesn't name wasn't approved.
     @MainActor
-    func isApproved(in project: Project?, pin: String, runFolder: String) -> Bool {
-        guard let project, project.opensRemotely, let remote = project.remote, remote.serverKeyHash == pin, remote.rootPath == runFolder,
+    func isApproved(in project: Project?, pin: String, runFolder: String, home: String? = nil) -> Bool {
+        guard let project, project.opensRemotely, let remote = project.remote, remote.serverKeyHash == pin,
+              Self.isSameFolder(remote.rootPath, runFolder, home: home),
               ProjectStartupTrust.decide(project) == .runWithoutPrompt else { return false }
         let approved = Self.commands(of: project, in: runFolder)
         return entries.allSatisfy { entry in approved.contains { $0.command == entry.command && $0.folder == entry.folder } }
     }
 
-    /// Whether these are the commands that the saved Project would start with, and it opens in
-    /// `runFolder` on that server: each as often and in the same folder. Where they are in the layout doesn't matter.
+    /// Whether a Project's folder on a server is the one a run was started in, which can be written out
+    /// there. Without the server's `home` only the same text is.
+    @MainActor
+    static func isSameFolder(_ folder: String?, _ runFolder: String, home: String?) -> Bool {
+        guard let folder else { return false }
+        if folder == runFolder { return true }
+        guard let home, home.hasPrefix("/") else { return false }
+        let (one, other) = (SessionTerminalHome.expanding(folder, home: home), SessionTerminalHome.expanding(runFolder, home: home))
+        return Project.standardizedRoot(one) == Project.standardizedRoot(other)
+    }
+
+    /// Whether these are the commands that `project`, as it opens on that server, would start with, and
+    /// it does so in `runFolder`: each as often and in the same folder. Where they are in the layout doesn't matter.
     /// A folder that the server doesn't name can't tell a change.
     @MainActor
-    func isSaved(in project: Project, pin: String, runFolder: String) -> Bool {
-        guard project.opensRemotely, let remote = project.remote, remote.serverKeyHash == pin, remote.rootPath == runFolder else { return false }
+    func isSaved(in project: Project, pin: String, runFolder: String, home: String? = nil) -> Bool {
+        guard project.opensRemotely, let remote = project.remote, remote.serverKeyHash == pin,
+              Self.isSameFolder(remote.rootPath, runFolder, home: home) else { return false }
         var saved = project.runStartupCommandsOnOpen ? Self.commands(of: project, in: runFolder) : []
         // Those with a folder first, so that one without it doesn't take their place.
         for entry in entries.filter({ $0.folder != nil }) + entries.filter({ $0.folder == nil }) {

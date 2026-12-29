@@ -112,7 +112,7 @@ patching a row, so they stay checkable against source at a glance.
 | `newTab` | New Tab | `Cmd-T` | `pane.addTab(inheritingCWDFrom: pane.activeTab)` |
 | `newRemoteTerminal` | New Remote Terminal… | `Cmd-Option-T` | `store.presentNewRemoteTerminal(paneID: nil, in: window)`; New Tab while the gate is closed |
 | `createRemoteTerminal` | New Remote Terminal | `Cmd-Ctrl-T` | `store.createRemoteTerminal(in: window)`: a remote Tab at once, by the folder rule; not consumed while the gate is closed |
-| `newLocalTab` | New Local Tab | `none` | `store.newLocalTab(in: window)`: a Tab on this Mac in a Session whose Project opens on a server; no default chord, gated like the remote actions |
+| `newLocalTab` | New Local Tab | `none` | `store.newLocalTab(in: window)`: a Tab on this Mac in a Session on a server; no default chord, gated like the remote actions |
 | `closeTab` | Close Tab | `Cmd-W` | `window.requestCloseFocusedTab()`: asks first when a program runs; on a remote Tab whose terminal is the user's alone (`RemoteCloseRule`) it ends the terminal, else it only disconnects. A held key counts once, as for Disconnect (#1331) |
 | `previousTab` | Show Previous Tab | `Cmd-Shift-[` | `pane.selectPreviousTab()` |
 | `nextTab` | Show Next Tab | `Cmd-Shift-]` | `pane.selectNextTab()` |

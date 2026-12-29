@@ -17,7 +17,7 @@ struct RunCommandApprovalTests {
     /// Saved with "make serve" in `web`, and approved.
     private static func project(_ command: String = "make serve", folder: String = "~/Developer/site") -> Project {
         var project = Fixtures.project(tabs: [ProjectTab(title: "Server", workingDirectory: "web", startupCommand: command), ProjectTab(title: "Tests", startupCommand: "swift test")], folder: folder)
-        project.approvedCommandsHash = project.startupCommandsHash
+        project.hosts["pin"] = ProjectHostUse(approvedHash: project.startupCommandsHash)
         return project
     }
 
@@ -31,7 +31,7 @@ struct RunCommandApprovalTests {
         // Typed as Batty would: without the empty lines.
         #expect(isApproved(Self.project("make serve\n\n")))
         var project = Self.project()
-        project.approvedCommandsHash = nil
+        project.hosts["pin"]?.approvedHash = nil
         #expect(!isApproved(project))
         project = Self.project()
         project.runStartupCommandsOnOpen = false
@@ -62,7 +62,7 @@ struct RunCommandApprovalTests {
         #expect(isSaved(ran) && isSaved(ran.reversed()) && isSaved(ran, Self.project("\nmake serve\n")))
         // Approved or not says nothing about a change.
         var project = Self.project()
-        project.approvedCommandsHash = nil
+        project.hosts["pin"]?.approvedHash = nil
         #expect(isSaved(ran, project))
         #expect(!isSaved(ran, pin: "other") && !isSaved(ran, runFolder: "~/Developer/copy") && !isSaved(ran, Self.project("make other")))
         #expect(!isSaved([ran[0]]) && !isSaved([]) && !isSaved(ran + [ran[0]]), "one less, none, and one more")

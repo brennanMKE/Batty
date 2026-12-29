@@ -31,7 +31,7 @@ struct ProjectThemeSyncTests {
 
     @Test func recordCarriesTheTheme() throws {
         let record = shared(theme: ThemePair(dark: "Nord", light: nil)).syncRecord(home: home)
-        let decoded = try ProjectsFile.decoder.decode(ProjectSyncRecord.self, from: ProjectsFile.encoder.encode(record))
+        let decoded = try ProjectsFile.decoder().decode(ProjectSyncRecord.self, from: ProjectsFile.encoder.encode(record))
         #expect(decoded.theme == ThemePair(dark: "Nord", light: nil))
     }
 
@@ -41,14 +41,14 @@ struct ProjectThemeSyncTests {
 
     @Test func recordWithoutThemeKeyDecodes() throws {
         let record = shared(theme: nil).syncRecord(home: home)
-        #expect(try ProjectsFile.decoder.decode(ProjectSyncRecord.self, from: ProjectsFile.encoder.encode(record)) == record)
+        #expect(try ProjectsFile.decoder().decode(ProjectSyncRecord.self, from: ProjectsFile.encoder.encode(record)) == record)
     }
 
     @Test func wrongTypeThemeInARecordStillDecodesTheRecord() throws {
         let record = shared(theme: nil).syncRecord(home: home)
         var object = try encodedObject(record)
         object["theme"] = 7
-        let decoded = try ProjectsFile.decoder.decode(ProjectSyncRecord.self, from: JSONSerialization.data(withJSONObject: object))
+        let decoded = try ProjectsFile.decoder().decode(ProjectSyncRecord.self, from: JSONSerialization.data(withJSONObject: object))
         #expect(decoded.theme == nil)
         #expect(decoded.id == record.id)
     }

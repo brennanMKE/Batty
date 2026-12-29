@@ -117,7 +117,7 @@ struct ProjectStartAgainTests {
         @discardableResult
         func open(_ mode: AppStateStore.ProjectOpenMode = .focusExistingOrOpen, fromCli: Bool = false, withoutRunning: Bool = false) async -> UUID? {
             store.projectRunClock = PollClock()
-            let id = store.requestOpenProject(id: w.id, mode: mode, fromCli: fromCli, withoutRunning: withoutRunning) { [weak self] in self?.opens.append($0) }
+            let id = store.requestOpenProject(id: w.id, mode: mode, onServer: try? w.first.place(), fromCli: fromCli, withoutRunning: withoutRunning) { [weak self] in self?.opens.append($0) }
             await settle()
             return id
         }
@@ -928,7 +928,7 @@ struct ProjectStartAgainTests {
                 switch change {
                 case .command: changed[0].startupCommand = "make other"
                 case .commandFolder: changed[0].workingDirectory = "usr"
-                case .folder: project.remote?.rootPath = "/usr"
+                case .folder: project.rootPath = "/usr"
                 case .added: changed.append(ProjectTab(title: "New", startupCommand: "make serve"))
                 case .off: project.runStartupCommandsOnOpen = false
                 }
@@ -1052,18 +1052,19 @@ struct ProjectStartAgainTests {
         }
     }
 
-    /// The Project gets another server, or opens on this Mac, while the question about its commands is
-    /// up. The answer was for the server that it had.
-    @Test(arguments: [true, false]) func aProjectThatMovedMeanwhileIsAskedAbout(isOnAnotherServer: Bool) async throws {
+    /// The Project gets another folder while the question about its commands is up. The answer is for
+    /// what it asked about, in the folder it named; the next open asks about the new one.
+    @Test func anAnswerIsForTheFolderThatWasAskedAbout() async throws {
         try await withOpen { f, session in
             try await f.restartServer()
             await f.open()
-            try f.w.first.change { project in
-                if isOnAnotherServer { project.remote?.serverKeyHash = "other" } else { project.opensOn = .thisMac }
-            }
+            try f.w.first.change { $0.rootPath = "/usr" }
             try await f.confirm()
-            #expect(f.starts.isEmpty && f.typed.isEmpty && f.questions.isEmpty)
-            #expect(f.changes.first?.title == "\u{201C}Batty\u{201D} was changed since it started on cameron.")
+            #expect(f.starts.count == 1 && f.changes.isEmpty && f.questions.isEmpty)
+            #expect(try await f.run().snapshot.folder == "/")
+            try await f.restartServer()
+            await f.open()
+            #expect(f.starts.count == 1 && f.changes.first?.title == "\u{201C}Batty\u{201D} was changed since it started on cameron.")
         }
     }
 
@@ -1322,7 +1323,7 @@ struct ProjectStartAgainTests {
 
     /// It was started anew, with other places: here after it ended, or on another Mac.
     private func startAnewElsewhere(_ f: Fixture) async throws {
-        let mac = try f.harness.otherMac(), project = try f.w.first.stored()
+        let mac = try f.harness.otherMac(), project = try f.w.first.opening()
         let opener = ProjectRunOpener(projectID: f.w.id, server: RemoteServerRef(pin: f.w.pin, name: "cameron"), calls: RunCallProxy { await mac.call($0) }, clock: PollClock()) { _ in }
         _ = await opener.look()
         guard case .running = await opener.start(try ProjectRunDefinition.make(project), of: project) else { throw CancellationError() }

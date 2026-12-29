@@ -27,7 +27,6 @@ struct ProjectPickerView: View {
     let onSignIn: (_ pin: String) -> Void
 
     @State private var base: ProjectPickerModel
-    @State private var roots: ProjectPickerRoots
     @FocusState private var filterFocused: Bool
 
     /// `projects` and `openProjectIDs` are read on every render, so the cards
@@ -37,9 +36,6 @@ struct ProjectPickerView: View {
         openProjectIDs: @escaping () -> Set<UUID>,
         homeDirectory: String = NSHomeDirectory(),
         flags: FeatureFlags,
-        folders: LocalFolders,
-        remoteServers: [RemoteServerRef]? = nil,
-        localServerKeyHashes: Set<String> = [],
         offersOnServer: Bool = false,
         onServerMode: Bool = false,
         onAction: @escaping (ProjectPickerAction) -> Void,
@@ -53,10 +49,8 @@ struct ProjectPickerView: View {
     ) {
         let base = ProjectPickerModel(
             projects: projects(), openProjectIDs: openProjectIDs(), homeDirectory: homeDirectory, flags: flags,
-            remoteServers: remoteServers, localServerKeyHashes: localServerKeyHashes,
             offersOnServer: offersOnServer, onServerMode: onServerMode, servers: servers())
         _base = State(initialValue: base)
-        _roots = State(initialValue: ProjectPickerRoots(base.rootsOnThisMac, folders: folders))
         self.projects = projects
         self.openProjectIDs = openProjectIDs
         self.onAction = onAction
@@ -70,7 +64,7 @@ struct ProjectPickerView: View {
     }
 
     private var model: ProjectPickerModel {
-        get { base.refreshed(projects: projects(), openProjectIDs: openProjectIDs(), syncError: syncError(), unreadableFilePath: unreadableFilePath(), missingRoots: roots.missing, servers: servers()) }
+        get { base.refreshed(projects: projects(), openProjectIDs: openProjectIDs(), syncError: syncError(), unreadableFilePath: unreadableFilePath(), servers: servers()) }
         nonmutating set { base = newValue }
     }
 
@@ -121,7 +115,6 @@ struct ProjectPickerView: View {
         .onAppear {
             filterFocused = true
         }
-        .task(id: current.rootsOnThisMac) { await roots.ask(for: current.rootsOnThisMac) }
         .task { await refreshServers() }
         // A server's answer, a change to the Projects, or the user moves it, never
         // the layout. What the user selects is settled already.
@@ -612,35 +605,12 @@ private struct ProjectPickerCardView: View {
         sharedToggle.hidden().accessibilityHidden(true)
     }
 
-    @ViewBuilder
     private var pathLabel: some View {
-        if let server = card.opensOnServer {
-            Label(
-                card.isNotRunning
-                    ? String(localized: "Opens on \(server) \u{00B7} not running", comment: "Open Project picker: caption on a card whose Project opens on a server where others run and this one doesn't; the argument is the server's name")
-                    : card.serverIsPaired
-                    ? String(localized: "Opens on \(server)", comment: "Open Project picker: caption on a card whose Project opens on a Belfry server; the argument is its name")
-                    : String(localized: "Opens on \(server) \u{00B7} not paired", comment: "Open Project picker: caption on a card whose Project opens on a server this Mac isn't paired with; the argument is its name"),
-                systemImage: "network")
-                .font(.caption)
-                .foregroundStyle(card.serverIsPaired ? Color.secondary : Color.orange)
-                .lineLimit(1)
-                .help(card.displayPath)
-                .accessibilityIdentifier("project-picker.opens-on.\(card.name)")
-        } else if card.rootIsMissing {
-            Label(String(localized: "Folder not found", comment: "Open Project picker: caption on a card whose root folder does not exist on this Mac"), systemImage: "exclamationmark.triangle")
-                .font(.caption)
-                .foregroundStyle(.orange)
-                .lineLimit(1)
-                .help(card.displayPath)
-                .accessibilityIdentifier("project-picker.missing-root.\(card.name)")
-        } else {
-            Text(card.displayPath)
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
-                .truncationMode(.middle)
-        }
+        Text(card.displayPath)
+            .font(.caption)
+            .foregroundStyle(.secondary)
+            .lineLimit(1)
+            .truncationMode(.middle)
     }
 
     private var sharedToggle: some View {

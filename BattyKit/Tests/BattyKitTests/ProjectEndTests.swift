@@ -216,7 +216,7 @@ struct ProjectEndTests {
     private func endFromPicker(_ f: Fixture) async throws {
         _ = await f.store.runningProjects.ask(f.key.pin).value
         let model = ProjectPickerModel(projects: f.store.projectStore.projects, openProjectIDs: f.store.openProjectIDs, homeDirectory: "/Users/test",
-                                       remoteServers: f.store.remoteServerDirectory.servers, servers: f.store.projectPickerServers())
+                                       servers: f.store.projectPickerServers())
         #expect(model.endAction(for: f.key) == .end(f.key))
         ProjectOpenPresenter.end(f.key, in: f.store, showProblem: { problem, _ in f.told.append(problem) })
         await f.finish(\.projectEndTask)
@@ -379,7 +379,7 @@ struct ProjectEndTests {
             await f.request(from: session)
             let first = try #require(f.questions.first)
             _ = await f.harness.call(.runEnd(f.harness.target, projectID: f.projectID, membersRevision: first.summary.revision))
-            let project = try f.w.stored(), harness = f.harness
+            let project = try f.w.opening(), harness = f.harness
             let opener = ProjectRunOpener(projectID: project.id, server: RemoteServerRef(pin: f.key.pin, name: "cameron"), calls: RunCallProxy { await harness.call($0) }, clock: PollClock()) { _ in }
             _ = await opener.look()
             guard case .running(let again) = await opener.start(try ProjectRunDefinition.make(project), of: project) else { throw CancellationError() }
@@ -398,7 +398,7 @@ struct ProjectEndTests {
     @Test(arguments: [true, false]) func aProjectStartedAgainAfterTheLastReadIsNotEnded(isKnown: Bool) async throws {
         try await withOpen { f, session in
             await f.request(from: session)
-            let first = try #require(f.questions.first), project = try f.w.stored(), harness = f.harness
+            let first = try #require(f.questions.first), project = try f.w.opening(), harness = f.harness
             f.hook.body = { call in
                 guard call.kind == "runEnd", f.ends == 1 else { return nil }
                 _ = await harness.call(.runEnd(harness.target, projectID: f.projectID, membersRevision: first.summary.revision))
@@ -492,7 +492,7 @@ struct ProjectEndTests {
     @Test func anotherProjectIsUntouched() async throws {
         try await withOpen { f, session in
             let harness = f.harness
-            var site = try f.w.stored()
+            var site = try f.w.opening()
             site.id = UUID()
             let opener = ProjectRunOpener(projectID: site.id, server: RemoteServerRef(pin: f.key.pin, name: "cameron"), calls: RunCallProxy { await harness.call($0) }, clock: PollClock()) { _ in }
             _ = await opener.look()
@@ -546,7 +546,7 @@ struct ProjectEndTests {
             f.store.cancelProjectEnd(id: try #require(f.store.pendingProjectEnds.keys.first))
             #expect(again?.title == "cameron is still ending this Project." && f.store.pendingProjectEnds.count == 1)
             var opened: ProjectOpenOutcome?
-            f.store.requestOpenProject(id: f.w.id, completion: { opened = $0 })
+            f.store.requestOpenProject(id: f.w.id, onServer: f.w.remote, completion: { opened = $0 })
             await awaitTerminalStatePublish(maxTurns: 400) { f.store.projectRunTurns.waitingCount == 1 }
             #expect(opened == nil && f.w.starts == 1)
             f.harness.provider.finishExits()
@@ -828,7 +828,7 @@ struct ProjectEndTests {
             let first = try await terminate(f).get()
             #expect(first.state == .running)
             // Another Mac ends it and starts it again.
-            let run = try await f.run(), project = try f.w.stored(), harness = f.harness
+            let run = try await f.run(), project = try f.w.opening(), harness = f.harness
             _ = await harness.call(.runEnd(harness.target, projectID: f.projectID, membersRevision: run.membersRevision))
             let opener = ProjectRunOpener(projectID: project.id, server: RemoteServerRef(pin: f.key.pin, name: "cameron"), calls: RunCallProxy { await harness.call($0) }, clock: PollClock()) { _ in }
             _ = await opener.look()

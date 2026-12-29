@@ -54,12 +54,13 @@ extension AppStateStore {
         case .turnedOff: .declined
         case .nameTaken: .failed("a Project with that name exists; nothing was saved")
         case .unclearFolder:
-            .failed("the folder of this Session on \(server.name) isn't known, so nothing was saved; give it with --remote and --remote-root, or ask the user to choose Projects > Save Session as Project\u{2026} in Batty")
+            .failed("the folder of this Session on \(server.name) isn't known, so nothing was saved; give it with --remote-root, or ask the user to choose Projects > Save Session as Project\u{2026} in Batty")
         case .tabsElsewhere:
             .failed("this Session also has Tabs that aren't on \(server.name), so its layout wasn't saved and nothing was changed; ask the user to update the Project in Batty's Projects menu")
         case .layoutLoss:
             .failed("Panes, Tabs or startup commands that the Project has would be lost, so nothing was saved; ask the user to update the Project in Batty's Projects menu")
-        case .opensElsewhere: .failed("this Project doesn't open on \(server.name); ask the user to change that in Batty")
+        case .opensElsewhere: .failed("the user hasn't opened this Project on \(server.name), so nothing was saved; ask them to update it in Batty's Projects menu")
+        case .folderIsFixed: .failed("--remote-root: only the user changes the folder of a saved Project, in Batty; nothing was saved")
         case .changedMeanwhile: .failed("the Project was changed meanwhile, so nothing was saved")
         case .controlLost: .failed("Batty stopped controlling this terminal meanwhile, so nothing was saved")
         case .other: .failed("the Project couldn't be saved; nothing was changed")
@@ -83,7 +84,7 @@ extension AppStateStore {
             wanted.request.imageOpacityPercent = TerminalBackgroundSettings.percent(TerminalBackgroundSettings.cliFirstImageOpacity)
         }
         return .perform(saving(wanted, picture, callerFolder: callerFolder, askedFrom: location) { written, picture in
-            Self.answer(wanted.adding(Self.leftOutWarnings(written, server: server)), picture, saved: written.saved, created: true, changed: true)
+            Self.answer(wanted.adding(Self.leftOutWarnings(written, server: server) + Self.placeWarnings(fields)), picture, saved: written.saved, created: true, changed: true)
         })
     }
 
@@ -100,9 +101,13 @@ extension AppStateStore {
         }
         if written.tabsOutsideFolder > 0 {
             let tabs = written.tabsOutsideFolder == 1 ? "1 Tab has a folder that isn't in the Project's by its path, so it opens" : "\(written.tabsOutsideFolder) Tabs have folders that aren't in the Project's by their paths, so they open"
-            warnings.append("\(tabs) in the Project's folder; --remote with --remote-root chooses another one")
+            warnings.append("\(tabs) in the Project's folder; --remote-root chooses another one")
         }
         return warnings
+    }
+
+    private static func placeWarnings(_ fields: ChannelProjectFields) -> [String] {
+        fields.server != nil || fields.opensOnServer ? ["a Project doesn't store where it opens, so --remote and --opens-on save nothing"] : []
     }
 
     // MARK: - Edit
@@ -121,11 +126,15 @@ extension AppStateStore {
         case .found(let found): picture = found
         case .refused(let refusal): return refusal
         }
+        if fields.serverFolder != nil, case .failed(let why) = Self.programOutcome(of: ProjectWriteFailure(.folderIsFixed), server: server) {
+            return .failed(why ?? "")
+        }
         var wanted = wanted(fields, server: server)
+        wanted.warnings += Self.placeWarnings(fields)
         if edit.fromSession { wanted.request.layout = .fromSession(location.session.id) }
         // The writer looks again. This saves a download for nothing.
-        if wanted.request.hasRemoteFields || edit.fromSession,
-           !ProgramProjectWrite(server: server, askingTabID: location.tab.id, refusal: { nil }).isHome(of: stored),
+        if edit.fromSession,
+           !ProgramProjectWrite(server: server, askingTabID: location.tab.id, refusal: { nil }).isHome(of: stored, session: location.session),
            case .failed(let why) = Self.programOutcome(of: ProjectWriteFailure(.opensElsewhere), server: server) {
             return .failed(why ?? "")
         }
@@ -134,9 +143,8 @@ extension AppStateStore {
         let newPicture = picture.flatMap { $0.digest != nil && $0.digest == Self.digest(of: stored) ? nil : $0 }
         // Stands in for the copy, which is made later.
         let standIn = newPicture.map { backgroundImages.hosted.imageDirectory.appendingPathComponent($0.digest ?? "new").path }
-        guard var planned = try? ProjectWriteBuilder.apply(
+        guard let planned = try? ProjectWriteBuilder.apply(
             wanted.request, to: stored, imagePath: wanted.removesPicture ? .some(nil) : standIn.map { .some($0) }) else { return .invalid("opacity") }
-        planned = Self.placed(planned, by: wanted.request, server: server)
         // `changed` false would tell a server what `session.info` withholds from it.
         let asksWithheld = (fields.name != nil || fields.color != nil || fields.symbol != nil)
             && !lookIsGiven([.name, .color, .symbol], of: location.session, to: server.pin)
@@ -221,8 +229,7 @@ extension AppStateStore {
             fields: fields,
             request: ProjectWriteRequest(
                 name: fields.name, imageOpacityPercent: fields.opacity, terminalOpacityPercent: fields.terminalOpacity,
-                remoteServer: fields.server, remoteRoot: fields.serverFolder,
-                opensOn: fields.opensOnServer ? ProjectOpensOnOption.remote.rawValue : nil, shared: fields.shared),
+                remoteRoot: fields.serverFolder, shared: fields.shared),
             server: server)
         switch fields.color {
         case nil: break
@@ -287,10 +294,8 @@ extension AppStateStore {
             answer.background = .init(set: picture.set, image: picture.image.title, opacity: TerminalBackgroundSettings.percent(background.imageOpacity))
         }
         if fields.terminalOpacity != nil { answer.terminalOpacity = saved.background.map { TerminalBackgroundSettings.percent($0.terminalOpacity) } }
-        if request.hasRemoteFields, let remote = saved.remote, remote.serverKeyHash == wanted.server.pin {
-            if fields.server != nil { answer.remote = wanted.server.name }
-            if fields.serverFolder != nil { answer.remoteRoot = ChannelText.clip(remote.rootPath, to: ChannelLimits.serverFolder) }
-            if fields.opensOnServer { answer.opensOn = (saved.opensOn == .remote ? ProjectOpensOnOption.remote : .thisMac).rawValue }
+        if fields.serverFolder != nil {
+            answer.remoteRoot = ChannelText.clip(ProjectServerChoice.remote(for: saved, on: wanted.server).rootPath, to: ChannelLimits.serverFolder)
         }
         if !warnings.isEmpty { answer.warnings = warnings }
         return try? ChannelJSON(encoding: answer)

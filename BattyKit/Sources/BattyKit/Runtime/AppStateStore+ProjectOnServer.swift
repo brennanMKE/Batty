@@ -24,16 +24,16 @@ extension AppStateStore {
         return RemoteTerminalsMenu.createServers(state.servers, denied: state.denied)
     }
 
-    /// Open on Server: opens Project `id` on the one server that can create,
+    /// Open on Remote: opens Project `id` on the one server that can create,
     /// or shows the selector in `window` (nil: the default target window)
-    /// when there are several. Call from user-event handlers.
+    /// when there are several, with the one it was opened on last preselected. Call from user-event handlers.
     @discardableResult
     func openProjectOnServer(id: UUID, in window: WindowRuntime? = nil) -> ProjectOnServerOutcome {
         guard remoteMenuState().isVisible else { return .gateClosed }
         guard let project = projectStore.project(id: id) else { return .unavailable }
         let choice = ProjectServerChoice.choose(
             creatable: projectOnServerServers(),
-            projectPin: project.remote?.serverKeyHash,
+            projectPin: project.lastHostPin,
             defaultPin: RemoteCreateMemory.defaultServerPin(preferences),
             lastUsedPin: RemoteCreateMemory.lastServerPin(preferences)
         )
@@ -50,7 +50,7 @@ extension AppStateStore {
         }
     }
 
-    /// Opens Project `id` on `server` this one time, signing in first when
+    /// Opens Project `id` on `server`, signing in first when
     /// the server needs it. The saved Project is not changed.
     @discardableResult
     func openProjectOnServer(id: UUID, server: RemoteServerRef) -> ProjectOnServerOutcome {

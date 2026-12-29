@@ -14,14 +14,13 @@ struct SessionProjectBase: Equatable {
     /// `project` for the terminal layout file. Encoded here, once, and not at
     /// each write of that file.
     let text: String
+    /// The server that Batty 1.6.10 or older opened the Session on, because the
+    /// Project was set to it then. Nil for any other base.
+    let formerRemote: ProjectRemote?
 
     /// Nil when `project` can't be encoded; the Session then has no base.
     init?(_ project: Project) {
-        var project = project
-        // Approvals and use are never compared.
-        project.approvedCommandsHash = nil
-        project.approvedHereHash = nil
-        project.lastOpenedAt = nil
+        let project = Self.withoutUse(project)
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys]
         do {
@@ -31,6 +30,16 @@ struct SessionProjectBase: Equatable {
             return nil
         }
         self.project = project
+        formerRemote = nil
+    }
+
+    /// Approvals and use are never compared, and no host is part of a Project.
+    private static func withoutUse(_ project: Project) -> Project {
+        var project = project.withoutRemote
+        project.approvedCommandsHash = nil
+        project.hosts = [:]
+        project.lastOpenedAt = nil
+        return project
     }
 
     /// Nil for damaged text, which costs only the comparison.
@@ -39,8 +48,15 @@ struct SessionProjectBase: Equatable {
             logger.error("a restored Session's Project can't be read; an Update asks when something would go")
             return nil
         }
-        self.project = project
+        self.project = Self.withoutUse(project)
         self.text = text
+        let place = try? JSONDecoder().decode(FormerPlace.self, from: Data(text.utf8))
+        formerRemote = place?.opensOn == ProjectOpensOn.remote.rawValue ? place?.remote : nil
+    }
+
+    private struct FormerPlace: Decodable {
+        let remote: ProjectRemote?
+        let opensOn: String?
     }
 }
 

@@ -517,8 +517,9 @@ public enum ProjectSharedImage: Codable, Sendable, Hashable {
     }
 }
 
-/// Where a Project's terminals run when it opens remotely: a paired Belfry
-/// server and a folder on it. Definition, so it syncs with a Shared Project.
+/// Where a Project's terminals run in one open on a host: a paired Belfry
+/// server and the folder on it. Batty 1.6.10 and older stored one with the
+/// Project, so it can still be read.
 public struct ProjectRemote: Codable, Sendable, Hashable {
     /// The server's hex key pin, the same value as `RemoteServerRef.pin`.
     public var serverKeyHash: String
@@ -599,8 +600,9 @@ public struct Project: Codable, Sendable, Hashable, Identifiable {
     /// `syncRecord` publishes it instead of `name`. `ProjectStore` and the
     /// merge keep it; no editor needs to.
     public var sharedName: String?
-    /// The folder on this Mac, absolute and lexically standardized, or `""`
-    /// when the Project has none, as one that opens on a server need not.
+    /// The Project's one folder, absolute as on this Mac and lexically
+    /// standardized. It need not exist here. `""` when there is none, which
+    /// only an older Batty could save.
     /// A relative value is rejected at decode and resolves no paths. Only
     /// `storedRootPath` may be written to a file or a sync record.
     public var rootPath: String
@@ -621,13 +623,12 @@ public struct Project: Codable, Sendable, Hashable, Identifiable {
     public var customSymbolName: String?
     public var layout: ProjectLayout
     public var runStartupCommandsOnOpen: Bool
-    /// The approval of the startup commands where the Project says it opens:
-    /// on its server, or on this Mac for one that opens here.
+    /// The approval of the startup commands on this Mac. A host's is in `hosts`.
     public var approvedCommandsHash: String?
-    /// The approval for opening on this Mac in place of the Project's server
-    /// (`startupCommandsHash(here:)`). Device state like the other. Older
-    /// Batty versions ignore and, on their next save, drop it.
-    public var approvedHereHash: String?
+    /// The hosts the user has opened this Project on or saved it from, by the
+    /// server's hex key pin. Older Batty versions ignore and, on their next
+    /// save, drop it.
+    public var hosts: [String: ProjectHostUse]
     public var lastOpenedAt: Date?
     /// Marked to sync through iCloud. Absent in the file decodes to `false`,
     /// so every Project written before sharing existed is local.
@@ -651,9 +652,8 @@ public struct Project: Codable, Sendable, Hashable, Identifiable {
     public var notificationsMuted: Bool
     /// Whether the Sidebar lists the Session's Panes, restored at open.
     public var paneListExpanded: Bool
-    /// The server and folder this Project's terminals use when it opens
-    /// remotely. Definition; older Batty never sees it (see
-    /// `ICloudKeyValueProjectSyncBackend.Envelope`).
+    /// Set only on the copy for one open on a host (`opening(on:)`). Never
+    /// stored: a file or record that has one is read by `ProjectOnePath`.
     public var remote: ProjectRemote?
     /// `.remote` only with a `remote`; anything else is `.thisMac`.
     public var opensOn: ProjectOpensOn
@@ -667,7 +667,7 @@ public struct Project: Codable, Sendable, Hashable, Identifiable {
         layout: ProjectLayout = .preset(.singlePane),
         runStartupCommandsOnOpen: Bool = false,
         approvedCommandsHash: String? = nil,
-        approvedHereHash: String? = nil,
+        hosts: [String: ProjectHostUse] = [:],
         lastOpenedAt: Date? = nil,
         isShared: Bool = false,
         modifiedAt: Date? = nil,
@@ -695,7 +695,7 @@ public struct Project: Codable, Sendable, Hashable, Identifiable {
         self.layout = layout
         self.runStartupCommandsOnOpen = runStartupCommandsOnOpen
         self.approvedCommandsHash = approvedCommandsHash
-        self.approvedHereHash = approvedHereHash
+        self.hosts = hosts
         self.lastOpenedAt = lastOpenedAt
         self.isShared = isShared
         self.modifiedAt = modifiedAt
@@ -721,11 +721,9 @@ public struct Project: Codable, Sendable, Hashable, Identifiable {
     /// `rootPath` as files, iCloud and approvals hold it: never empty.
     public var storedRootPath: String { rootPath.isEmpty ? Project.noLocalFolderPath : rootPath }
 
-    /// The folder a list shows: the one on this Mac with the home folder as
-    /// `~`, or without one the server's, as in `gordon:~/Developer/app`.
+    /// The folder a list shows, with the home folder as `~`.
     public func displayFolder(homeDirectory: String) -> String {
-        if hasLocalFolder { return ProjectPickerModel.abbreviate(path: rootPath, homeDirectory: homeDirectory) }
-        return remote.map { "\($0.serverName):\($0.rootPath)" } ?? ""
+        hasLocalFolder ? ProjectPickerModel.abbreviate(path: rootPath, homeDirectory: homeDirectory) : ""
     }
 
     static func localRoot(fromStored path: String) -> String {
@@ -736,12 +734,24 @@ public struct Project: Codable, Sendable, Hashable, Identifiable {
     /// Opens with its terminals on `remote`'s server.
     public var opensRemotely: Bool { opensOn == .remote && remote != nil }
 
-    /// A copy that opens on `remote` this one time, for an Open on Server.
-    /// Never stored: the saved definition keeps its own remote and Open on.
+    /// A copy that opens on `remote` this one time. Never stored.
     public func opening(on remote: ProjectRemote) -> Project {
         var copy = self
         copy.remote = remote
         copy.opensOn = .remote
+        return copy
+    }
+
+    /// The host it was opened on last, as far as this Mac noted a date.
+    var lastHostPin: String? {
+        hosts.max { ($0.value.lastOpenedAt ?? .distantPast, $1.key) < ($1.value.lastOpenedAt ?? .distantPast, $0.key) }?.key
+    }
+
+    /// The Project as it is stored, without the host of one open.
+    var withoutRemote: Project {
+        var copy = self
+        copy.remote = nil
+        copy.opensOn = .thisMac
         return copy
     }
 
@@ -834,11 +844,12 @@ public struct Project: Codable, Sendable, Hashable, Identifiable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case id, name, sharedName, rootPath, color, customColor, symbol, symbolName, layout, runStartupCommandsOnOpen, approvedCommandsHash, approvedHereHash, lastOpenedAt, isShared, modifiedAt, background, sharedImage, theme, notificationsMuted, paneListExpanded, remote, opensOn
+        case id, name, sharedName, rootPath, color, customColor, symbol, symbolName, layout, runStartupCommandsOnOpen, approvedCommandsHash, approvedHereHash, hosts, lastOpenedAt, isShared, modifiedAt, background, sharedImage, theme, notificationsMuted, paneListExpanded, remote, opensOn
     }
 
     /// `isShared` is written only when true, so a local Project's object is
-    /// byte-identical to one written before sharing existed.
+    /// byte-identical to one written before sharing existed. `remote` and
+    /// `opensOn` are never written.
     public func encode(to encoder: Encoder) throws {
         var c = encoder.container(keyedBy: CodingKeys.self)
         try c.encode(id, forKey: .id)
@@ -852,7 +863,7 @@ public struct Project: Codable, Sendable, Hashable, Identifiable {
         try c.encode(layout, forKey: .layout)
         try c.encode(runStartupCommandsOnOpen, forKey: .runStartupCommandsOnOpen)
         try c.encodeIfPresent(approvedCommandsHash, forKey: .approvedCommandsHash)
-        try c.encodeIfPresent(approvedHereHash, forKey: .approvedHereHash)
+        if !hosts.isEmpty { try c.encode(hosts, forKey: .hosts) }
         try c.encodeIfPresent(lastOpenedAt, forKey: .lastOpenedAt)
         if isShared { try c.encode(true, forKey: .isShared) }
         try c.encodeIfPresent(modifiedAt, forKey: .modifiedAt)
@@ -861,8 +872,6 @@ public struct Project: Codable, Sendable, Hashable, Identifiable {
         try c.encodeIfPresent(theme, forKey: .theme)
         if notificationsMuted { try c.encode(true, forKey: .notificationsMuted) }
         if paneListExpanded { try c.encode(true, forKey: .paneListExpanded) }
-        try c.encodeIfPresent(remote, forKey: .remote)
-        if opensRemotely { try c.encode(ProjectOpensOn.remote, forKey: .opensOn) }
     }
 
     public init(from decoder: Decoder) throws {
@@ -901,7 +910,7 @@ public struct Project: Codable, Sendable, Hashable, Identifiable {
         layout = try c.decode(ProjectLayout.self, forKey: .layout)
         runStartupCommandsOnOpen = try c.decodeIfPresent(Bool.self, forKey: .runStartupCommandsOnOpen) ?? false
         approvedCommandsHash = try c.decodeIfPresent(String.self, forKey: .approvedCommandsHash)
-        approvedHereHash = (try? c.decodeIfPresent(String.self, forKey: .approvedHereHash)) ?? nil
+        hosts = ((try? c.decodeIfPresent([String: ProjectHostUse].self, forKey: .hosts)) ?? nil) ?? [:]
         if let decoded = try? c.decodeIfPresent(Date.self, forKey: .lastOpenedAt) {
             lastOpenedAt = decoded
         } else {
@@ -933,12 +942,16 @@ public struct Project: Codable, Sendable, Hashable, Identifiable {
         if let decoded = try? c.decodeIfPresent(ProjectRemote.self, forKey: .remote) {
             remote = decoded
         } else {
-            if c.contains(.remote), !((try? c.decodeNil(forKey: .remote)) ?? false) { logger.error("unreadable project remote; opening on this Mac") }
+            if c.contains(.remote), !((try? c.decodeNil(forKey: .remote)) ?? false) { logger.error("unreadable project remote; keeping the folder") }
             remote = nil
         }
         let rawOpensOn = (try? c.decodeIfPresent(String.self, forKey: .opensOn)) ?? nil
         let decodedOpensOn = rawOpensOn.flatMap(ProjectOpensOn.init(rawValue:))
         if rawOpensOn != nil, decodedOpensOn == nil { logger.error("unrecognized project opensOn; opening on this Mac") }
         opensOn = remote == nil ? .thisMac : (decodedOpensOn ?? .thisMac)
+        if remote != nil {
+            let approvedHere = (try? c.decodeIfPresent(String.self, forKey: .approvedHereHash)) ?? nil
+            self = ProjectOnePath.migrate(self, approvedHere: approvedHere, home: decoder.userInfo[.projectHome] as? String ?? NSHomeDirectory())
+        }
     }
 }

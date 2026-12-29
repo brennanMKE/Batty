@@ -38,7 +38,7 @@ struct ProjectOpenTargetTests {
 
     @Test func gateClosedWithoutTheFolderThrowsRemoteOff() {
         #expect(throws: ProjectOpenError.remoteOff("gordon.local")) { try resolve(project(), gate: false) }
-        #expect(ProjectOpenError.remoteOff("gordon").errorDescription?.contains("Turn on Remote Terminals") == true)
+        #expect(ProjectOpenError.remoteOff("gordon").errorDescription?.contains("Turn it on in Settings") == true)
     }
 
     @Test func unpairedServerWithTheFolderHereOpensLocally() throws {

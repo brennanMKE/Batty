@@ -439,18 +439,16 @@ batty project create --name Web --path ~/Developer/web --from-session \
 ```
 
 Tab folders are saved relative to `--path`; without it, the first Tab's folder
-is the root. A Tab outside the root is saved as `.`, with a warning. In a
-Project that opens on this Mac, so is every Tab that is on a server, unless all
-the Session's terminals are on one paired server.
+is the root. A Tab outside the root is saved as `.`, with a warning.
 
-When every terminal in that Session is on one paired server, the new Project
-takes that server, the Session's folder there and `--opens-on remote`, also
-when `--path` is given. Tab folders are then relative to `--remote-root`, or
-without it to the folder the Tabs share there; `--path` is only the folder on
-this Mac, and without it the Project names one only when the matching folder
-exists here. An explicit `--remote`, `--remote-root` or
-`--opens-on` wins; to keep the new Project on this Mac, pass
-`--remote <server> --opens-on this-mac`.
+A Project has one folder and stores no server; the user chooses at each open
+whether it opens on their Mac or on a server (`project open <name> --server
+<name>` for an agent on the Mac). When every terminal in the Session is on one
+server, the folder is the one the Tabs share there: below the home folder there
+it becomes the same place below the home folder here, any other is kept. It
+needn't exist on the Mac; `warnings` then says so. `--remote`, `--remote-root`,
+`--opens-on` and `--no-remote` are accepted and save nothing of a server, with a
+warning; without `--path`, `--remote-root` gives a new Project its folder.
 
 Without `--name`, a Session the user named gives its name. Otherwise the name
 comes from the project files in the root, or the root's own name. For a Session
@@ -472,17 +470,17 @@ terminal's folder. A terminal that runs a program without a shell may report no
 folder; Batty then takes the one it was opened in, else the one `batty` runs in.
 `project edit` works only for the Project of the terminal's own
 Session. Options that name a command, a layout, a file or a folder on the
-user's Mac are refused, and so is moving the Project to that Mac. A Project that
-doesn't open on this server keeps its server, folder and layout. Name a
+user's Mac are refused. The Project's folder never changes, and its layout only
+if the user opened the Project on this server. Name a
 picture from `background list` with `--background-set` and
 `--background-image`; the list is empty, with a note for the user, until they
 have opened Background Sets. If Belfry or
 Batty is too old, both verbs are refused: ask the user to choose **Projects >
-Save Session as Project…** in Batty on their Mac, with **Server** and **Open
-on** set to the server. `remoteTerminal` in `batty capabilities --json` says
+Save Session as Project…** in Batty on their Mac. `remoteTerminal` in `batty capabilities --json` says
 what each verb does there.
 
-`project list` there shows only the user's Projects that open on this server
+`project list` there shows only the Projects that the user opened on this server
+from that Mac, or that were saved from a Session here
 (`projects`: `id`, `name`, `folder` on the server, `color`, `symbol`, `panes`,
 `isOpen`, `opens`; `omitted` if some didn't fit), and `project open <name>` opens
 one of them without a question. The answer has `created` (false: it was open
@@ -552,23 +550,16 @@ the server's own Batty, add `--on host` (`new`, `project list`, `project open`,
   nothing: use **Update Project** in Batty, or pass `--startup-command` for
   each Tab. If the Tab was closed, the save goes ahead with a warning. Both
   messages name the place ("Pane 1 · Tab 2"), never the command. It works from
-  any Session: folders are measured from the Project's own root or remote
-  folder, and Panes that read a server the Project doesn't open on are left
-  out. From one of the Project's own Sessions, Panes that read the server that
-  Session opened on are kept too, even when the Project now opens on this Mac
-  or on another server. In a Session opened with `--server`, folders on that
-  server count from the folder it opened in, unless the Project now opens on
-  that server; then they count from the Project's remote folder. Folder and
-  server options in the same edit count first. A Tab or Git Status Pane outside
+  any Session: folders are measured from the Project's own root. In a Session
+  that is open on a server they count from the Project's folder there, or from
+  the one the Session opened in; Panes that read that server are kept, and Panes
+  that read another one are left out. A new `--path` in the same edit counts
+  first. A Tab or Git Status Pane outside
   that folder is saved as `.`; the save goes ahead, and `warnings` names each one by its place
-  (`layout.panes[0].tabs[1].cwd: …`) and lists the Panes left out. With
-  `project create` too, an `opens-on: …` line in `warnings` says how many of the
-  Session's Tabs and views will open on another computer than the one they are
-  on. To move a
+  (`layout.panes[0].tabs[1].cwd: …`) and lists the Panes left out. To move a
   Project to a new folder and keep its layout, pass `--path` without
   `--from-session`. The folder doesn't have to exist yet; a missing one is a
-  warning. `--no-path` removes the folder on this Mac from a Project with a
-  remote.
+  warning. A Project always has a folder: `--no-path` is refused.
 - **Startup commands still need the user's approval** at the first
   `project open`. Neither verb can approve them.
 - `background apply` puts an image on a live Session (the default), `--pane`

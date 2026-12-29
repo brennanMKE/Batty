@@ -77,39 +77,40 @@ nonisolated enum MCPToolText {
         "pane_hide": ["pane": ""],
         "project_create": [
             "layout": layoutFile,
-            "path": "Root folder on this Mac; need not exist (relative to where `batty mcp` started). Needed unless `from-session` or `remote-root`.",
+            "path": "The folder; need not be on this Mac (relative to where `batty mcp` started). Needed unless `from-session`.",
             "color-hex": "#RRGGBB, such as the folder's accent or brand color; omit if none is clear.",
             "from-session": "Take the layout from a live Session, as Save Session as Project does; that Session joins the Project and shows its look at once.",
             "symbol-name": "Any SF Symbol name (e.g. hammer.fill); an unknown one saves with a warning and shows a folder.",
             "startup-command": "One command per terminal Tab, in slot order; the user approves them at first open.",
             "opacity": "Image opacity in percent; a first image gets 30, less for a dark image under a light Theme. Needs an image.",
-            "remote": "Paired server: short name, hostname or 8+ hex of its pin.",
-            "remote-root": "Its folder there, as typed: ~/… (the server's home) or absolute. Defaults to `path` ~-relative; from a Session all on one server, its folder.",
-            "opens-on": "Where terminals open. Defaults to this-mac; from a Session all on one server, remote.",
+            "remote": "Ignored: use `project_open` with `server`.",
+            "remote-root": "The folder as a server has it, instead of `path`: ~/… or absolute.",
+            "opens-on": "Ignored.",
             "shared": "Sync to the user's other Macs through iCloud; only if asked.",
             "color": "", "theme-dark": "", "theme-light": "",
         ],
         "project_edit": projectEdit,
         "remote_list": ["agents": "Only agents."],
-        "project_open": ["server": "Paired server for this open only."],
+        "project_open": ["server": "Paired server; without it, this Mac."],
     ]
 
     private static let projectEdit: [String: String] = {
         var text: [String: String] = [
             "layout-json": "A layout document as inline JSON, in the grammar of `project_create`'s `layout-json`.",
             "layout": layoutFile,
-            "path": "The new root folder; need not exist.",
+            "path": "The new folder; need not be on this Mac.",
             "color": "", "theme-dark": "", "theme-light": "",
-            "no-remote": "Clear the remote.",
+            "no-remote": "Ignored.",
             "no-shared": "Stop sharing.",
-            "no-path": "Clear `path`; needs a remote.",
+            "no-path": "Refused.",
         ]
         for key in ["background-digest", "background-file", "background-id", "background-image", "background-set",
                     "color-hex", "from-session", "opacity", "startup-command", "symbol-name", "terminal-opacity",
                     "no-theme", "theme", "no-background", "session", "symbol",
-                    "remote", "remote-root", "opens-on", "shared"] {
+                    "remote", "opens-on", "shared"] {
             text[key] = asInCreate
         }
+        text["remote-root"] = "Only for `project_create`."
         return text
     }()
 

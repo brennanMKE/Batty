@@ -8,51 +8,12 @@ extension AppStateStore {
     /// The folders on this Mac that `session`'s local folders are measured
     /// from when it is saved in `project`, best first. For a Session
     /// that opened in the Project's own folder it is the stored root alone.
-    /// One that opened here because this Mac is the server, also as a one-off
-    /// of a Project with no Remote, has its Tabs in that server's folder.
+    /// One that opened here because this Mac is the host that was chosen has
+    /// its Tabs in that host's folder.
     func localRoots(of session: SessionRuntime, for project: Project) -> [String] {
-        let home = NSHomeDirectory()
-        let isItsSession = session.projectID == project.id
-        let landed = isItsSession ? session.landedHere : nil
-        let remoteFolder = project.remote?.rootPathOnThisMac(home: home)
-        var roots: [String] = []
-        func add(_ folder: String?) {
-            if let folder, !roots.contains(folder) { roots.append(folder) }
-        }
-        let landedOnItsServer = project.opensRemotely && landed != nil && landed?.serverKeyHash == project.remote?.serverKeyHash
-        var opensHere = !project.opensRemotely
-        if project.opensRemotely {
-            if case .thisMac(let root)? = try? keptProjectOpenTarget(for: project) {
-                add(root)
-                opensHere = true
-            }
-            // Also when it opens elsewhere now: this Mac's key may not be known yet.
-            if landedOnItsServer { add(remoteFolder) }
-        }
-        add(project.storedRootPath)
-        if !landedOnItsServer { add(landed?.rootPathOnThisMac(home: home)) }
-        // Opened before the record existed. Not when the Project opens here: a
-        // Session in its own folder has no record either.
-        if isItsSession, !opensHere, landed == nil, let pin = project.remote?.serverKeyHash,
-           !SessionTerminalHome.terminalTabs(of: session.tree).contains(where: \.isRemote) {
-            let keys = remoteServerDirectory.localServerKeyHashes
-            if keys.isEmpty || keys.contains(pin) { add(remoteFolder) }
-        }
-        return roots
-    }
-
-    /// The same for a Project that isn't stored yet. When it opens here because
-    /// this Mac is its server, its Tabs will be in the Remote folder. While
-    /// this Mac's key isn't known the Remote folder is only a guess, so it never
-    /// comes before the root.
-    func localRoots(forNew project: Project, from session: SessionRuntime) -> [String] {
-        var roots: [String] = []
-        if project.opensRemotely, case .thisMac(let root)? = try? keptProjectOpenTarget(for: project) { roots.append(root) }
-        if !roots.contains(project.storedRootPath) { roots.append(project.storedRootPath) }
-        if project.opensRemotely, remoteServerDirectory.localServerKeyHashes.isEmpty,
-           !SessionTerminalHome.terminalTabs(of: session.tree).contains(where: \.isRemote),
-           let folder = project.remote?.rootPathOnThisMac(home: NSHomeDirectory()), !roots.contains(folder) {
-            roots.append(folder)
+        var roots = [project.storedRootPath]
+        if session.projectID == project.id, let landed = session.landedHere?.rootPathOnThisMac(home: NSHomeDirectory()), !roots.contains(landed) {
+            roots.append(landed)
         }
         return roots
     }
@@ -62,7 +23,7 @@ extension AppStateStore {
     func localRoots(for draft: ProjectDraft) -> [String]? {
         guard let session = draft.capturedFolders.sessionID.flatMap({ session(id: $0) }) else { return nil }
         let project = draft.makeProject()
-        return projectStore.project(id: project.id) == nil ? localRoots(forNew: project, from: session) : localRoots(of: session, for: project)
+        return localRoots(of: session, for: project)
     }
 
     /// At launch: a Tab takes the command saved at the place it opened at when
@@ -155,7 +116,7 @@ extension AppStateStore {
     func startupCapture(of session: SessionRuntime, for project: Project, links: FolderLinks) -> SessionProjectCapture {
         SessionProjectCapture.capture(
             session: session, root: project.storedRootPath, localRoots: localRoots(of: session, for: project),
-            remote: project.opensRemotely ? project.remote : nil, sessionRemote: session.oneOffRemote(for: project), links: links, savedIn: project)
+            sessionRemote: session.remoteOverride, links: links, savedIn: project)
     }
 
     /// The second pass after launch. A Session that lost its Project meanwhile

@@ -88,8 +88,8 @@ public struct ProjectSyncRecord: Codable, Sendable, Hashable, Identifiable {
     /// one written before they existed.
     public var notificationsMuted: Bool?
     public var paneListExpanded: Bool?
-    /// Present only in records written by a Batty that knows remote
-    /// Projects; such a record is published in an envelope older builds skip.
+    /// Only in records of Batty 1.6.10 and older, which publish such a record
+    /// in an envelope. Read by `ProjectOnePath`, and never published.
     public var remote: ProjectRemote?
     /// Nil means This Mac.
     public var opensOn: ProjectOpensOn?
@@ -185,15 +185,15 @@ extension Project {
             background: background.map { ProjectSyncBackground($0, image: image) },
             theme: theme,
             notificationsMuted: notificationsMuted,
-            paneListExpanded: paneListExpanded,
-            remote: remote,
-            opensOn: opensRemotely ? .remote : nil)
+            paneListExpanded: paneListExpanded)
     }
 
     /// A shared Project with no device state. A root that does not decode to
     /// an absolute path (a `~user/...` form) is anchored at `/`, so the
     /// Project is kept and shows as missing-folder instead of being dropped.
-    /// An empty root is no folder, never the disk.
+    /// An empty root is no folder, never the disk. A server in an older
+    /// Batty's record becomes the one path; no host is noted, since this Mac
+    /// didn't open the Project there.
     public init(syncRecord record: ProjectSyncRecord, home: String, honorsSharedImages: Bool = false) {
         let decoded = PortablePath.decode(portable: record.rootPath, home: home)
         self.init(
@@ -201,7 +201,7 @@ extension Project {
             rootPath: decoded.isEmpty || decoded.hasPrefix("/") ? decoded : "/" + decoded,
             color: record.color, symbol: record.symbol, layout: record.layout.mappingTabBackgrounds { $0.withImagePath(nil) },
             runStartupCommandsOnOpen: record.runStartupCommandsOnOpen,
-            approvedCommandsHash: nil, approvedHereHash: nil, lastOpenedAt: nil,
+            approvedCommandsHash: nil, lastOpenedAt: nil,
             isShared: true, modifiedAt: record.modifiedAt,
             customColorHex: record.customColor, customSymbolName: record.symbolName,
             background: record.background?.settings,
@@ -211,13 +211,15 @@ extension Project {
             paneListExpanded: record.paneListExpanded == true,
             remote: record.remote,
             opensOn: record.opensOn ?? .thisMac)
+        self = ProjectOnePath.migrate(self, approvedHere: nil, home: home)
+        hosts = [:]
     }
 
     /// The name is the record's; the merge then gives it one that is free.
     fileprivate func replacingDefinition(with record: ProjectSyncRecord, home: String, honorsSharedImages: Bool) -> Project {
         var merged = Project(syncRecord: record, home: home)
         merged.approvedCommandsHash = approvedCommandsHash
-        merged.approvedHereHash = approvedHereHash
+        merged.hosts = hosts
         merged.lastOpenedAt = lastOpenedAt
         merged.background = merged.background?.withImagePath(background?.imagePath)
         merged.layout = merged.layout.carryingTabImagePaths(from: layout)

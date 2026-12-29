@@ -46,14 +46,14 @@ struct RunSessionTests {
 
         func attach(
             _ slots: [RunSlot], _ terminals: [TerminalInfo], arrangement: RunArrangement? = nil, start: ProjectRunStart? = nil, isRun: Bool = true,
-            canSplit: () -> Bool = { true }
+            onServer: ProjectRemote? = nil, canSplit: () -> Bool = { true }
         ) throws -> RunAttachResult {
             var run = Fixtures.run(slots)
             run.snapshot.folder = RunSessionTests.root
             run.arrangement = arrangement?.encoded()
             return try store.attachSession(
                 id: id, pin: "aa11", run: isRun ? run : nil, terminals: terminals, start: start, folders: [f.localRoot.path: .missing],
-                contentFactory: nil, canSplit: canSplit)
+                onServer: onServer ?? f.remote, contentFactory: nil, canSplit: canSplit)
         }
 
         func opened(
@@ -75,7 +75,7 @@ struct RunSessionTests {
         /// The slots and terminals right after a start of the stored Project.
         func started() throws -> (start: ProjectRunStart, slots: [RunSlot], terminals: [TerminalInfo]) {
             let project = try stored()
-            let definition = try ProjectRunDefinition.make(project)
+            let definition = try ProjectRunDefinition.make(project.opening(on: f.remote))
             let tabs = definition.project.tabs
             return (
                 ProjectRunStart(definition: definition, layout: project.layout),
@@ -245,13 +245,12 @@ struct RunSessionTests {
         #expect(w.store.windows.flatMap(\.sessions).count == before && w.f.requests.isEmpty)
     }
 
-    @Test func aProjectThatOpensHereNowIsNotAttached() throws {
+    @Test func whatRunsIsNotAttachedForAnotherServer() throws {
         let w = try World([.terminal(tabs: [Self.build])])
         defer { w.tearDown() }
-        var moved = try w.stored()
-        moved.remote?.serverKeyHash = "bb22"
-        try w.store.projectStore.upsert(moved)
-        guard case .opensElsewhere = try w.attach([Fixtures.running("a")], [Self.info("t-a")]) else { throw Unexpected() }
+        let another = ProjectRemote(serverKeyHash: "bb22", serverName: "joe", rootPath: "/")
+        w.f.directory.replace(with: [RemoteProjectFixture.gordon, GatewayPairedServer(pin: "bb22", name: "joe", pairedAt: .distantPast, lastConnectedAt: nil, addresses: [], lastWorkingAddress: nil, shortName: "joe")])
+        guard case .opensElsewhere = try w.attach([Fixtures.running("a")], [Self.info("t-a")], onServer: another) else { throw Unexpected() }
         w.f.defaults.set(false, forKey: SettingsPreference.remoteTerminalsEnabledKey)
         #expect(throws: ProjectOpenError.remoteOff("gordon.local")) { try w.attach([Fixtures.running("a")], [Self.info("t-a")]) }
         #expect(w.f.requests.isEmpty)

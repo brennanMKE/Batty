@@ -16,7 +16,7 @@ public enum ProjectOpenError: Error, Equatable, LocalizedError {
     /// The Project, by name, opens on this Mac and names no folder here.
     case noLocalFolder(String)
     case cancelled
-    /// The Project opens on this server and Remote Terminals is off.
+    /// The Project was to open on this server and Remote Terminals is off.
     case remoteOff(String)
     /// The Project, by name, already runs in this Mac's own Belfry, in so many
     /// terminals. For a `batty` call, which can't be asked.
@@ -43,7 +43,7 @@ public enum ProjectOpenError: Error, Equatable, LocalizedError {
         case .cancelled:
             String(localized: "Opening the Project was cancelled.")
         case .remoteOff(let server):
-            String(localized: "This Project opens on \(server). Turn on Remote Terminals in Settings to open it here.", comment: "A Project that opens on a Belfry server can't open while Remote Terminals is off; the argument is the server's name")
+            String(localized: "Remote Terminals is off, so the Project can\u{2019}t open on \(server). Turn it on in Settings.", comment: "Opening a Project on a Belfry server failed; the argument is the server's name")
         case .runningInBelfry(let name, _):
             ProjectRunningRequest.title(projectName: name)
         case .onServer(let problem):

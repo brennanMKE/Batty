@@ -13,11 +13,7 @@ enum ProjectValidator {
         presence: (String) -> FolderPresence,
         imageState: (String) -> BackgroundImageState,
         captureNotes: [ProjectEditorField: String] = [:],
-        origins: CaptureOrigins = CaptureOrigins(),
-        flags: FeatureFlags,
-        remoteGateOpen: Bool = false,
-        viewsReadServers: Bool = false,
-        isAnotherServer: (String) -> Bool = { _ in true }
+        flags: FeatureFlags
     ) -> ProjectEditorValidation {
         var result = ProjectEditorValidation()
 
@@ -29,21 +25,9 @@ enum ProjectValidator {
             result.errors[.name] = String(localized: "Another Project is already named \u{201C}\(clash.name)\u{201D}.", comment: "Project Editor validation; names are unique ignoring case")
         }
 
-        // With the gate closed a remote Project is checked as a local one.
-        let opensRemotely = remoteGateOpen && project.opensRemotely
-        let gitStatusReadsServer = opensRemotely && viewsReadServers
         let rootIsUsable: Bool
-        // With a server too while the placeholder is still there, so no path can save it.
-        if rootNeedsChoosing, project.remote == nil || !project.rootPath.isEmpty {
+        if rootNeedsChoosing {
             result.errors[.root] = String(localized: "Batty could not tell which folder this Session works in. Choose the Project's root folder.", comment: "Project Editor validation: a captured Session with no known folder")
-            rootIsUsable = false
-        } else if project.rootPath.isEmpty, project.remote != nil {
-            // Without the gate too, so turning Remote Terminals off never blocks a rename.
-            if !project.opensRemotely {
-                result.warnings[.root] = String(localized: "There is no folder on this Mac. Batty asks for one when the Project opens here.", comment: "Project Editor warning: a Project with a server, set to open on this Mac, names no folder here")
-            } else if opensRemotely, !gitStatusReadsServer, project.layout.panes.contains(where: { $0.kind == .gitStatus }) {
-                result.warnings[.root] = String(localized: "Git Status Panes need a folder on this Mac.", comment: "Project Editor warning: a Project that opens on a server names no folder on this Mac, and its Git Status Panes read this Mac")
-            }
             rootIsUsable = false
         } else if project.rootPath.isEmpty {
             result.errors[.root] = String(localized: "Choose the Project's root folder.", comment: "Project Editor validation")
@@ -56,30 +40,11 @@ enum ProjectValidator {
             case .folder:
                 rootIsUsable = true
             case .noAnswer:
-                // On a server nothing waits for the folder here.
-                if !opensRemotely {
-                    result.warnings[.root] = String(localized: "This folder isn't answering. The Project can't open here until it does.", comment: "Project Editor warning: the disk or server the root folder is on doesn't answer; saving is still allowed")
-                }
+                result.warnings[.root] = String(localized: "This folder isn't answering. The Project can't open here until it does.", comment: "Project Editor warning: the disk or server the root folder is on doesn't answer; saving is still allowed")
                 rootIsUsable = false
             case .missing, .notAFolder:
-                if opensRemotely, let remote = project.remote {
-                    let needsFolderHere = !gitStatusReadsServer && project.layout.panes.contains { $0.kind == .gitStatus }
-                    result.warnings[.root] = needsFolderHere
-                        ? String(localized: "This folder isn't on this Mac. Tabs open on \(remote.serverName); Git Status Panes need the folder here.", comment: "Project Editor warning: a Project that opens on a server has no local folder; the argument is the server's name")
-                        : String(localized: "This folder isn't on this Mac. Tabs open on \(remote.serverName).", comment: "Project Editor warning: a Project that opens on a server has no local folder, and no view needs it; the argument is the server's name")
-                } else {
-                    result.warnings[.root] = String(localized: "This folder isn't on this Mac. The Project can't open here until it is.", comment: "Project Editor warning: the root folder is missing; saving is still allowed")
-                }
+                result.warnings[.root] = String(localized: "This folder isn't on this Mac.", comment: "Project Editor: the Project's folder isn't on this Mac; saving is allowed, and it opens on a remote")
                 rootIsUsable = false
-            }
-        }
-
-        if let remote = project.remote {
-            let folder = remote.rootPath.trimmingCharacters(in: .whitespacesAndNewlines)
-            if folder.isEmpty {
-                result.errors[.remoteFolder] = String(localized: "Enter the folder on \(remote.serverName).", comment: "Project Editor validation: the remote folder is empty; the argument is the server's name")
-            } else if !Self.isRemoteFolderShape(folder) {
-                result.errors[.remoteFolder] = String(localized: "The folder on \(remote.serverName) must start with / or ~.", comment: "Project Editor validation: the remote folder is relative; the argument is the server's name")
             }
         }
 
@@ -87,17 +52,14 @@ enum ProjectValidator {
             switch pane.kind {
             case .terminal:
                 for (index, tab) in pane.tabs.enumerated() {
-                    // A remote Project's Tab folders are on the server.
-                    if !opensRemotely {
-                        let hasCommand = StartupCommandText.normalized(tab.startupCommand) != nil
-                        checkDirectory(
+                    let hasCommand = StartupCommandText.normalized(tab.startupCommand) != nil
+                    checkDirectory(
                         tab.workingDirectory, field: .tabDirectory(slot: slot, tab: index), project: project, rootIsUsable: rootIsUsable,
                         presence: presence,
                         missingFolderWarning: hasCommand
                             ? String(localized: "This folder does not exist yet; the Tab opens in the root folder instead, and its startup command doesn't run.", comment: "Project Editor warning: a Tab with a startup command")
                             : String(localized: "This folder does not exist yet; the Tab opens in the root folder instead.", comment: "Project Editor warning"),
                         into: &result)
-                    }
                     if let command = tab.startupCommand, let problem = commandProblem(command) {
                         result.errors[.tabCommand(slot: slot, tab: index)] = problem
                     }
@@ -110,7 +72,7 @@ enum ProjectValidator {
                 }
             case .gitStatus:
                 checkDirectory(
-                    pane.repositoryPath ?? ".", field: .repository(slot: slot), project: project, rootIsUsable: rootIsUsable && !gitStatusReadsServer,
+                    pane.repositoryPath ?? ".", field: .repository(slot: slot), project: project, rootIsUsable: rootIsUsable,
                     presence: presence,
                     missingFolderWarning: String(localized: "This folder does not exist yet; the Git Status view will not find a repository there.", comment: "Project Editor warning"),
                     into: &result)
@@ -134,15 +96,7 @@ enum ProjectValidator {
         if let name = unavailableThemeNames(project.theme).first {
             result.warnings[.theme] = String(localized: "“\(name)” isn't available in this version of Batty. Sessions opened from this Project use the Settings Theme instead until it is. Saving keeps it.", comment: "Project Editor: the Project names a Theme this Mac doesn't have; the argument is the name")
         }
-        // Nil when the server may be this Mac: opening then decides.
-        let tabsOpen: CaptureOrigins.Place? = if opensRemotely, let remote = project.remote {
-            isAnotherServer(remote.serverKeyHash) ? CaptureOrigins.Place(remote) : nil
-        } else {
-            .thisMac
-        }
-        let messages = origins.messages(for: project, notes: captureNotes, tabsOpen: tabsOpen, viewsOpen: tabsOpen == nil || viewsReadServers ? tabsOpen : .thisMac)
-        result.warnings[.opensOn] = messages.line
-        for (field, note) in messages.notes where result.errors[field] == nil && result.warnings[field] == nil {
+        for (field, note) in captureNotes where result.errors[field] == nil && result.warnings[field] == nil {
             result.warnings[field] = note
         }
         return result
@@ -150,16 +104,16 @@ enum ProjectValidator {
 
     /// The folder on this Mac that each field of `project` names and
     /// `validate` asks about. Worked out from paths alone.
-    static func folders(of project: Project, opensRemotely: Bool, viewsReadServers: Bool) -> [ProjectEditorField: String] {
+    static func folders(of project: Project) -> [ProjectEditorField: String] {
         guard project.rootPath.hasPrefix("/") else { return [:] }
         var folders: [ProjectEditorField: String] = [.root: project.rootPath]
         for (slot, pane) in project.layout.panes.enumerated() {
             switch pane.kind {
-            case .terminal where !opensRemotely:
+            case .terminal:
                 for (index, tab) in pane.tabs.enumerated() {
                     folders[.tabDirectory(slot: slot, tab: index)] = project.resolve(tab.workingDirectory)?.path
                 }
-            case .gitStatus where !(opensRemotely && viewsReadServers):
+            case .gitStatus:
                 folders[.repository(slot: slot)] = project.resolve(pane.repositoryPath ?? ".")?.path
             default:
                 break
@@ -248,9 +202,6 @@ extension ProjectEditorField {
         case .tabBackground(let slot, let tab): "layout.panes[\(slot)].tabs[\(tab)].background"
         case .paneBackground(let slot): "layout.panes[\(slot)].background"
         case .theme: "theme"
-        case .remoteServer: "remote"
-        case .remoteFolder: "remote-root"
-        case .opensOn: "opens-on"
         case .startupCommands: "startup-commands"
         }
     }

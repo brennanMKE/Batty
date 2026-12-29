@@ -58,7 +58,7 @@ struct RemoteProjectSignInTests {
         defer { o.f.tearDown() }
         o.kit.presenter.holds = true
         var results: [OpenResult] = []
-        o.f.store.requestOpenProject(id: o.f.project.id, completion: { results.append($0) })
+        o.f.store.requestOpenProject(id: o.f.project.id, onServer: o.f.remote, completion: { results.append($0) })
         try #require(await o.kit.presenter.shown.next() != nil)
         #expect(results.isEmpty && o.sessions.isEmpty && o.f.requests.isEmpty)
         #expect(o.kit.presenter.query("max_age") == "300")
@@ -77,10 +77,10 @@ struct RemoteProjectSignInTests {
         defer { o.f.tearDown() }
         o.kit.presenter.cancels = true
         var results: [OpenResult] = [], shown: [Error] = []
-        o.f.store.requestOpenProject(id: o.f.project.id, completion: { results.append($0) })
+        o.f.store.requestOpenProject(id: o.f.project.id, onServer: o.f.remote, completion: { results.append($0) })
         await awaitTaskBounded(o.f.store.projectOpenTask)
         #expect(throws: ProjectOpenError.cancelled) { _ = try #require(results.first).get() }
-        ProjectOpenPresenter.open(id: o.f.project.id, mode: .focusExistingOrOpen, in: o.f.store, showError: { shown.append($0) })
+        ProjectOpenPresenter.open(id: o.f.project.id, mode: .focusExistingOrOpen, onServer: o.f.remote, in: o.f.store, showError: { shown.append($0) })
         await awaitTaskBounded(o.f.store.projectOpenTask)
         #expect(o.kit.presenter.urls.count == 2)
         #expect(shown.isEmpty)
@@ -93,7 +93,7 @@ struct RemoteProjectSignInTests {
         defer { o.f.tearDown() }
         o.kit.presenter.holds = true
         var results: [OpenResult] = []
-        o.f.store.requestOpenProject(id: o.f.project.id, completion: { results.append($0) })
+        o.f.store.requestOpenProject(id: o.f.project.id, onServer: o.f.remote, completion: { results.append($0) })
         try #require(await o.kit.presenter.shown.next() != nil)
         #expect(o.trusts.isEmpty)
         o.kit.presenter.release.put(true)
@@ -106,7 +106,7 @@ struct RemoteProjectSignInTests {
         #expect(o.kit.presenter.urls.count == 1)
     }
 
-    /// The Project's folder on the server changes while the page is up, or it
+    /// A Tab's folder changes while the page is up, or the Project
     /// opens on this Mac by then, after the commands were allowed.
     @Test(arguments: [false, true])
     func anApprovalIsNotCarriedPastASignInThatChangesThePlace(opensHere: Bool) async throws {
@@ -114,7 +114,7 @@ struct RemoteProjectSignInTests {
         defer { o.f.tearDown() }
         #expect(await o.kit.store.signIn(account: FakeOIDCServer.account, serverName: "gordon", recent: true))
         var results: [OpenResult] = []
-        o.f.store.requestOpenProject(id: o.f.project.id, completion: { results.append($0) })
+        o.f.store.requestOpenProject(id: o.f.project.id, onServer: o.f.remote, completion: { results.append($0) })
         await awaitTaskBounded(o.f.store.projectOpenTask)
         let sheet = try #require(o.trusts.first)
         // Too old by the time the user answers.
@@ -129,7 +129,7 @@ struct RemoteProjectSignInTests {
             o.f.defaults.set(false, forKey: SettingsPreference.remoteTerminalsEnabledKey)
         } else {
             var moved = try #require(o.f.store.projectStore.project(id: o.f.project.id))
-            moved.remote?.rootPath = "~/Elsewhere"
+            moved.layout.setFolder("elsewhere", at: .tabDirectory(slot: 0, tab: 0))
             try o.f.store.projectStore.upsert(moved)
         }
         o.kit.presenter.release.put(true)
@@ -138,7 +138,7 @@ struct RemoteProjectSignInTests {
         #expect(o.trusts.count == 1 && o.trusts.first?.id != sheet.id)
         #expect((o.trusts.first?.instead == nil) == !opensHere)
         let stored = o.f.store.projectStore.project(id: o.f.project.id)
-        #expect(stored?.approvedCommandsHash == nil && stored?.approvedHereHash == nil)
+        #expect(stored?.approvedCommandsHash == nil && stored?.hosts["aa11"]?.approvedHash == nil)
     }
 
     @Test(arguments: [AppStateStore.ProjectOpenMode.focusExistingOrOpen, .openNew], [nil, "make"])
@@ -147,10 +147,10 @@ struct RemoteProjectSignInTests {
         defer { o.f.tearDown() }
         o.kit.presenter.holds = true
         var results: [OpenResult] = []
-        o.f.store.requestOpenProject(id: o.f.project.id, mode: mode, completion: { results.append($0) })
+        o.f.store.requestOpenProject(id: o.f.project.id, mode: mode, onServer: o.f.remote, completion: { results.append($0) })
         let first = o.f.store.projectOpenTask
         try #require(await o.kit.presenter.shown.next() != nil)
-        o.f.store.requestOpenProject(id: o.f.project.id, mode: mode, completion: { results.append($0) })
+        o.f.store.requestOpenProject(id: o.f.project.id, mode: mode, onServer: o.f.remote, completion: { results.append($0) })
         if o.f.store.projectOpenTask != first { await awaitTaskBounded(o.f.store.projectOpenTask) }
         #expect(o.f.store.pendingStartupOpens.count == 1)
         o.kit.presenter.release.put(true)
@@ -172,7 +172,7 @@ struct RemoteProjectSignInTests {
         defer { o.f.tearDown() }
         o.kit.server.authTime = SignInKit.start.addingTimeInterval(-3600)
         var results: [OpenResult] = []
-        o.f.store.requestOpenProject(id: o.f.project.id, completion: { results.append($0) })
+        o.f.store.requestOpenProject(id: o.f.project.id, onServer: o.f.remote, completion: { results.append($0) })
         await awaitTaskBounded(o.f.store.projectOpenTask)
         #expect(try results.first?.get().wasCreated == true)
         #expect(!o.kit.store.hasRecentSignIn(FakeOIDCServer.account))
@@ -181,7 +181,7 @@ struct RemoteProjectSignInTests {
 
     private func expectOpensWithoutAPage(_ o: Opening, infoCalls: Int = 0, fromCli: Bool = false) async throws -> SessionRuntime {
         var results: [OpenResult] = []
-        o.f.store.requestOpenProject(id: o.f.project.id, fromCli: fromCli, completion: { results.append($0) })
+        o.f.store.requestOpenProject(id: o.f.project.id, onServer: o.f.remote, fromCli: fromCli, completion: { results.append($0) })
         await awaitTaskBounded(o.f.store.projectOpenTask)
         #expect(o.kit.presenter.urls.isEmpty)
         #expect(o.infoCalls == infoCalls)
@@ -246,7 +246,7 @@ struct RemoteProjectSignInTests {
         let silent = SilentInfoCalls()
         o.f.store.remoteCalls = silent
         var results: [OpenResult] = []
-        o.f.store.requestOpenProject(id: o.f.project.id, completion: { results.append($0) })
+        o.f.store.requestOpenProject(id: o.f.project.id, onServer: o.f.remote, completion: { results.append($0) })
         try #require(await silent.asked.next() != nil)
         #expect(await o.clock.waitForSleepers(1))
         #expect(results.isEmpty)

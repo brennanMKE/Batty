@@ -112,7 +112,7 @@ with tempfile.TemporaryDirectory() as folder:
         store.write_text(json.dumps({"version": 1, "projects": projects, **more}, indent=4))
 
     def ours(ident, folder=f"{runs}/state/terminals/project-start-1", **more):
-        return {"id": ident, "name": f"Remote Loop {ident}", "remote": {"serverKeyHash": "pin", "rootPath": folder}, "approvedCommandsHash": "x", **more}
+        return {"id": ident, "name": f"Remote Loop {ident}", "rootPath": folder, "approvedCommandsHash": "x", **more}
     mine = {"id": "U1", "name": "Batty", "opacity": 0.3, "approvedCommandsHash": "abc", "lastOpenedAt": "2026-12-25T01:02:03.004Z"}
     theirs = {"id": "U2", "name": "Caf\u00e9", "remote": {"serverKeyHash": "p", "rootPath": "~/Developer"}}
     old = '{"projects" : [' + json.dumps(mine) + ",  " + json.dumps(theirs) + '], "version":1}\n'

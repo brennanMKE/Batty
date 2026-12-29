@@ -57,7 +57,7 @@ struct LogsProjectTests {
     }
 
     @Test func predicateOnANonLogsPaneIsIgnored() throws {
-        let decoded = try ProjectsFile.decoder.decode(ProjectPane.self, from: Data(#"{"kind":"process-status","predicate":"x","level":"debug"}"#.utf8))
+        let decoded = try ProjectsFile.decoder().decode(ProjectPane.self, from: Data(#"{"kind":"process-status","predicate":"x","level":"debug"}"#.utf8))
         #expect(decoded.logPredicate == nil)
         #expect(decoded.logLevel == nil)
         #expect(ProjectPane(kind: .gitStatus, logPredicate: "x", logLevel: "info").logPredicate == nil)
@@ -66,7 +66,7 @@ struct LogsProjectTests {
     }
 
     @Test func anUnreadableLevelCostsOnlyThatField() throws {
-        let decoded = try ProjectsFile.decoder.decode(ProjectPane.self, from: Data(#"{"kind":"logs","predicate":"process == \"x\"","level":3}"#.utf8))
+        let decoded = try ProjectsFile.decoder().decode(ProjectPane.self, from: Data(#"{"kind":"logs","predicate":"process == \"x\"","level":3}"#.utf8))
         #expect(decoded.kind == .logs)
         #expect(decoded.logPredicate == #"process == "x""#)
         #expect(decoded.logLevel == nil)

@@ -558,7 +558,7 @@ elif args[0] == "list":
 elif verb == "project create":
     # The app writes all Projects again, in its own format.
     saved = projects()
-    saved["projects"].append({"id": f"P-{len(calls)}", "name": args[3], "remote": {"serverKeyHash": "PIN", "rootPath": args[7]}})
+    saved["projects"].append({"id": f"P-{len(calls)}", "name": args[3], "rootPath": args[5]})
     projects(saved)
     print(json.dumps({"id": f"P-{len(calls)}", "created": True}))
 elif verb == "project open":

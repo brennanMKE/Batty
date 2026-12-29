@@ -98,7 +98,7 @@ public nonisolated enum AgentContextNote {
                 + (hasChannel ? "" : " `\(cliName) server` uses \(app) on \(host), if it runs there: only when the user asks for that."),
             hasChannel
                 ? "To save this Session as a Project, use `\(cliName) project create --from-session`. It is saved at once."
-                : "To save this Session as a Project, ask the user to choose Projects > Save Session as Project… in Batty on their Mac, with Server and Open on set to \(host).",
+                : "To save this Session as a Project, ask the user to choose Projects > Save Session as Project… in Batty on their Mac.",
             "\(hasChannel ? "" : "But ")`\(cliName) notify` reaches the user's Mac.",
             "`belfry context` (`belfry-beta context` for Belfry Beta) says what you can do here, if installed.",
         ] + (hasChannel

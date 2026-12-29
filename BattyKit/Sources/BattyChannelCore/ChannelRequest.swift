@@ -151,10 +151,6 @@ public nonisolated struct ChannelRequest: Sendable, Equatable {
             guard values["from-session"]?.flag == true else { throw .invalid("from-session", id: id) }
             let project = try projectFields(verb, values, id: id)
             guard project.opacity == nil || project.picture != nil else { throw .invalid("opacity", id: id) }
-            // As the local verb: without a server there is nothing for them to say.
-            for name in ["remote-root", "opens-on"] where values[name] != nil && project.server == nil {
-                throw .invalid(name, id: id)
-            }
             return .projectCreate(project)
         case .projectEdit:
             guard let target = values["target"]?.text else { throw .invalid("target", id: id) }

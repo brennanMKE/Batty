@@ -40,7 +40,7 @@ final class ProgramOpenOrigin {
 }
 
 /// `project.list` and `project.open`: a program in a remote terminal sees and opens the saved Projects
-/// that open on its own server, and learns nothing of any other, also not that there are some.
+/// that the user has opened on its own server or saved from a Session there, and learns nothing of any other, also not that there are some.
 ///
 /// The open is `requestOpenProject` with a `ProgramOpenOrigin`. With one it never asks the user, joins
 /// no other open, brings no window forward and closes nothing, and everything that let the request
@@ -69,15 +69,16 @@ extension AppStateStore {
     }
 
     /// Reads no folder of this Mac: with a paired server the place is known without one.
-    private func programProblem(of project: Project, pin: String) -> ProgramProjectRule.Problem? {
-        let isElsewhere = remoteServerDirectory.ownServerKeyHashes.contains(pin) || folderDecidingWhereItOpens(project) != nil
+    private func programProblem(of project: Project, on server: RemoteServerRef) -> ProgramProjectRule.Problem? {
+        let opening = project.opening(on: ProjectServerChoice.remote(for: project, on: server))
+        let isElsewhere = remoteServerDirectory.ownServerKeyHashes.contains(server.pin) || folderDecidingWhereItOpens(opening) != nil
         return ProgramProjectRule.problem(
-            project: project, target: isElsewhere ? nil : try? projectOpenTarget(for: project, presence: { _ in .missing }),
-            hasRemoteViews: projectViewsReadServers, pin: pin)
+            project: project, target: isElsewhere ? nil : try? projectOpenTarget(for: opening, presence: { _ in .missing }),
+            hasRemoteViews: projectViewsReadServers, pin: server.pin)
     }
 
     private func programProjects(for server: RemoteServerRef) -> [Project] {
-        projectStore.projects.filter { programProblem(of: $0, pin: server.pin) != .elsewhere }
+        projectStore.projects.filter { programProblem(of: $0, on: server) != .elsewhere }
     }
 
     // MARK: - List
@@ -94,12 +95,12 @@ extension AppStateStore {
             ChannelProjectList.Project(
                 id: project.id,
                 name: Self.programName(of: project),
-                folder: ChannelText.clip(ChannelText.clean(project.remote?.rootPath ?? ""), to: ChannelLimits.serverFolder),
+                folder: ChannelText.clip(ChannelText.clean(ProjectServerChoice.remote(for: project, on: server).rootPath), to: ChannelLimits.serverFolder),
                 color: "\(project.color)",
                 symbol: ChannelText.clip(ChannelText.clean(project.customSymbolName ?? project.symbol.rawValue), to: ChannelLimits.symbolName),
                 panes: project.layout.paneCount,
                 isOpen: sessions.contains { Self.isFocusable($0, projectID: project.id, onServerPin: server.pin) },
-                opens: programProblem(of: project, pin: server.pin) == nil)
+                opens: programProblem(of: project, on: server) == nil)
         }
         return .listed(ChannelProjectList(projects: projects, server: server.name).fitted())
     }
@@ -115,16 +116,16 @@ extension AppStateStore {
         let server = remote.server
         if let problem = problemOfProjects(for: server) { return .failed(problem) }
         let named = programProjects(for: server).filter { Self.isNamed($0, by: name) }
-        // One answer for a Project that opens elsewhere and one that doesn't exist.
+        // One answer for a Project that wasn't opened there and one that doesn't exist.
         guard let project = named.first else { return .invalid("name") }
         guard named.count == 1 else { return .failed("more than one Project has that name; use its id") }
-        if let refusal = refusal(for: programProblem(of: project, pin: server.pin)) { return .failed(refusal) }
+        if let refusal = refusal(for: programProblem(of: project, on: server)) { return .failed(refusal) }
 
         let origin = ProgramOpenOrigin(requestID: requestID, tabID: location.tab.id, server: server, clock: remote.requestOffers.clock, project: project)
         return .perform { [weak self] finish in
             guard let self else { return finish(.failed(nil)) }
             // With its own server named, only a Session on that server counts as open.
-            requestOpenProject(id: project.id, onServer: project.remote, program: origin) { [weak self] result in
+            requestOpenProject(id: project.id, onServer: ProjectServerChoice.remote(for: project, on: server), program: origin) { [weak self] result in
                 guard let self else { return finish(.failed(nil)) }
                 let outcome = outcome(of: result, for: origin)
                 logger.notice("program project open: tab=\(origin.tabID, privacy: .public) project=\(origin.project.id, privacy: .public) opened=\((try? result.get()) != nil, privacy: .public)")
@@ -178,7 +179,7 @@ extension AppStateStore {
         guard let project = projectStore.project(id: origin.project.id), ProgramProjectRule.isSameDefinition(origin.project, project) else {
             return .failed(Self.changedMeanwhile)
         }
-        return refusal(for: programProblem(of: project, pin: server.pin)).map { .failed($0) }
+        return refusal(for: programProblem(of: project, on: server)).map { .failed($0) }
     }
 
     /// True when `openID` isn't a program's, or may go on.

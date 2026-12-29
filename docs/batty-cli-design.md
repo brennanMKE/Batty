@@ -332,38 +332,19 @@ every paired server (an id on two servers is an error naming them).
   `localProblem` when only the user can fix it, else `retryable`). A key or list that
   can't be read is `key-unavailable` or `store-unreadable`. All exit `4`. A hidden option on an existing verb prints `--<option> isn't
   available in this build`, as `pane split --server` does.
-- **Projects on a server (#0911).** `project create` and `project edit` take
-  `--remote <server>` (matched as `--server` is; the Project stores the full pin
-  and the paired name, never the typed text), `--remote-root <folder>` (the
-  folder on the server, stored as typed after trimming; it must be `~`, `~/…`
-  or `/…`, and a `~` needs quoting so the local shell doesn't expand it) and
-  `--opens-on this-mac|remote`; `edit` also takes `--no-remote`, which clears
-  the remote and sets `this-mac`, as choosing None in the Project Editor does.
-  A first remote without `--remote-root` takes `--path` written `~`-relative;
-  changing the server keeps the folder; `--opens-on` defaults to `this-mac`.
-  `create` may leave out `--path` when both `--remote` and `--remote-root` are
-  given, whatever `--opens-on` says: the Project then names no folder on this
-  Mac (#1090). `edit --no-path` clears the folder; it excludes `--path`, needs
-  a remote (else exit `4`, `path: Choose the Project's root folder.`), and an
-  app that predates it is reported as `this Batty ignored --no-path; update
-  Batty`, exit `1`. `rootPath` in JSON is then `""`, never the stored form, and
-  the text list shows `gordon:~/Developer/app`. `project open` never asks for a
-  folder: it exits `4` and names `project edit --path`. A `--path` that doesn't
-  exist is a warning, not an error. `project list --json` and the
-  create/edit `--json` reply carry `remote {server, pin, rootPath}` and
-  `opensOn` only in a build with the flag and only for a Project with a remote;
-  otherwise the text output doesn't change. The one exception: a create/edit reply to a
-  request that used any of the four options always carries `opensOn`
-  (`this-mac` when the Project has no remote), and when it is missing the CLI
-  exits `1` with `this Batty ignored --<option>; update Batty`, naming the first
-  option given, because an app older than these options saves without them. A remote change is listed in
-  `appliesOnNextOpen` as `remote`. Gate: the options are hidden and refused
-  (`--remote isn't available in this build`, exit `1`) without
-  `listsRemoteCLI`; any remote field, `--no-remote` included, goes through
-  `remoteCLIRefusal()` (exit `4`), and `--remote` also needs a paired server.
-  A request without remote fields never touches the gate, so a plain edit of
-  a remote Project works with the opt-in off. MCP: the same parameters on
-  `project_create` and `project_edit`.
+- **One path, no server (#1349, replaces #0911 and #1090).** A Project has one
+  folder, `--path`, which doesn't have to be on this Mac; `edit --no-path` is
+  refused. It stores no server and no place to open: `project open` opens it on this
+  Mac, `project open --server` on a server. `--remote`, `--opens-on` and
+  `--no-remote` are still accepted, save nothing and give a warning in the reply;
+  `--remote-root` counts as `--path` on `create` without one, and is ignored
+  with the same warning otherwise. `remote` and `opensOn` are
+  gone from `project list --json`; a create/edit reply to a request that used one
+  of the four options still carries `opensOn: "this-mac"`, because an older
+  `batty` takes its absence for an app that ignored the option. The options are
+  hidden and refused (`--remote isn't available in this build`, exit `1`) without
+  `listsRemoteCLI`. MCP: the same parameters on `project_create` and
+  `project_edit`.
 - **Shared Projects (#1013).** `project create` and `project edit` take
   `--shared`, which sets the Project Editor's Shared checkbox; `edit` also takes
   `--no-shared`, which clears it and withdraws the Project from iCloud, so other
@@ -376,22 +357,21 @@ every paired server (an id on two servers is an error naming them).
   --json` always carry `shared`; the `project list` table doesn't change, and
   the create/edit sentence says `Shared Project`. When the reply to a request
   with either option lacks `shared`, the app is older than the options and saved
-  without them: the CLI says so and exits `1`. `--shared` doesn't change
-  `opensOn`. Not gated. MCP: `shared` on `project_create` and `project_edit`,
+  without them: the CLI says so and exits `1`. Not gated. MCP: `shared` on `project_create` and `project_edit`,
   `no-shared` on `project_edit`.
 - **In a remote terminal (#1339)** `project list` and `project open` ask the
   user's Batty, through `project.list` and `project.open`. They know only the
-  Projects that open on the asking server, by its pin; any other gives the same
+  Projects that this Mac opened on the asking server, or saved from a Session
+  there, by its pin; any other gives the same
   answer as one that doesn't exist. Nothing asks: unapproved startup commands, a
   view of the user's Mac or a needed sign-in end the open with exit `4`. `--new`
   and `--server` are refused there with exit `1`.
 - **`project open --server <name>` (#0930).** Opens the Project on a paired
-  server for this open only; the saved Project, its `opensOn` and its
-  approval are never written. The folder is the Project's remote folder when
-  the server is its own, else its root written `~`-relative (absolute outside
+  server for this open only; its definition is never written, only that it was
+  opened there. The folder is its root, written `~`-relative (absolute outside
   home). An existing Session is focused only when it is already on that
   server; `--new` always opens another. Startup commands are checked against
-  the Project as it opens there, and that approval isn't remembered. The CLI
+  the Project as it opens there, and that approval is kept for that server only. The CLI
   doesn't sign in: a server that needs it fails each Tab's create. Gate: hidden
   and refused (`--server isn't available in this build`, exit `1`) without
   `listsRemoteCLI`; the app refuses through `remoteCLIRefusal()`, an unknown or

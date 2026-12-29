@@ -657,17 +657,16 @@ struct ProjectStartupCommandKeepTests {
         }
     }
 
-    // MARK: - A one-off on the server the Project now opens on
+    // MARK: - A Session in another folder there than the Project now has
 
     private static let gordonApp = ProjectRemote(serverKeyHash: "aa11", serverName: "gordon", rootPath: "/srv/app")
 
-    /// The Project opens on gordon in `/srv` with `saved`; its Session has
-    /// Tabs in `folders` there and a one-off in `/srv/app` from before.
-    private func staleOneOff(_ f: RemoteProjectFixture, saved: [ProjectTab], folders: [String]) throws -> (Project, SessionRuntime) {
+    /// The Project's folder is `/srv`, with `saved`; its Session has Tabs in
+    /// `folders` on gordon and opened there in `/srv/app` before.
+    private func movedSession(_ f: RemoteProjectFixture, saved: [ProjectTab], folders: [String]) throws -> (Project, SessionRuntime) {
         var project = f.project
-        project.rootPath = f.base.path
+        project.rootPath = "/srv"
         project.layout = layout(saved)
-        project.remote = ProjectRemote(serverKeyHash: "aa11", serverName: "gordon", rootPath: "/srv")
         try f.store.projectStore.upsert(project)
         let session = try #require(f.store.windows.first?.sessions.first)
         let live = folders.map { folder in
@@ -695,10 +694,10 @@ struct ProjectStartupCommandKeepTests {
 
     /// Measured from `/srv/app` both live Tabs look like the saved ones, but
     /// the first is the second saved Tab's folder.
-    @Test func aStaleOneOffNeverGivesACommandToAnotherTab() throws {
+    @Test func aChangedFolderNeverGivesACommandToAnotherTab() throws {
         let f = try RemoteProjectFixture(plainSession: true)
         defer { f.tearDown() }
-        let (project, session) = try staleOneOff(
+        let (project, session) = try movedSession(
             f, saved: [ProjectTab(workingDirectory: "web", startupCommand: "make web"), ProjectTab(workingDirectory: "app/web", startupCommand: "make app")],
             folders: ["/srv/app/web", "/srv/app/app/web"])
         forgetCommandsAndPlaces(session)
@@ -707,18 +706,18 @@ struct ProjectStartupCommandKeepTests {
         #expect(tabs(session).allSatisfy { $0.startupCommandRecord == .notRecorded })
     }
 
-    @Test func commandsSettleAfterASaveFromAStaleOneOff() async throws {
+    @Test func commandsSettleAfterASaveFromAnotherFolder() async throws {
         let f = try RemoteProjectFixture(plainSession: true)
         defer { f.tearDown() }
-        let (project, session) = try staleOneOff(f, saved: [ProjectTab()], folders: ["/srv/app/web", "/srv/web"])
+        let (project, session) = try movedSession(f, saved: [ProjectTab()], folders: ["/srv/app/web", "/srv/web"])
         for (tab, command) in zip(tabs(session), ["make app", "make web"]) { tab.projectStartupCommand = command }
         guard case .success = await f.store.editProjectForXPC(ProjectWriteRequest(target: project.name, layout: .fromSession(session.id))) else {
             Issue.record("refused"); return
         }
         let saved = try #require(f.store.projectStore.project(id: project.id))
         #expect(saved.layout.panes.flatMap(\.tabs).map(\.workingDirectory) == ["app/web", "web"])
-        for oneOff in [Self.gordonApp, nil] {
-            session.remoteOverride = oneOff
+        for opened in [Self.gordonApp, ProjectRemote(serverKeyHash: "aa11", serverName: "gordon", rootPath: "/srv")] {
+            session.remoteOverride = opened
             forgetCommandsAndPlaces(session)
             f.store.settleRestoredStartupCommands(of: session, from: saved)
             #expect(tabs(session).map(\.projectStartupCommand) == ["make app", "make web"])
@@ -734,8 +733,6 @@ struct ProjectStartupCommandKeepTests {
         var project = f.project
         project.rootPath = f.base.path
         project.layout = layout(saved)
-        project.remote = nil
-        project.opensOn = .thisMac
         try f.store.projectStore.upsert(project)
         let session = try #require(f.store.windows.first?.sessions.first)
         let remote = TabRuntime(remote: RemoteTabSpec(
@@ -774,14 +771,13 @@ struct ProjectStartupCommandKeepTests {
         #expect(tabs(session).map(\.projectStartupCommand) == [nil, "make root"])
     }
 
-    /// With no folder on this Mac a local Tab's folder is unknown. It must not
-    /// become the root, which would make it look like the third saved Tab.
-    @Test func restoredCommandsSettleWithoutAFolder() throws {
+    /// A local Tab outside the Project's folder. It must not count as in the
+    /// root, which would make it look like the third saved Tab.
+    @Test func restoredCommandsSettleBesideATabElsewhere() throws {
         let f = try RemoteProjectFixture(plainSession: true)
         defer { f.tearDown() }
         var project = f.project
-        project.rootPath = ""
-        project.remote = ProjectRemote(serverKeyHash: "aa11", serverName: "gordon", rootPath: "/srv/app")
+        project.rootPath = "/srv/app"
         project.layout = layout([
             ProjectTab(workingDirectory: "web", startupCommand: "make web"), ProjectTab(workingDirectory: "src", startupCommand: "make src"),
             ProjectTab(startupCommand: "make root"),
@@ -799,6 +795,7 @@ struct ProjectStartupCommandKeepTests {
         session.tree.root = .leaf(pane)
         session.tree.focusedPaneID = pane.id
         session.linkProject(id: project.id, symbol: nil, symbolName: nil)
+        session.remoteOverride = Self.gordonApp
         forgetCommandsAndPlaces(session)
         for (index, tab) in tabs(session).enumerated() { tab.projectBackgroundSeed = ProjectBackgroundSeed(slot: 0, tab: index, value: nil) }
         f.store.settleRestoredStartupCommands(of: session, from: project)

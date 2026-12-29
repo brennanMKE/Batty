@@ -5,7 +5,7 @@ import Foundation
 /// A part of a Project that a rebase takes whole, from the draft or from what
 /// is stored.
 enum ProjectRebaseGroup: Hashable {
-    case name, root, color, symbol, theme, remote, background
+    case name, root, color, symbol, theme, background
     case shared, runStartupCommandsOnOpen, notificationsMuted, paneListExpanded
     /// The whole layout, when it isn't certain which Tab is which.
     case layout
@@ -23,14 +23,14 @@ enum ProjectRebaseGroup: Hashable {
     var isInLayout: Bool {
         switch self {
         case .paneHidden, .repository, .logs, .unrecognizedPane, .paneBackground, .tabTitle, .tabFolderAndCommand, .tabBackground: true
-        case .name, .root, .color, .symbol, .theme, .remote, .background, .shared, .runStartupCommandsOnOpen, .notificationsMuted,
+        case .name, .root, .color, .symbol, .theme, .background, .shared, .runStartupCommandsOnOpen, .notificationsMuted,
              .paneListExpanded, .layout: false
         }
     }
 
     /// Every group outside the layout.
     static let outsideLayout: [ProjectRebaseGroup] = [
-        .name, .root, .color, .symbol, .theme, .remote, .background, .shared, .runStartupCommandsOnOpen, .notificationsMuted, .paneListExpanded,
+        .name, .root, .color, .symbol, .theme, .background, .shared, .runStartupCommandsOnOpen, .notificationsMuted, .paneListExpanded,
     ]
 }
 
@@ -86,10 +86,6 @@ extension Project {
             result.customSymbolName = stored.customSymbolName
         }
         if choice.takesStored(.theme, own, base, stored, { $0.theme == $1.theme }) { result.theme = stored.theme }
-        if choice.takesStored(.remote, own, base, stored, { $0.remote == $1.remote && $0.opensOn == $1.opensOn }) {
-            result.remote = stored.remote
-            result.opensOn = stored.opensOn
-        }
         if choice.takesStored(.background, own, base, stored, { $0.background == $1.background && $0.sharedImage == $1.sharedImage }) {
             result.background = stored.background
             result.sharedImage = stored.sharedImage
@@ -107,7 +103,7 @@ extension Project {
         result.layout = choice.layout(own.layout, base: base.layout, stored: stored.layout)
 
         result.approvedCommandsHash = stored.approvedCommandsHash
-        result.approvedHereHash = stored.approvedHereHash
+        result.hosts = stored.hosts
         result.lastOpenedAt = stored.lastOpenedAt
         result.modifiedAt = stored.modifiedAt
         result.sharedName = stored.sharedName
@@ -130,7 +126,7 @@ extension Project {
         func definition(_ project: Project) -> Project {
             var copy = project
             copy.approvedCommandsHash = nil
-            copy.approvedHereHash = nil
+            copy.hosts = [:]
             copy.lastOpenedAt = nil
             copy.modifiedAt = nil
             copy.sharedName = nil
@@ -170,7 +166,6 @@ extension Project {
             case .color: (result.color, result.customColorHex) = (stored.color, stored.customColorHex)
             case .symbol: (result.symbol, result.customSymbolName) = (stored.symbol, stored.customSymbolName)
             case .theme: result.theme = stored.theme
-            case .remote: (result.remote, result.opensOn) = (stored.remote, stored.opensOn)
             case .background: (result.background, result.sharedImage) = (stored.background, stored.sharedImage)
             case .shared: result.isShared = stored.isShared
             case .runStartupCommandsOnOpen: result.runStartupCommandsOnOpen = stored.runStartupCommandsOnOpen
@@ -294,7 +289,7 @@ extension Project {
     /// measured from another root, where both lead to the same place: the
     /// Session didn't change those. Only where `stored` has another folder now.
     func layoutMeasured(like captured: Project, where stored: ProjectLayout) -> ProjectLayout {
-        guard rootPath != captured.rootPath, !opensRemotely, !captured.opensRemotely,
+        guard rootPath != captured.rootPath,
               layout.hasSameArrangement(as: captured.layout), layout.hasSameArrangement(as: stored) else { return layout }
         let (own, now) = (captured.layout.panes, stored.panes)
         var result = layout

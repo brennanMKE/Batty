@@ -7,9 +7,9 @@ import GatewayProtocol
 import Testing
 @testable import BattyKit
 
-/// Every way a Project can change under a Session with a one-off Open on
-/// Server, then every way to save that Session. The expected result is where
-/// each Tab opens, not the rule that picks the folder.
+/// Every way a Project's folder can change under a Session that is on a server,
+/// then every way to save that Session. The expected result is where each Tab
+/// opens, not the rule that picks the folder.
 @MainActor
 struct OneOffFolderSweepTests {
     private static let gordon = RemoteServerRef(pin: "aa11", name: "gordon")
@@ -71,23 +71,20 @@ struct OneOffFolderSweepTests {
         session.tree.focusedPaneID = session.tree.root.firstLeafPane.id
         var base = f.project
         base.rootPath = f.base.path
-        base.remote = nil
-        base.opensOn = .thisMac
         base.color = .pink
         base.notificationsMuted = session.notificationsMuted
         base.paneListExpanded = session.isPaneListExpanded
         let decoy = Project(
             name: "Decoy", rootPath: f.base.path, color: .pink,
             layout: ProjectLayout(root: .pane(.terminal(tabs: [ProjectTab(title: "keep", workingDirectory: "web", startupCommand: "make keep")]))),
-            runStartupCommandsOnOpen: true, remote: Self.folder("/srv/app", on: Self.gordon), opensOn: .remote)
+            runStartupCommandsOnOpen: true)
         try f.store.projectStore.upsert(decoy)
         return World(f: f, session: session, tabs: tabs, views: views, base: base, decoy: try #require(f.store.projectStore.project(id: decoy.id)))
     }
 
     private func editor(_ w: World, _ draft: ProjectDraft) -> ProjectEditorViewModel {
         let model = ProjectEditorViewModel(
-            store: w.store.projectStore, backgrounds: w.store.projectBackgrounds, featureFlags: w.store.featureFlags,
-            remoteServers: { w.f.directory.servers }, remoteGateOpen: { w.store.remoteTerminalsEnabled })
+            store: w.store.projectStore, backgrounds: w.store.projectBackgrounds, featureFlags: w.store.featureFlags)
         ProjectEditorWindowController.connectSaves(of: model, to: w.store)
         model.requestNavigation(.newDraft(draft))
         return model
@@ -107,11 +104,10 @@ struct OneOffFolderSweepTests {
         }
     }
 
-    private func change(_ w: World, to remote: ProjectRemote?, opensOn: ProjectOpensOn, by change: Change) async throws {
+    private func change(_ w: World, to folder: String, by change: Change) async throws {
         let before = try w.current()
         var after = before
-        after.remote = remote
-        after.opensOn = opensOn
+        after.rootPath = folder
         switch change {
         case .stored:
             try w.store.projectStore.upsert(after)
@@ -120,20 +116,14 @@ struct OneOffFolderSweepTests {
             w.store.applyRemoteProjectChanges([ProjectRemoteChange(previous: before, merged: after)], isDark: true)
         case .editor:
             let model = editor(w, ProjectDraft(stored: before))
-            if let remote {
-                model.setRemoteServer(pin: remote.serverKeyHash)
-                model.setRemoteRoot(remote.rootPath)
-                model.setOpensOn(opensOn)
-            }
+            model.setRootPath(folder)
             #expect(model.save() != nil)
         case .edit:
-            let request = ProjectWriteRequest(
-                target: w.base.name, remoteServer: remote?.serverName, clearRemote: remote == nil ? true : nil,
-                remoteRoot: remote?.rootPath, opensOn: remote == nil ? nil : (opensOn == .remote ? "remote" : "this-mac"))
+            let request = ProjectWriteRequest(target: w.base.name, rootPath: folder)
             guard case .success = await w.store.editProjectForXPC(request) else { throw SaveFailed() }
         }
         let now = try w.current()
-        #expect(now.remote == remote && now.opensOn == opensOn && now.layout == before.layout)
+        #expect(now.rootPath == folder && now.layout == before.layout)
     }
 
     private struct SaveFailed: Error {}
@@ -155,45 +145,35 @@ struct OneOffFolderSweepTests {
     }
 
     /// Whether a thing at `place`, saved as `relative`, is right: it opens
-    /// where it was, or it is reset with a note because it lies outside.
+    /// where it was; it was in the folder the Session opened in, and is in the
+    /// same one below the Project's folder now; or it is reset with a note.
     private func isRight(_ relative: String, _ place: Place, noted: Bool, project: Project, oneOff: ProjectRemote?) -> Bool {
-        let opened: ProjectRemote? = if project.opensRemotely, project.remote?.serverKeyHash == place.server.pin {
-            project.remote
-        } else if oneOff?.serverKeyHash == place.server.pin {
-            oneOff
-        } else {
-            nil
+        guard let oneOff, oneOff.serverKeyHash == place.server.pin else { return relative == "." && noted }
+        let now = ProjectServerChoice.remote(for: project, on: place.server)
+        for opened in [now, oneOff] where place.folder == opened.rootPath || place.folder.hasPrefix(opened.rootPath + "/") {
+            return !noted && opened.directory(relative) == place.folder
         }
-        guard let opened else { return relative == "." && noted }
-        let isInside = place.folder == opened.rootPath || place.folder.hasPrefix(opened.rootPath + "/")
-        return isInside ? !noted && opened.directory(relative) == place.folder : noted && relative == "."
+        return noted && relative == "."
     }
 
     @Test func everySaveOpensTabsWhereTheyWere() async throws {
         let w = try world()
         defer { w.f.tearDown() }
         let oneOffs = [nil, Self.folder("/srv/app", on: Self.gordon), Self.folder("/srv/app", on: Self.rimu)]
-        let targets: [(remote: ProjectRemote?, opensOn: ProjectOpensOn)] = [
-            (nil, .thisMac), (Self.folder("/srv", on: Self.gordon), .thisMac),
-            (Self.folder("/srv", on: Self.gordon), .remote), (Self.folder("/srv/app/web", on: Self.gordon), .remote),
-            (Self.folder("/opt/x", on: Self.gordon), .remote), (Self.folder("/srv", on: Self.rimu), .remote),
-        ]
+        let targets = [w.f.base.path, "/srv", "/srv/app", "/srv/app/web", "/opt/x"]
         var cases = 0
         for oneOff in oneOffs {
             for target in targets {
                 for how in Change.allCases {
                     for save in Save.allCases {
                         cases += 1
-                        let name: Comment = "one-off \(oneOff?.serverName ?? "none"), Project \(target.remote?.serverName ?? "none") \(target.remote?.rootPath ?? "") \(target.opensOn), \(how), \(save)"
+                        let name: Comment = "on \(oneOff?.serverName ?? "this Mac"), Project in \(target), \(how), \(save)"
                         try reset(w, oneOff: oneOff)
-                        try await change(w, to: target.remote, opensOn: target.opensOn, by: how)
-                        let isRedundant = target.opensOn == .remote && target.remote?.serverKeyHash == oneOff?.serverKeyHash
-                        #expect(w.session.remoteOverride == (isRedundant && how != .stored ? nil : oneOff), name)
-
+                        try await change(w, to: target, by: how)
                         let before = try w.current()
                         let notes = try await self.save(w, by: save)
                         let saved = try w.current()
-                        #expect(w.session.remoteOverride == (isRedundant ? nil : oneOff), name)
+                        #expect(w.session.remoteOverride == oneOff, name)
 
                         let tabs = saved.layout.panes[0].tabs
                         #expect(tabs.map(\.title) == w.tabs.map(\.titleOverride), name)
@@ -202,7 +182,7 @@ struct OneOffFolderSweepTests {
                             let noted = notes.contains(ProjectEditorField.tabDirectory(slot: 0, tab: index).cliPath)
                             #expect(isRight(tabs[index].workingDirectory, place, noted: noted, project: before, oneOff: oneOff), "\(name) tab \(index): \(tabs[index].workingDirectory)")
                         }
-                        let kept = Self.views.filter { $0.server.pin == oneOff?.serverKeyHash || (before.opensRemotely && $0.server.pin == before.remote?.serverKeyHash) }
+                        let kept = Self.views.filter { $0.server.pin == oneOff?.serverKeyHash }
                         let git = saved.layout.panes.dropFirst()
                         #expect(git.count == kept.count && git.allSatisfy { $0.kind == .gitStatus }, name)
                         for (slot, (pane, place)) in zip(git, kept).enumerated() {
@@ -231,6 +211,6 @@ struct OneOffFolderSweepTests {
                 }
             }
         }
-        #expect(cases == 144)
+        #expect(cases == 120)
     }
 }

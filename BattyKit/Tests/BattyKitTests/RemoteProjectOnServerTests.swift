@@ -6,20 +6,18 @@ import Foundation
 import GatewayProtocol
 import Testing
 
-/// Open on Server (#0930): a Project opens on a paired server this one time,
+/// Open on Remote (#0930): a Project opens on a paired server this one time,
 /// and its saved definition never changes.
 extension RemoteProjectOpenTests {
     static let rimu = GatewayPairedServer(pin: "bb22", name: "Rimu's Mac Studio", pairedAt: .distantPast, lastConnectedAt: nil, addresses: [], lastWorkingAddress: nil, shortName: "rimu")
     static let gordonRef = RemoteServerRef(pin: "aa11", name: "gordon")
     static let rimuRef = RemoteServerRef(pin: "bb22", name: "rimu")
 
-    /// Saves the fixture's Project as one that opens on this Mac, with a
-    /// remote on another server, so a one-off open differs from it.
+    /// Saves the fixture's Project as one that was opened on another server.
     @discardableResult
-    private func savedOnThisMac(_ f: RemoteProjectFixture, remote: ProjectRemote? = ProjectRemote(serverKeyHash: "cc33", serverName: "elsewhere", rootPath: "~/elsewhere")) throws -> Project {
+    private func savedOnThisMac(_ f: RemoteProjectFixture) throws -> Project {
         var project = f.project
-        project.remote = remote
-        project.opensOn = .thisMac
+        project.hosts["cc33"] = ProjectHostUse()
         try f.store.projectStore.upsert(project)
         return try #require(f.store.projectStore.project(id: project.id))
     }
@@ -48,10 +46,10 @@ extension RemoteProjectOpenTests {
         _ = try f.store.openProject(id: saved.id, onServer: oneOff(f, on: Self.gordonRef))
         var after = try #require(f.store.projectStore.project(id: saved.id))
         #expect(after.lastOpenedAt != nil)
+        #expect(after.hosts["aa11"]?.lastOpenedAt == after.lastOpenedAt)
         after.lastOpenedAt = saved.lastOpenedAt
-        #expect(after == saved, "remote, Open on and modifiedAt stay as saved")
-        #expect(after.opensOn == .thisMac)
-        #expect(after.remote?.serverKeyHash == "cc33")
+        after.hosts["aa11"] = nil
+        #expect(after == saved, "only what this Mac notes about opening it changes")
     }
 
     @Test func openOnServerSetsTheSessionsRemoteOverrideAndHome() throws {
@@ -90,17 +88,7 @@ extension RemoteProjectOpenTests {
         #expect(!plain.wasCreated, "a plain open still focuses a Session of the Project")
     }
 
-    @Test func openOnServerWithTheSavedServerIsAPlainOpen() async throws {
-        let f = try RemoteProjectFixture()
-        defer { f.tearDown() }
-        #expect(f.store.openProjectOnServer(id: f.project.id, server: Self.gordonRef) == .opening(Self.gordonRef))
-        await awaitTaskBounded(f.store.projectOpenTask)
-        let session = try #require(f.store.windows.flatMap(\.sessions).first { $0.projectID == f.project.id })
-        #expect(session.remoteOverride == nil)
-        #expect(session.remoteHome?.folder == RemoteProjectFixture.remoteRoot)
-    }
-
-    @Test func openOnServerOnTheSavedServerDoesNotFocusAOneOffOnAnother() throws {
+    @Test func openOnServerDoesNotFocusASessionOnAnother() throws {
         let f = try RemoteProjectFixture(servers: [RemoteProjectFixture.gordon, Self.rimu])
         defer { f.tearDown() }
         let away = try f.store.openProject(id: f.project.id, onServer: oneOff(f, on: Self.rimuRef))
@@ -109,10 +97,9 @@ extension RemoteProjectOpenTests {
         #expect(saved.wasCreated)
         #expect(saved.session.id != away.session.id)
         #expect(saved.session.remoteHome?.server.pin == "aa11")
-        #expect(saved.session.remoteOverride == nil, "the saved server is a plain open")
     }
 
-    @Test func requestOpenOnTheSavedServerDoesNotFocusAOneOffOnAnother() async throws {
+    @Test func requestOpenDoesNotFocusASessionOnAnother() async throws {
         let f = try RemoteProjectFixture(servers: [RemoteProjectFixture.gordon, Self.rimu])
         defer { f.tearDown() }
         let away = try f.store.openProject(id: f.project.id, onServer: oneOff(f, on: Self.rimuRef))
@@ -125,7 +112,7 @@ extension RemoteProjectOpenTests {
         #expect(opened.session.remoteHome?.server.pin == "aa11")
     }
 
-    @Test func requestOpenOnTheSavedServerAsksTrustInsteadOfSkippingToAOneOff() async throws {
+    @Test func requestOpenAsksTrustInsteadOfSkippingToAnotherServer() async throws {
         let f = try RemoteProjectFixture(startupCommand: "make", servers: [RemoteProjectFixture.gordon, Self.rimu])
         defer { f.tearDown() }
         let away = try f.store.openProject(id: f.project.id, onServer: oneOff(f, on: Self.rimuRef))
@@ -136,20 +123,20 @@ extension RemoteProjectOpenTests {
         #expect(result == nil, "the rimu Session is not focused in its place")
         let request = try #require(f.store.windows.flatMap(\.pendingStartupTrusts).first)
         #expect(request.openID == requestID)
-        #expect(request.canRemember, "the saved server keeps its stored approval")
+        #expect(request.canRemember, "each server keeps its own approval")
         f.store.resolveStartupTrust(requestID: request.id, choice: .run(rememberApproval: false))
         await awaitTaskBounded(f.store.projectOpenTask)
         let opened = try #require(try result?.get())
         #expect(opened.wasCreated)
         #expect(opened.session.id != away.session.id)
         #expect(opened.session.remoteHome?.server.pin == "aa11")
-        #expect(opened.session.startupCommandsHashRun == f.project.startupCommandsHash)
+        #expect(opened.session.startupCommandsHashRun == f.project.opening(on: try oneOff(f, on: Self.gordonRef)).startupCommandsHash)
     }
 
-    @Test func openOnServerOnTheSavedServerFocusesASessionThere() async throws {
+    @Test func openOnServerFocusesASessionThere() async throws {
         let f = try RemoteProjectFixture(servers: [RemoteProjectFixture.gordon, Self.rimu])
         defer { f.tearDown() }
-        let plain = try f.store.openProject(id: f.project.id)
+        let plain = try f.store.openProject(id: f.project.id, onServer: oneOff(f, on: Self.gordonRef))
         #expect(plain.session.remoteHome?.server.pin == "aa11")
         _ = try f.store.openProject(id: f.project.id, onServer: oneOff(f, on: Self.rimuRef))
         let again = try f.store.openProject(id: f.project.id, onServer: oneOff(f, on: Self.gordonRef))
@@ -179,7 +166,7 @@ extension RemoteProjectOpenTests {
     @Test func openOnServerWithSeveralServersPresentsTheSelector() async throws {
         let f = try RemoteProjectFixture(plainSession: true, servers: [RemoteProjectFixture.gordon, Self.rimu])
         defer { f.tearDown() }
-        let saved = try savedOnThisMac(f, remote: nil)
+        let saved = try savedOnThisMac(f)
         RemoteCreateMemory.setDefaultServerPin("bb22", defaults: f.defaults)
         let window = f.store.windows[0]
         #expect(f.store.openProjectOnServer(id: saved.id, in: window) == .choosing)
@@ -206,7 +193,7 @@ extension RemoteProjectOpenTests {
         let session = try f.store.openProject(id: f.project.id, onServer: oneOff(f, on: Self.rimuRef)).session
         #expect(session.remoteHome?.server.pin == "bb22")
         f.store.refreshRemoteHomes()
-        #expect(session.remoteHome?.server.pin == "bb22", "the saved Project's own server is aa11")
+        #expect(session.remoteHome?.server.pin == "bb22")
     }
 
     @Test func cmdTInAOneOffSessionCreatesOnItsServer() throws {
@@ -236,7 +223,7 @@ extension RemoteProjectOpenTests {
     }
 
     /// The `SaveSessionAsProjectTests` case, here for this fixture's remote Tabs.
-    @Test func updateFromAOneOffSessionKeepsTheSavedRemote() throws {
+    @Test func updateFromARemoteSessionKeepsTheFolder() throws {
         let f = try RemoteProjectFixture()
         defer { f.tearDown() }
         let saved = try savedOnThisMac(f)
@@ -247,8 +234,7 @@ extension RemoteProjectOpenTests {
             tab.remote?.apply(RemoteTerminalSnapshot(terminalID: "t\(index)", connection: .connecting, metadata: TerminalMetadata(workingDirectory: folder)))
         }
         let draft = SaveSessionAsProject.draft(for: session, destination: .update(saved.id), store: f.store)
-        #expect(draft.remote == saved.remote)
-        #expect(draft.opensOn == .thisMac)
+        #expect(draft.rootPath == saved.rootPath)
         let folders = draft.layout.panes.filter { $0.kind == .terminal }.flatMap(\.tabs).map(\.workingDirectory)
         #expect(folders == [".", "src", "docs"], "the one-off Tabs relativize against the one-off root: \(folders)")
     }
@@ -263,42 +249,38 @@ extension RemoteProjectOpenTests {
         #expect(session.remoteOverride == nil)
     }
 
-    // MARK: - After the Project moves to the one-off's server
+    // MARK: - After the Project's folder changes
 
-    /// A one-off on gordon in `/srv/app`, and the Project as it then opens
-    /// there in `/srv`, its second Tab in `app/src`. Not stored yet.
-    private func movedToTheOneOffsServer(_ f: RemoteProjectFixture) throws -> (session: SessionRuntime, before: Project, after: Project) {
-        let before = try savedOnThisMac(f, remote: ProjectRemote(serverKeyHash: "aa11", serverName: "gordon", rootPath: "/srv/app"))
+    /// Open on gordon in `/srv/app`, and then the Project's folder becomes `/srv`.
+    private func withAnotherFolder(_ f: RemoteProjectFixture) throws -> SessionRuntime {
+        var before = f.project
+        before.rootPath = "/srv/app"
+        try f.store.projectStore.upsert(before)
+        before = try #require(f.store.projectStore.project(id: before.id))
         let session = try f.store.openProject(id: before.id, onServer: oneOff(f, on: Self.gordonRef)).session
-        #expect(session.remoteOverride?.rootPath == "/srv/app")
         var after = try #require(f.store.projectStore.project(id: before.id))
-        after.remote?.rootPath = "/srv"
-        after.opensOn = .remote
-        var panes = after.layout.panes
-        panes[0].tabs[1].workingDirectory = "app/src"
-        after.layout.root = after.layout.root.withPanes(panes)
-        return (session, before, after)
-    }
-
-    @Test func startMyOwnAfterTheOneOffIsForgottenUsesTheProjectsFolder() throws {
-        let f = try RemoteProjectFixture()
-        defer { f.tearDown() }
-        let (session, before, after) = try movedToTheOneOffsServer(f)
+        after.rootPath = "/srv"
         try f.store.projectStore.upsert(after)
         f.store.applyProjectSave(previous: before, saved: after)
+        #expect(session.remoteOverride?.rootPath == "/srv/app")
+        return session
+    }
+
+    @Test func startMyOwnStaysInTheFolderTheSessionOpenedIn() throws {
+        let f = try RemoteProjectFixture()
+        defer { f.tearDown() }
+        let session = try withAnotherFolder(f)
         let tab = try #require(session.tree.allPanes.first?.tabs.dropFirst().first)
         tab.remote?.apply(RemoteTerminalSnapshot(
             terminalID: "theirs", connection: .live(.observer), slotResolution: .observing,
-            observedSlot: ObservedSlot(origin: .device(name: "MacBook Pro"), projectID: before.id.uuidString.lowercased(), slot: "0.1")))
+            observedSlot: ObservedSlot(origin: .device(name: "MacBook Pro"), projectID: f.project.id.uuidString.lowercased(), slot: "0.1")))
         #expect(try #require(f.store.startMyOwnTarget(tabID: tab.id)).request.workingDirectory == "/srv/app/src")
     }
 
-    @Test func newTabFromALocalTabFollowsTheProjectsFolder() throws {
+    @Test func newTabFromALocalTabStaysOnTheServer() throws {
         let f = try RemoteProjectFixture()
         defer { f.tearDown() }
-        let (session, before, after) = try movedToTheOneOffsServer(f)
-        try f.store.projectStore.upsert(after)
-        f.store.applyProjectSave(previous: before, saved: after)
+        let session = try withAnotherFolder(f)
         let pane = session.tree.root.firstLeafPane
         let local = TabRuntime(workingDirectory: f.base.path, hostBridgeFactory: .disabled)
         pane.tabs.append(local)
@@ -306,17 +288,7 @@ extension RemoteProjectOpenTests {
         let tab = try #require(f.store.newTabFollowingHome(in: try f.window(of: session), paneID: pane.id))
         #expect(tab.isRemote)
         #expect(f.requests.last?.0.pin == "aa11")
-        #expect(f.lastCreate?.folder == "/srv")
-    }
-
-    @Test func aSyncedChangeForgetsARedundantOneOff() throws {
-        let f = try RemoteProjectFixture()
-        defer { f.tearDown() }
-        let (session, before, after) = try movedToTheOneOffsServer(f)
-        try f.store.projectStore.upsert(after)
-        f.store.applyRemoteProjectChanges([ProjectRemoteChange(previous: before, merged: after)], isDark: true)
-        #expect(session.remoteOverride == nil)
-        #expect(session.remoteHome == SessionRemoteHome(server: Self.gordonRef, folder: "/srv", localRoot: nil))
+        #expect(f.lastCreate?.folder == "/srv/app")
     }
 
     // MARK: - batty project open --server (the app side)
@@ -348,7 +320,7 @@ extension RemoteProjectOpenTests {
         #expect(reply.server == "gordon" && reply.created)
         let session = try #require(f.store.windows.flatMap(\.sessions).first { $0.id == reply.sessionID })
         #expect(session.remoteHome?.server.pin == "aa11")
-        #expect(f.store.projectStore.project(id: saved.id)?.opensOn == .thisMac)
+        #expect(f.store.projectStore.project(id: saved.id)?.opensRemotely == false)
     }
 
     @Test func projectOpenWithUnknownServerFails() async throws {
@@ -378,7 +350,7 @@ extension RemoteProjectOpenTests {
     }
 
     @Test func projectOpenWithoutServerRepliesNoServer() async throws {
-        let f = try RemoteProjectFixture()
+        let f = try RemoteProjectFixture(localRootExists: true)
         defer { f.tearDown() }
         let (outcome, _) = await openForXPC(f, server: nil)
         guard case .opened(let reply)? = outcome else {
@@ -418,8 +390,7 @@ extension RemoteProjectOpenTests {
         panes[2].background = projectBackgroundValue(path: nil)
         panes[2].image = pane.image
         project.layout.root = project.layout.root.withPanes(panes)
-        project.remote = ProjectRemote(serverKeyHash: "cc33", serverName: "elsewhere", rootPath: "~/elsewhere")
-        project.opensOn = .thisMac
+        project.hosts["cc33"] = ProjectHostUse()
         try f.store.projectStore.upsert(project)
         let saved = try #require(f.store.projectStore.project(id: project.id))
         #expect(!saved.tabImages.isEmpty)
@@ -475,9 +446,8 @@ extension RemoteProjectOpenTests {
         await f.store.tabImageRequest?.value
         expectResolved(f, imaged)
         var after = try #require(f.store.projectStore.project(id: imaged.saved.id))
-        #expect(after.opensOn == .thisMac)
-        #expect(after.remote?.serverKeyHash == "cc33")
         after.lastOpenedAt = imaged.saved.lastOpenedAt
+        after.hosts["aa11"] = nil
         var expected = imaged.saved
         var panes = expected.layout.panes
         panes[0].tabs[0].background = projectBackgroundValue(path: imaged.tabPath)
@@ -508,15 +478,13 @@ extension RemoteProjectOpenTests {
         #expect(opened.session.startupCommandsHashRun == oneOffHash)
     }
 
-    /// A one-off approval is never remembered by the sheet, but `decide`
-    /// accepts a stored approval of the one-off's own hash.
     @Test func requestOpenOnServerWithImagesPreApprovedOpensOnTheServer() async throws {
         let f = try RemoteProjectFixture(startupCommand: "make")
         defer { f.tearDown() }
         let imaged = try await savedWithImages(f)
         let remote = try oneOff(f, on: Self.gordonRef)
         let hash = imaged.saved.opening(on: remote).startupCommandsHash
-        try f.store.projectStore.recordApproval(id: imaged.saved.id, .asNamed(hash))
+        try f.store.projectStore.recordApproval(id: imaged.saved.id, .host(pin: "aa11", hash))
         let approved = try #require(f.store.projectStore.project(id: imaged.saved.id))
         #expect(ProjectStartupTrust.decide(approved.opening(on: remote)) == .runWithoutPrompt)
         var result: Result<AppStateStore.ProjectOpenResult, Error>?

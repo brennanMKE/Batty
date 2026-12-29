@@ -95,7 +95,7 @@ struct ProjectWriteXPCTests {
         let gone = f.base.appendingPathComponent("gone").path
         let created = try #require(reply(await create(store, ProjectWriteRequest(name: "A", rootPath: gone))))
         #expect(created.rootPath == gone)
-        #expect(created.warnings == ["path: This folder isn't on this Mac. The Project can't open here until it is."])
+        #expect(created.warnings == ["path: This folder isn't on this Mac."])
         #expect(store.projectStore.project(named: "A")?.rootPath == gone)
         #expect(!FileManager.default.fileExists(atPath: gone))
     }

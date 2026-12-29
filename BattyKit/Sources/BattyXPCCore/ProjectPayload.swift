@@ -17,7 +17,7 @@ public nonisolated struct ProjectListEntry: Codable, Sendable, Equatable {
     /// A Session opened from this Project exists in some Window.
     public let isOpen: Bool
     public let look: ProjectLookPayload?
-    /// Set only in a build with Remote Terminals, for a Project with a remote.
+    /// Set only by an app before 1.6.11, whose Projects could have a server.
     public let remote: ProjectRemotePayload?
     /// A `ProjectOpensOnOption` raw value.
     public let opensOn: String?

@@ -379,7 +379,7 @@ nonisolated struct ChannelRequestTests {
             #expect(refused(.projectEdit, "{\"target\":\"a\",\(args)}") == field, "\(args)")
         }
         for name in ["remote-root", "opens-on"] {
-            #expect(refused(.projectCreate, #"{"from-session":true,"\#(name)":"\#(name == "opens-on" ? "remote" : "~/App")"}"#) == name)
+            #expect(refused(.projectCreate, #"{"from-session":true,"\#(name)":"\#(name == "opens-on" ? "remote" : "~/App")"}"#) == nil, "it needs no remote")
         }
         #expect(refused(.projectCreate, #"{"from-session":true,"opacity":20}"#) == "opacity")
         #expect(refused(.projectCreate, #"{"from-session":true,"opacity":20,"no-background":true}"#) == "opacity")

@@ -274,6 +274,7 @@ public final class BellNotifier: BellNotifying {
         if let projectID {
             info[ScheduledReminderNotification.projectIDUserInfoKey] = projectID.uuidString
         }
+        info[ScheduledReminderNotification.hostPinUserInfoKey] = fired.hostPin
         if let note = fired.note {
             info[ScheduledReminderNotification.noteUserInfoKey] = note
         }

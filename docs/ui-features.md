@@ -1404,10 +1404,8 @@ Command Palette entries are built in `CommandPaletteView.allCommands`.
   click target: a click (or double-click, which toggles twice) writes at once
   through `onSetShared` and does not select, open or dismiss, because it does not
   go through `onAction` (which dismisses first). Shared cards show an `icloud`
-  glyph beside the symbol, and a card whose root folder is missing shows a
-  `Folder not found` caption in place of the path
-  (`project-picker.missing-root.<name>`; the path is its help text). The root
-  check is injected and cached per root, never called from `body`. A shared
+  glyph beside the symbol. A card shows the Project's path as it is stored; no
+  folder is looked up (#1349). A shared
   Project syncs through iCloud (`design/projects-sharing.md`).
 - A non-blank filter collapses to one compact four-column grid
   (`project-picker.rest` alone; the Open now strip is hidden and open matches
@@ -1471,12 +1469,12 @@ Command Palette entries are built in `CommandPaletteView.allCommands`.
   color and symbol, how many terminals run and who controls some, and **Attach**. Its rules are in
   `ProjectPickerModel` and `ProjectPickerRunning.swift`; `AppStateStore.projectPickerServers()` reads
   `RunningProjects`' last answers.
-  - A saved Project that opens on that server has one place: its card moves into the section, with this Mac's
-    look. One that opens elsewhere has both, and an open one stays in Open now.
+  - A saved Project has its row in the section, with this Mac's look, and its card, which opens it on this Mac
+    (#1349). An open one stays in Open now.
   - The sheet's `.task` asks each server when it opens and every 15 seconds, and ends with the sheet. Open
     Project on Remote… asks nothing and has no section.
-  - The selection is a Project or a run (`ProjectPickerSelection`). An answer never moves it to something else:
-    it follows a card into the section, and when the selected run is over nothing is selected, so Return can't
+  - The selection is a Project or a run (`ProjectPickerSelection`). An answer never moves it to something else,
+    and when the selected run is over nothing is selected, so Return can't
     start what was shown as Attach. The view scrolls to the selection only after the user changed it, not after
     an answer. The first answer can push the cards down once.
   - When the selected Project is deleted elsewhere, the best match is selected, as before. ↩ and ⌘E act on it only
@@ -1650,11 +1648,10 @@ Status Pane's folder relative to the root, and the Session's color. The root is
 the first leaf Pane's first Tab's folder, else the first Terminal Tab that has
 one, else `$HOME` (then the editor reports the root as an error until one is
 chosen). A remote Tab's folder is never compared with that root or looked up on
-this Mac: it is measured from the Project's folder on its server when it opens
-there, or from the folder the Session's terminals share or opened in on a
-server. With neither, in a Project that opens on this Mac, the Tab is the root,
-with a note; only Copy from current Session also measures from the server
-folder of a Project that opens on this Mac. The suggested name of a Session whose
+this Mac: it is measured from the Project's folder as it is on the server that
+the Session was opened on, or from the folder the Session's terminals share or
+opened in there. In a Session opened on this Mac it is the root, with a note. A Session
+whose terminals are all on one server gives that folder as the root (#1349). The suggested name of a Session whose
 terminals are all on one server is the last part of the folder there, or the
 untitled name for the server's home and top-level folders; no file on this Mac
 is read for it. The preset marker is set when the topology equals a `PaneLayout`
@@ -1676,8 +1673,8 @@ Sessions at launch, which settle such Tabs' startup commands a moment later.
 
 **Another root (#1168):** until it is saved, the draft keeps the full folder of
 each captured Tab and Git Status Pane (`CapturedFolders`), also for Update
-Project and Copy from current Session. Choosing or typing another root, server
-or Remote folder measures them again from there, and a warning goes away only
+Project and Copy from current Session. Choosing or typing another root
+measures them again from there, and a warning goes away only
 when its folder fits. A folder that the user has set in the editor stays, and
 so do the folders of a Project that was not captured: those are relative on
 purpose and move with the root.
@@ -1693,8 +1690,8 @@ purpose and move with the root.
   (`project-editor.copy-from-session`). Captures `defaultTargetWindow()`'s
   selected Session relative to the draft's root, keeps the draft's name, root,
   color and run toggle, and asks first when Tabs, commands or views would be
-  replaced. If every terminal in it is on one Paired Server and the Project has
-  no Server, it also fills in Server, the folder on the server and Open on.
+  replaced. If the Project has no folder and every terminal in it is on one Paired Server,
+  it also fills in the folder, as it is on the server.
 - A Session opened from a stored Project (`projectID` set, Project still
   exists) shows "Edit Project..." first, then two items instead: `Update "<name>"...` (layout and Tabs
   replaced, commands kept where the slot and Tab line up) and "Save as New
@@ -1767,7 +1764,7 @@ unchanged; these are the ones they do not cover):
 | Open Quickly: type a Project name, Return opens it as a Session (#0491) | `ProjectsOpenTests.testOpenQuicklyOpensAProjectByTypingItsName` |
 | Open Quickly: Return finds the open Session, Option-Return opens another; OPEN marker (#0491) | `ProjectsOpenTests.testOpenQuicklyReturnFindsTheOpenSessionAndOptionReturnOpensAnother` |
 | Open Quickly: Option-Return on the Project's own Tab row opens another copy, Return jumps (#0499) | `ProjectsOpenTests.testOpenQuicklyOptionReturnOnTheProjectsOwnTabRowOpensAnotherAndReturnJumps` |
-| A server's Project that opens on this Mac asks once more, says why, and remembers it apart (#1208) | unit: `ProjectStartupOpenTests/theSheetSaysWhyItOpensHere`, `anApprovalHereIsKeptBesideTheServers` |
+| A server's Project that opens on this Mac asks once more, says why, and remembers it apart (#1208) | unit: `ProjectStartupOpenTests/theSheetSaysWhyItOpensHere`, `ProjectHostApprovalTests/anApprovalNeverCoversThisMac` |
 | Open Quickly: the trust sheet presents only after Open Quickly has closed (#0491) | `ProjectsOpenTests.testOpenQuicklyShowsTheTrustSheetOnlyAfterItHasClosed` |
 | Tiers follow recency; an opened Project moves to All Projects with its OPEN badge; footer New Project hint (#0493) | unit: `ProjectPickerModelTests/featuredAndRestSplitTheRankedListAtThree`, `ProjectPickerShownStateTests/theTiersAndTheStripShowTheRankedProjects` |
 | Down/Up cross the tiers, Home/End, Down-Right-Return opens a compact card (#0493) | `ProjectsPickerTierTests.testArrowKeysCrossTheTiersAndHomeAndEndJumpToTheEnds` |

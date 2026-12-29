@@ -1,8 +1,8 @@
 # Running Projects (Batty Beta)
 
-This page is about Batty Beta. In Batty, a Project that opens on a server works as [Remote Terminals](14-remote-terminals.md) says, and so it does in Batty Beta when the server's Belfry is older than 0.4.0.
+This page is about Batty Beta. In Batty, a Project that you open on a server works as [Remote Terminals](14-remote-terminals.md) says, and so it does in Batty Beta when the server's Belfry is older than 0.4.0.
 
-A Project that opens on a Paired Server runs there, whether Batty shows it or not. When you open it and its Session isn't open here already, Batty asks the server first:
+A Project that you open on a Paired Server runs there, whether Batty shows it or not. When you open it there and its Session isn't open here already, Batty asks the server first:
 
 - **If it runs, Batty shows what runs.** Each running terminal gets a Tab with its name, at the place that it had, also when you moved Panes or added Tabs while the Project ran. No startup command runs, and Batty doesn't ask about any. That is so too when you changed the Project meanwhile, or started it from another Mac: the new layout and commands count the next time the Project starts.
 - **If the server restarted since it ran,** opening it brings back every Tab that it had, as **Start Project Again** does. A later part of this page says more.
@@ -95,7 +95,7 @@ Nothing of this is shown while nothing runs.
 | **End Remote Terminal…** (no shortcut) | One Tab closes. | That terminal ends. Batty asks first when a program runs or somebody else uses it. |
 | **End Project** | The Session closes, unless it has other Tabs. | All of the Project's terminals end. |
 
-**When a server doesn't answer,** Batty never says that a Project isn't running there. "**Running on *server* · can't reach it**" shows what ran when it last answered. "**Can't reach *server*, so Projects running there may be missing**" means that Batty has no list. If the server needs a sign-in, choose **Sign In…** beside it. "**Opens on *server* · not running**" is there only when the server said so.
+**When a server doesn't answer,** Batty never says that a Project isn't running there. "**Running on *server* · can't reach it**" shows what ran when it last answered. "**Can't reach *server*, so Projects running there may be missing**" means that Batty has no list. If the server needs a sign-in, choose **Sign In…** beside it.
 
 If the Project ended meanwhile, Attach says that it isn't running any more, and starts nothing. Open it to start it.
 

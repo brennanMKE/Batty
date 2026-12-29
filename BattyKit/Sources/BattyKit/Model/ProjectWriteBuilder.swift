@@ -19,7 +19,7 @@ enum ProjectWriteBuilder {
         if let name = request.name {
             project.name = name.trimmingCharacters(in: .whitespacesAndNewlines)
         }
-        if request.clearRoot == true { project.rootPath = "" }
+        if request.clearRoot == true { throw ProjectWriteError("path: a Project needs a folder; give another one with --path") }
         if let root = request.rootPath {
             guard root.hasPrefix("/") else { throw ProjectWriteError("path: must be an absolute path") }
             project.rootPath = Project.standardizedRoot(root)
@@ -69,42 +69,24 @@ enum ProjectWriteBuilder {
         return project
     }
 
-    /// The remote fields, as the Project Editor applies them. `server` is
-    /// the paired server `request.remoteServer` matched. A request without remote
-    /// fields returns `project` unchanged.
-    static func applyRemote(_ request: ProjectWriteRequest, server: RemoteServerRef?, to project: Project, home: String) throws(ProjectWriteError) -> Project {
-        guard request.hasRemoteFields else { return project }
-        var project = project
-        if request.clearRemote == true {
-            project.remote = nil
-            project.opensOn = .thisMac
-        } else if request.remoteServer != nil {
-            guard let server else { throw ProjectWriteError("remote: no paired server matched") }
-            if var remote = project.remote {
-                remote.serverKeyHash = server.pin
-                remote.serverName = server.name
-                project.remote = remote
-            } else {
-                let folder = RemoteFolderPrefill.folder(forLocalPath: project.rootPath.isEmpty ? nil : project.rootPath, home: home)
-                project.remote = ProjectRemote(serverKeyHash: server.pin, serverName: server.name, rootPath: folder)
-            }
-        }
-        if let folder = request.remoteRoot {
-            guard project.remote != nil else { throw ProjectWriteError("remote-root: needs --remote; the Project has no remote") }
-            project.remote?.rootPath = folder
-        }
-        if let raw = request.opensOn {
-            switch ProjectOpensOnOption(rawValue: raw) {
-            case nil:
-                throw ProjectWriteError("opens-on: must be this-mac or remote")
-            case .thisMac?:
-                project.opensOn = .thisMac
-            case .remote?:
-                guard project.remote != nil else { throw ProjectWriteError("opens-on: remote needs --remote; the Project has no remote") }
-                project.opensOn = .remote
-            }
-        }
-        return project
+    /// Said when a request has options from the time when a Project had a server.
+    static let placeIsNotStored = "a Project doesn't store where it opens; use `batty project open NAME --server HOST`"
+
+    /// `request` for a new Project, with `--remote-root` as its folder when it
+    /// gives no `--path`: the same place on this Mac. `serverHome` is the home
+    /// folder there, when it is known.
+    static func takingServerFolder(_ request: ProjectWriteRequest, serverHome: String?, home: String) -> ProjectWriteRequest {
+        guard request.rootPath == nil, let folder = request.remoteRoot?.trimmingCharacters(in: .whitespacesAndNewlines),
+              ProjectValidator.isRemoteFolderShape(folder) else { return request }
+        var request = request
+        request.rootPath = Project.standardizedRoot(SessionTerminalHome.localFolder(for: folder, serverHome: serverHome, localHome: home))
+        return request
+    }
+
+    /// Whether `request` has an option that nothing is saved of.
+    static func ignoresPlace(_ request: ProjectWriteRequest, creating: Bool) -> Bool {
+        request.remoteServer != nil || request.clearRemote == true || request.opensOn != nil
+            || (request.remoteRoot != nil && !(creating && request.rootPath == nil))
     }
 
     private static func background(_ request: ProjectWriteRequest, current: TerminalBackgroundSettings?, imagePath: String??) throws(ProjectWriteError) -> TerminalBackgroundSettings? {

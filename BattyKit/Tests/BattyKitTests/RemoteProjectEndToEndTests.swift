@@ -29,7 +29,7 @@ struct RemoteProjectEndToEndTests {
         let saved = try #require(p.projects.first)
         #expect(p.projects.count == 1)
         #expect(saved.name == "FamilyHelpDesk" && saved.color == .amber && saved.customSymbolName == "envelope.fill" && saved.isShared)
-        #expect(saved.background?.imageOpacity == 0.6 && saved.remote?.serverName == "cameron" && saved.opensOn == .remote)
+        #expect(saved.background?.imageOpacity == 0.6 && saved.hosts.count == 1)
         #expect(saved.background?.imagePath.map(FileManager.default.fileExists(atPath:)) == true)
         #expect(p.mine.projectID == saved.id && p.mine.title == "FamilyHelpDesk" && p.mine.sessionColor == .amber)
         #expect(p.other.projectID == nil)

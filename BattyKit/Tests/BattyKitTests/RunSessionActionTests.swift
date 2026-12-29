@@ -52,7 +52,7 @@ struct RunSessionActionTests {
         func attach(_ slots: [RunSlot], _ terminals: [TerminalInfo], arrangement: RunArrangement? = nil) throws -> SessionRuntime {
             var run = Fixtures.run(slots)
             run.arrangement = arrangement?.encoded()
-            guard case .opened(let session, _) = try store.attachSession(id: id, pin: "aa11", run: run, terminals: terminals, folders: [f.localRoot.path: .missing]) else { throw Unexpected() }
+            guard case .opened(let session, _) = try store.attachSession(id: id, pin: "aa11", run: run, terminals: terminals, folders: [f.localRoot.path: .missing], onServer: f.remote) else { throw Unexpected() }
             return session
         }
 
@@ -555,7 +555,7 @@ struct RunSessionActionTests {
         defer { w.tearDown() }
         let theirs = Self.info("t-a", creatorKey: Self.otherKey)
         guard case .opened(let session, _) = try w.store.attachSession(
-            id: w.id, pin: "aa11", run: nil, terminals: [theirs, Self.info("t-b")], folders: [w.f.localRoot.path: .missing]) else { throw Unexpected() }
+            id: w.id, pin: "aa11", run: nil, terminals: [theirs, Self.info("t-b")], folders: [w.f.localRoot.path: .missing], onServer: w.f.remote) else { throw Unexpected() }
         let tab = try #require(tabs(session).first { $0.remote?.terminalID == "t-a" })
         _ = try await w.live(tab, theirs)
         await tab.remoteBridge?.pendingControlLookup?.value
@@ -651,8 +651,8 @@ struct RunSessionActionTests {
         let session = try w.attach([slot], [Self.info("t-a", "build")])
         let copy = try saveAs("Copy", session, w)
         #expect(copy.startupCommands.map(\.command) == ["make"])
-        #expect(copy.approvedCommandsHash == nil && copy.approvedHereHash == nil)
-        #expect(try ProjectRunDefinition.make(copy).project.id == copy.id.uuidString.lowercased())
+        #expect(copy.approvedCommandsHash == nil && copy.hosts["aa11"]?.approvedHash == nil)
+        #expect(try ProjectRunDefinition.make(copy.opening(on: w.f.remote)).project.id == copy.id.uuidString.lowercased())
         // The open Session isn't the copy's.
         #expect(!w.store.windows.flatMap(\.sessions).contains { $0.projectID == copy.id })
     }
@@ -735,7 +735,7 @@ struct RunSessionActionTests {
         let w = try World([ProjectTab(title: "web", startupCommand: "npm start"), saved])
         defer { w.tearDown() }
         guard case .opened(let session, _) = try w.store.attachSession(
-            id: w.id, pin: "aa11", run: nil, terminals: [Self.info("t-a", "web"), Self.info("t-x", "logs")], folders: [w.f.localRoot.path: .missing]) else { throw Unexpected() }
+            id: w.id, pin: "aa11", run: nil, terminals: [Self.info("t-a", "web"), Self.info("t-x", "logs")], folders: [w.f.localRoot.path: .missing], onServer: w.f.remote) else { throw Unexpected() }
         let other = tabs(session)[1]
         tabs(session)[0].titleOverride = "site"
         let model = editor(session, w)
@@ -800,7 +800,7 @@ struct RunSessionActionTests {
             let server = GatewayPairedServer(pin: harness.target.pin, name: "loopback", pairedAt: .distantPast, lastConnectedAt: nil, addresses: [], lastWorkingAddress: nil, shortName: "loopback")
             f = try RemoteProjectFixture(panes: [.terminal(tabs: [ProjectTab(title: "build", startupCommand: "make")])], servers: [server])
             var project = f.project
-            project.remote = ProjectRemote(serverKeyHash: harness.target.pin, serverName: "loopback", rootPath: "/")
+            project.rootPath = "/"
             project.runStartupCommandsOnOpen = true
             project.layout.root = .pane(.terminal(tabs: [ProjectTab(title: "build", startupCommand: "make")]))
             try f.store.projectStore.upsert(project)
@@ -813,13 +813,14 @@ struct RunSessionActionTests {
             let ref = RemoteServerRef(pin: harness.target.pin, name: "loopback")
             // Which start of the server this is, as every open asks.
             _ = await harness.call(.info(harness.target))
+            let opening = project.opening(on: ProjectRemote(serverKeyHash: ref.pin, serverName: ref.name, rootPath: "/"))
             let opener = ProjectRunOpener(projectID: project.id, server: ref, calls: harness.client, clock: TestClock()) { _ in }
             guard await opener.look() == .notRunning(isLost: false) else { throw Unexpected() }
-            let definition = try ProjectRunDefinition.make(project)
-            guard case .running(let running) = await opener.start(definition, of: project) else { throw Unexpected() }
+            let definition = try ProjectRunDefinition.make(opening)
+            guard case .running(let running) = await opener.start(definition, of: opening) else { throw Unexpected() }
             guard case .opened(let session, _) = try f.store.attachSession(
                 id: project.id, pin: ref.pin, run: running.run, terminals: running.terminals, start: ProjectRunStart(definition: definition, layout: project.layout),
-                folders: [f.localRoot.path: .missing]) else { throw Unexpected() }
+                folders: [f.localRoot.path: .missing], onServer: opening.remote) else { throw Unexpected() }
             self.session = session
         }
 

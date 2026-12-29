@@ -63,7 +63,7 @@ struct SheetTypeAheadTests {
         let projects = ["Alpha", "Beta"].map { Project(name: $0, rootPath: "/tmp", layout: .preset(.singlePane)) }
         var chosen: [ProjectPickerAction] = []
         try await type("b", "e", "\r", before: ProjectPickerView(
-            projects: { projects }, openProjectIDs: { [] }, flags: FeatureFlags(sharedProjectImages: false), folders: LocalFolders(),
+            projects: { projects }, openProjectIDs: { [] }, flags: FeatureFlags(sharedProjectImages: false),
             onAction: { chosen.append($0) }, onSetShared: { _, _ in }, onCancel: {}))
         #expect(chosen == [.open(projects[1].id, .focusExistingOrOpen)])
     }

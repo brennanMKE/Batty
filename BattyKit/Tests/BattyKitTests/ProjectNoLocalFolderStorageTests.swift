@@ -4,9 +4,9 @@ import Foundation
 import Testing
 @testable import BattyKit
 
-/// Three invented Projects, as a Batty that allows no local folder stores
-/// them. `Fixtures/project-compat` holds that file and its iCloud values, and
-/// what Batty 1.6.5 and 1.5.2 wrote after reading them.
+/// Three invented Projects, as Batty 1.6.10 has them. `Fixtures/project-compat`
+/// holds the file and the iCloud values it writes of them, and what Batty 1.6.5
+/// and 1.5.2 wrote after reading those.
 @MainActor
 enum ProjectCompatFixture {
     static let home = "/Users/test"
@@ -54,6 +54,24 @@ enum ProjectCompatFixture {
 
     static var all: [Project] { [serverOnly, local, mirrored] }
 
+    /// The first without its server, as this Batty has it.
+    static var notes: Project {
+        var project = serverOnly
+        project.rootPath = "/Users/test/Developer/notes"
+        (project.remote, project.opensOn, project.approvedCommandsHash) = (nil, .thisMac, nil)
+        project.hosts["aa11aa11aa11"] = ProjectHostUse(approvedHash: project.opening(on: gordon).startupCommandsHash, lastOpenedAt: project.lastOpenedAt)
+        return project
+    }
+
+    /// The third, which opened on this Mac.
+    static var api: Project {
+        var project = mirrored
+        project.remote = nil
+        return project
+    }
+
+    static var allWithOnePath: [Project] { [notes, local, api] }
+
     static func data(_ name: String) throws -> Data {
         let folder = try #require(Bundle.module.url(forResource: "Fixtures", withExtension: nil)).appendingPathComponent("project-compat")
         return try Data(contentsOf: folder.appendingPathComponent(name))
@@ -77,21 +95,11 @@ enum ProjectCompatFixture {
     static func backend(_ store: FakeKeyValueStore) -> ICloudKeyValueProjectSyncBackend {
         ICloudKeyValueProjectSyncBackend(store: store, notificationCenter: NotificationCenter(), hasEntitlement: { true }, hasAccount: { true })
     }
-
-    static func written() throws -> (file: Data, keyValues: Data) {
-        let store = FakeKeyValueStore()
-        let backend = backend(store)
-        for project in all where project.isShared { try backend.publish(project.syncRecord(home: home)) }
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-        return (try ProjectsFile.encoder.encode(ProjectsFile(projects: all)),
-                try encoder.encode(store.values.mapValues { String(decoding: $0, as: UTF8.self) }))
-    }
 }
 
-/// A Project with no local folder keeps `Project.noLocalFolderPath` in the
-/// file and in iCloud: every older Batty leaves out a Project whose folder
-/// isn't absolute, and its next save erases it.
+/// What this Batty reads of a Project that an older one stored with a server, or
+/// with `Project.noLocalFolderPath` in place of a folder. Every older Batty
+/// leaves out a Project whose folder isn't absolute, so none is ever written.
 @MainActor
 struct ProjectNoLocalFolderStorageTests {
     private typealias F = ProjectCompatFixture
@@ -110,46 +118,42 @@ struct ProjectNoLocalFolderStorageTests {
     }
 
     private func decode(_ edit: (inout [String: Any]) -> Void) throws -> Project {
-        var object = try #require(try JSONSerialization.jsonObject(with: ProjectsFile.encoder.encode(F.serverOnly)) as? [String: Any])
+        var object = try #require(try JSONSerialization.jsonObject(with: ProjectsFile.encoder.encode(F.notes)) as? [String: Any])
         edit(&object)
-        return try ProjectsFile.decoder.decode(Project.self, from: JSONSerialization.data(withJSONObject: object))
-    }
-
-    @Test func theNewCodeWritesExactlyTheFixture() throws {
-        let written = try F.written()
-        #expect(written.file == (try F.data("new.json")))
-        #expect(written.keyValues == (try F.data("new-kvs.json")))
+        return try ProjectsFile.decoder().decode(Project.self, from: JSONSerialization.data(withJSONObject: object))
     }
 
     @Test func everyWrittenRootIsAbsolute() throws {
-        let written = try F.written()
-        #expect(try roots(inFile: written.file) == ["/no-local-folder", "/Users/test/Code/site", "/Users/test/Code/api"])
-        #expect(try roots(inKeyValues: written.keyValues) == ["/no-local-folder", "~/Code/api"])
+        var folderless = F.local
+        folderless.rootPath = ""
+        #expect(try roots(inFile: ProjectsFile.encoder.encode(ProjectsFile(projects: F.allWithOnePath + [folderless])))
+            == ["/Users/test/Developer/notes", "/Users/test/Code/site", "/Users/test/Code/api", "/no-local-folder"])
+        #expect(F.notes.syncRecord(home: F.home).rootPath == "~/Developer/notes")
+        #expect(folderless.syncRecord(home: F.home).rootPath == "/no-local-folder")
     }
 
-    @Test func theStoredFormReadsBackWithoutAFolder() throws {
+    @Test func theFileOf1610ReadsWithOnePath() throws {
         let read = try F.projects("new.json")
-        #expect(read == F.all)
-        #expect(read.map(\.hasLocalFolder) == [false, true, true])
+        #expect(read == F.allWithOnePath)
+        #expect(ProjectStartupTrust.decide(read[0].opening(on: F.gordon)) == .runWithoutPrompt)
+        #expect(ProjectStartupTrust.decide(read[0]) == .prompt)
         #expect(Project(name: "A", rootPath: "/no-local-folder").rootPath == "")
     }
 
-    @Test func whatBatty165SavedReadsBackWithoutAFolder() throws {
-        let data = try F.data("resaved-1.6.5.json")
-        #expect(try roots(inFile: data).first == Project.noLocalFolderPath)
+    @Test func whatBatty165SavedReadsWithOnePath() throws {
         let read = try F.projects("resaved-1.6.5.json")
         #expect(read.map(\.id) == F.all.map(\.id))
         // Its edit: a palette color, stamped when it was saved.
-        var expected = F.serverOnly
+        var expected = F.notes
         expected.color = .red
         expected.customColorHex = nil
         expected.modifiedAt = Date(timeIntervalSince1970: 1_795_000_000)
         #expect(read[0] == expected)
         #expect(read[1].rootPath == F.local.rootPath)
-        #expect(read[2] == F.mirrored)
+        #expect(read[2] == F.api)
     }
 
-    @Test func whatBatty165PublishedReadsBackWithoutAFolder() throws {
+    @Test func whatBatty165PublishedReadsWithOnePath() throws {
         #expect(try roots(inKeyValues: F.data("republished-1.6.5-kvs.json")) == ["/no-local-folder", "~/Code/api"])
         let snapshot = F.backend(try F.keyValues("republished-1.6.5-kvs.json")).snapshot()
         guard case .record(let record)? = snapshot[F.serverOnlyID] else {
@@ -158,9 +162,9 @@ struct ProjectNoLocalFolderStorageTests {
         }
         for home in ["/Users/test", "/Users/ann"] {
             let project = Project(syncRecord: record, home: home)
-            #expect(project.rootPath == "")
+            #expect(project.rootPath == home + "/Developer/notes")
             #expect(project.color == .red && project.name == "Notes")
-            #expect(project.remote == F.gordon && project.opensRemotely)
+            #expect(project.remote == nil && !project.opensRemotely && project.hosts.isEmpty)
             #expect(project.layout == F.serverOnly.layout)
         }
     }
@@ -176,8 +180,8 @@ struct ProjectNoLocalFolderStorageTests {
     }
 
     @Test func absentAndEmptyRootsKeepTheProject() throws {
-        #expect(try decode { $0["rootPath"] = nil } == F.serverOnly)
-        #expect(try decode { $0["rootPath"] = "" } == F.serverOnly)
+        #expect(try decode { $0["rootPath"] = nil }.rootPath == "")
+        #expect(try decode { $0["rootPath"] = "" }.rootPath == "")
     }
 
     @Test func aRelativeRootIsStillRefused() {
@@ -185,8 +189,11 @@ struct ProjectNoLocalFolderStorageTests {
         #expect(throws: DecodingError.self) { try decode { $0["rootPath"] = 7 } }
     }
 
+    /// One that an older Batty stored without a folder and without a server.
     @Test func aSyncToAnotherHomeAndBackStaysWithoutAFolder() throws {
-        let there = Project(syncRecord: F.serverOnly.syncRecord(home: "/Users/test"), home: "/Users/ann")
+        var project = F.local
+        project.rootPath = ""
+        let there = Project(syncRecord: project.syncRecord(home: "/Users/test"), home: "/Users/ann")
         #expect(there.rootPath == "")
         let record = there.syncRecord(home: "/Users/ann")
         #expect(record.rootPath == Project.noLocalFolderPath)
@@ -201,35 +208,15 @@ struct ProjectNoLocalFolderStorageTests {
         #expect(Project(syncRecord: record, home: F.home).rootPath == "/~ann/x")
     }
 
-    private func merged(_ incoming: Project, over local: Project) throws -> Project {
-        var incoming = incoming
-        incoming.modifiedAt = Date(timeIntervalSince1970: 1_799_000_000)
-        return try #require(ProjectSyncMerge.apply(
-            remote: [incoming.id: .record(incoming.syncRecord(home: "/Users/ann"))], to: [local], home: F.home, now: Date(timeIntervalSince1970: 1_799_000_001)).first)
-    }
-
-    @Test func aMergeOverALocalCopyWithAFolderClearsIt() throws {
-        var local = F.serverOnly
-        local.rootPath = "/Users/test/Code/notes"
-        #expect(try merged(F.serverOnly, over: local).rootPath == "")
-    }
-
-    @Test func aMergeFromARecordWithAFolderSetsIt() throws {
-        var incoming = F.serverOnly
-        incoming.rootPath = "/Users/ann/Code/notes"
-        #expect(try merged(incoming, over: F.serverOnly).rootPath == "/Users/test/Code/notes")
-    }
-
+    /// One without a server.
     @Test func anUnchangedFileIsWrittenBackByteForByte() throws {
         let file = FileManager.default.temporaryDirectory.appendingPathComponent("batty-compat-\(UUID().uuidString).json")
         defer { try? FileManager.default.removeItem(at: file) }
-        // What 1.6.5 wrote, so the bytes are an older version's own.
-        for name in ["resaved-1.6.5.json", "resaved-1.5.json", "new.json"] {
-            let before = try F.data(name)
-            try before.write(to: file)
-            try ProjectStore(fileURL: file, home: F.home).save()
-            #expect(try Data(contentsOf: file) == before, "\(name)")
-        }
+        // What 1.5.2 wrote, so the bytes are an older version's own.
+        let before = try F.data("resaved-1.5.json")
+        try before.write(to: file)
+        try ProjectStore(fileURL: file, home: F.home).save()
+        #expect(try Data(contentsOf: file) == before)
     }
 
     @Test func theApprovalHashIsTheOneOlderVersionsCompute() {

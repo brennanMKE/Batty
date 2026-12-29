@@ -65,19 +65,7 @@ final class ProjectEditorWindowController: NSObject, NSWindowDelegate {
             sharedImagesMessage: { [weak store] in store?.sharedProjectImages?.message },
             sharedImagesAvailable: store.sharedProjectImages != nil,
             tabImageIdentity: store.tabImageIdentity,
-            featureFlags: store.featureFlags,
-            remoteServers: { [weak store] in store?.remoteServerDirectory.servers ?? [] },
-            remoteGateOpen: { [weak store] in store?.remoteTerminalsEnabled ?? false },
-            viewsReadServers: { [weak store] in store?.projectViewsReadServers ?? false },
-            isAnotherServer: { [weak store] pin in store?.isAnotherServer(pin: pin) ?? false },
-            recentRemoteFolders: { [weak store] pin in
-                guard let defaults = store?.preferences else { return [] }
-                var folders = ServerFolderMemory.recentFolders(forPin: pin, defaults: defaults)
-                if let last = RemoteCreateMemory.lastFolder(forPin: pin, defaults: defaults), !folders.contains(last) {
-                    folders.insert(last, at: 0)
-                }
-                return folders
-            }
+            featureFlags: store.featureFlags
         )
         model.projectLoaded = { [weak store] project in store?.projectEditorShowed(project) }
         model.openOnServer = { [weak store] id in store?.openProjectOnServer(id: id) }

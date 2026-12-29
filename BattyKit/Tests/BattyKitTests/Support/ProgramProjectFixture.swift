@@ -47,15 +47,15 @@ final class ProgramProjectFixture {
         if live != nil { store.wireProgramRequests(tab) }
     }
 
-    /// Stores a Project with no default look, and makes `sessions` Sessions of it. It opens on this
-    /// Mac, unless `opensOnServer`.
-    func link(_ sessions: [SessionRuntime], name: String = "Help Desk", background: TerminalBackgroundSettings? = nil, opensOnServer: Bool = false) throws -> Project {
+    /// Stores a Project with no default look, and makes `sessions` Sessions of it. With
+    /// `openedOnServer` the user has opened it on the server before.
+    func link(_ sessions: [SessionRuntime], name: String = "Help Desk", background: TerminalBackgroundSettings? = nil, openedOnServer: Bool = false) throws -> Project {
         var project = Project(
             name: name, rootPath: world.root.path, color: .pink, symbol: .chip, layout: .preset(.threeRows), notificationsMuted: true)
         project.background = background
-        if opensOnServer {
-            project.remote = ProjectRemote(serverKeyHash: ProgramChangeFixture.server.pin, serverName: "cameron", rootPath: "~/Desk")
-            project.opensOn = .remote
+        if openedOnServer {
+            project.rootPath = NSHomeDirectory() + "/Desk"
+            project.hosts[ProgramChangeFixture.server.pin] = ProjectHostUse()
         }
         try store.projectStore.upsert(project)
         project = try #require(store.projectStore.project(id: project.id))

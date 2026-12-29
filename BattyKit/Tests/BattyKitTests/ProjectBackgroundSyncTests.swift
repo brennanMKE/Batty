@@ -36,14 +36,14 @@ struct ProjectBackgroundSyncTests {
         let text = String(decoding: data, as: UTF8.self)
         #expect(!text.contains("imagePath"))
         #expect(!text.contains("here.png"))
-        let decoded = try ProjectsFile.decoder.decode(ProjectSyncRecord.self, from: data)
+        let decoded = try ProjectsFile.decoder().decode(ProjectSyncRecord.self, from: data)
         #expect(decoded.background?.settings == projectBackgroundValue(path: nil))
     }
 
     @Test func recordWithAStrayImagePathDropsIt() throws {
         var object = try encodedObject(shared(background: nil).syncRecord(home: home))
         object["background"] = ["imagePath": path, "fit": "stretch"]
-        let decoded = try ProjectsFile.decoder.decode(ProjectSyncRecord.self, from: JSONSerialization.data(withJSONObject: object))
+        let decoded = try ProjectsFile.decoder().decode(ProjectSyncRecord.self, from: JSONSerialization.data(withJSONObject: object))
         #expect(decoded.background?.settings.imagePath == nil)
         #expect(decoded.background?.settings.fit == .stretch)
     }
@@ -51,7 +51,7 @@ struct ProjectBackgroundSyncTests {
     @Test func recordWithoutABackgroundKeyDecodes() throws {
         let record = shared(background: nil).syncRecord(home: home)
         #expect(try encodedObject(record)["background"] == nil)
-        #expect(try ProjectsFile.decoder.decode(ProjectSyncRecord.self, from: ProjectsFile.encoder.encode(record)) == record)
+        #expect(try ProjectsFile.decoder().decode(ProjectSyncRecord.self, from: ProjectsFile.encoder.encode(record)) == record)
     }
 
     @Test func wrongTypeBackgroundInARecordStillDecodesTheRecord() throws {
@@ -138,7 +138,7 @@ struct ProjectBackgroundSyncTests {
         let text = String(decoding: data, as: UTF8.self)
         #expect(!text.contains("imagePath"))
         #expect(!text.contains("here.png"))
-        let decoded = try ProjectsFile.decoder.decode(ProjectSyncRecord.self, from: data)
+        let decoded = try ProjectsFile.decoder().decode(ProjectSyncRecord.self, from: data)
         #expect(decoded.background?.image == .named(digest: digestA, name: "Harbor"))
         #expect(decoded.background?.settings == projectBackgroundValue(path: nil))
     }
@@ -147,14 +147,14 @@ struct ProjectBackgroundSyncTests {
         var project = shared(background: projectBackgroundValue(path: nil))
         project.sharedImage = .removed
         let data = try ProjectsFile.encoder.encode(project.syncRecord(home: home, carriesSharedImage: true))
-        #expect(try ProjectsFile.decoder.decode(ProjectSyncRecord.self, from: data).background?.image == .removed)
+        #expect(try ProjectsFile.decoder().decode(ProjectSyncRecord.self, from: data).background?.image == .removed)
     }
 
     @Test(arguments: ["../../etc/passwd", "ABC", String(repeating: "A", count: 64), String(repeating: "a", count: 63), ""])
     func recordWithABadDigestReadsAsUnspecified(digest: String) throws {
         var object = try encodedObject(shared(background: nil).syncRecord(home: home))
         object["background"] = ["fit": "stretch", "imageDigest": digest, "imageName": "x"]
-        let decoded = try ProjectsFile.decoder.decode(ProjectSyncRecord.self, from: JSONSerialization.data(withJSONObject: object))
+        let decoded = try ProjectsFile.decoder().decode(ProjectSyncRecord.self, from: JSONSerialization.data(withJSONObject: object))
         #expect(decoded.background?.image == .unspecified)
         #expect(decoded.background?.settings.fit == .stretch)
     }
@@ -162,7 +162,7 @@ struct ProjectBackgroundSyncTests {
     @Test func recordWithAWrongTypeImageKeyReadsAsUnspecified() throws {
         var object = try encodedObject(shared(background: nil).syncRecord(home: home))
         object["background"] = ["fit": "stretch", "imageDigest": 7, "imageRemoved": "yes"]
-        let decoded = try ProjectsFile.decoder.decode(ProjectSyncRecord.self, from: JSONSerialization.data(withJSONObject: object))
+        let decoded = try ProjectsFile.decoder().decode(ProjectSyncRecord.self, from: JSONSerialization.data(withJSONObject: object))
         #expect(decoded.background?.image == .unspecified)
     }
 
@@ -173,7 +173,7 @@ struct ProjectBackgroundSyncTests {
     func recordNameIsSanitized(raw: String, expected: String) throws {
         var object = try encodedObject(shared(background: nil).syncRecord(home: home))
         object["background"] = ["imageDigest": digestA, "imageName": raw]
-        let decoded = try ProjectsFile.decoder.decode(ProjectSyncRecord.self, from: JSONSerialization.data(withJSONObject: object))
+        let decoded = try ProjectsFile.decoder().decode(ProjectSyncRecord.self, from: JSONSerialization.data(withJSONObject: object))
         #expect(decoded.background?.image == .named(digest: digestA, name: expected))
     }
 
@@ -294,7 +294,7 @@ struct ProjectBackgroundSyncTests {
 
     @Test func tabSelectionRoundTripsThroughARecord() throws {
         let record = tabbed([hostedTab, customTab]).syncRecord(home: home)
-        let decoded = try ProjectsFile.decoder.decode(ProjectSyncRecord.self, from: ProjectsFile.encoder.encode(record))
+        let decoded = try ProjectsFile.decoder().decode(ProjectSyncRecord.self, from: ProjectsFile.encoder.encode(record))
         let project = Project(syncRecord: decoded, home: home)
         #expect(tabs(project).map(\.image) == [hostedTab.image, customTab.image])
     }

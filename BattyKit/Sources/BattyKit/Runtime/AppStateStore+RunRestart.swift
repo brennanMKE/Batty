@@ -157,7 +157,8 @@ extension AppStateStore {
                 guard let pending = applying(id) else { return }
                 let obstacle = approval.obstacle(pastes: pastes), mayHaveRun = unclearRestarts[pending.tabID] == pending.place
                 guard obstacle == nil, !mayHaveRun, answer == nil, approval.isApproved(
-                    in: projectStore.project(id: pending.key.projectID), pin: pending.key.pin, runFolder: run.snapshot.folder) else {
+                    in: savedProject(pending.key, on: pending.server), pin: pending.key.pin, runFolder: run.snapshot.folder,
+                    home: remoteServerHomes.home(pin: pending.key.pin)) else {
                     ask(id, slot, approval, obstacle: obstacle, mayHaveRun: mayHaveRun)
                     return
                 }

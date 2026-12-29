@@ -11,7 +11,7 @@ A **Project** is a saved recipe for a session: a name, a root folder, a session 
 
 In the editor, set the name, the **Folder**, the **Color** and **Symbol**, then click panes in the layout to choose what each one shows and to add **Tabs**. **Copy from current Session** fills the layout from the session you have selected. Click **Save**, then **Open** to open it.
 
-The **Folder** is checked when the Project opens, not when you save it. If the folder isn't on this Mac, for example because its drive isn't connected, the editor shows a warning and still saves your changes. If the folder is on a disk or server that doesn't answer, opening the Project says so after a few seconds. A Project that opens on another computer doesn't need a folder here at all.
+The **Folder** is checked when the Project opens, not when you save it. It needn't be on this Mac: then the editor says so and still saves your changes. If the folder is on a disk or server that doesn't answer, opening the Project says so after a few seconds.
 
 ## Opening a Project
 
@@ -30,7 +30,7 @@ If you have saved Projects, Open Quickly also lists them: type a Project's name 
 
 Each tab can have a **Startup command**, typed into that tab's shell once the shell is ready. When the command exits, the tab stays open at the prompt. The **Run startup commands when the Project opens** switch in the editor turns them on or off for the whole Project.
 
-Commands run like typed input, so Batty asks first. The confirmation sheet lists every command with the folder it runs in, and appears the first time you open the Project and again whenever a command or its folder changes. A folder on a server starts with the server's name. A character that can't be seen in a folder's name is written out, as in `\u{200B}`. Choose **Run Commands** or **Open Without Running**. **Don't ask again until the commands change** is on by default, so the sheet stays away until you edit a command; turn it off to be asked every time. A Project that opens on a server, but this time opens on this Mac instead, asks separately: the sheet says why it opens here, and each approval counts only for its own place.
+Commands run like typed input, so Batty asks first. The confirmation sheet lists every command with the folder it runs in, and appears the first time you open the Project and again whenever a command or its folder changes. A folder on a server starts with the server's name. A character that can't be seen in a folder's name is written out, as in `\u{200B}`. Choose **Run Commands** or **Open Without Running**. **Don't ask again until the commands change** is on by default, so the sheet stays away until you edit a command; turn it off to be asked every time. Each approval counts for one computer: this Mac, or the server that you opened the Project on.
 
 If a tab's shell never reports its directory, Batty can't tell it is ready and shows an orange warning triangle on that tab instead of typing the command. Click it to **Run Now** or **Dismiss**.
 
@@ -68,7 +68,7 @@ If the Project names a theme this version of Batty doesn't have, the editor mark
 
 ## Shared
 
-The **Shared** checkbox syncs a Project through iCloud to your other Macs signed into the same Apple ID. Its name, folder, color, symbol, layout, startup commands, theme and background settings sync; which Projects you opened last, which startup commands you approved and the background's image stay on each Mac, so choose the image on each Mac. For a Project that opens on your Mac, the folder path must exist on each Mac, or the Project is listed with a "Folder not found" note until it does. If iCloud cannot take the Project (for example it is over iCloud's size limit), Batty says why and leaves the Project unshared. A change made on another Mac also updates Sessions already open from that Project.
+The **Shared** checkbox syncs a Project through iCloud to your other Macs signed into the same Apple ID. Its name, folder, color, symbol, layout, startup commands, theme and background settings sync; which Projects you opened last, which startup commands you approved and the background's image stay on each Mac, so choose the image on each Mac. To open the Project on a Mac, its folder must exist there; until it does, opening the Project says that the folder isn't there. If iCloud cannot take the Project (for example it is over iCloud's size limit), Batty says why and leaves the Project unshared. A change made on another Mac also updates Sessions already open from that Project.
 
 If a Project changes somewhere else while it is open in the Projects window, on another Mac or through `batty project edit`, the window shows the change. Your unsaved edits stay. If you both changed the same thing, **Save** asks whether to keep yours or use the saved one.
 

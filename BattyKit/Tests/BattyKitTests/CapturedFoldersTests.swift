@@ -294,16 +294,16 @@ struct CapturedFoldersTests {
         #expect(noted(model).isEmpty)
     }
 
-    @Test func theImageAndServerNotesSurviveANewRoot() throws {
+    @Test func theOtherNotesSurviveANewRoot() throws {
         let world = try World()
         var draft = SaveSessionAsProject.draft(for: world.session(["proj/api"]), destination: .newProject, store: world.store)
-        draft.captureNotes = [.background: "image", .remoteServer: "server", .root: "root"]
+        draft.captureNotes = [.background: "image", .theme: "theme", .root: "root"]
         let model = world.editor(draft)
         model.setRootPath(world.proj)
-        #expect(model.draft?.captureNotes == [.background: "image", .remoteServer: "server"])
+        #expect(model.draft?.captureNotes == [.background: "image", .theme: "theme"])
     }
 
-    // MARK: - The Remote folder
+    // MARK: - On a server
 
     private static let gordon = RemoteServerRef(pin: "aa11", name: "gordon")
     private static let rimu = RemoteServerRef(pin: "bb22", name: "rimu")
@@ -319,8 +319,7 @@ struct CapturedFoldersTests {
         let session = try #require(f.store.windows.first?.sessions.first)
         session.tree.root = .leaf(PaneRuntime(tabs: tabs))
         let model = ProjectEditorViewModel(
-            store: f.store.projectStore, folders: .allPresent(), suggestName: { _ in nil }, featureFlags: f.store.featureFlags,
-            remoteServers: { f.directory.servers }, remoteGateOpen: { true })
+            store: f.store.projectStore, folders: .allPresent(), suggestName: { _ in nil }, featureFlags: f.store.featureFlags)
         model.requestNavigation(.newDraft(SaveSessionAsProject.draft(for: session, destination: .newProject, store: f.store, nameForRoot: { _ in nil })))
         return model
     }
@@ -329,43 +328,42 @@ struct CapturedFoldersTests {
         try RemoteProjectFixture(plainSession: true, remoteViews: true, servers: [RemoteProjectFixture.gordon, RemoteProjectOpenTests.rimu])
     }
 
-    @Test func anotherRemoteFolderIsMeasuredAgain() throws {
+    @Test func anotherFolderMeasuresAServersTabsAgain() throws {
         let f = try remoteFixture()
         defer { f.tearDown() }
         let model = try remoteEditor(f, [remoteTab("/srv/app/web"), remoteTab("/srv/app/api")])
-        #expect(model.draft?.remote?.rootPath == "/srv/app")
+        #expect(model.draft?.rootPath == "/srv/app")
         #expect(folders(model) == ["web", "api"])
-        model.setRemoteRoot("/srv/app/web")
+        model.setRootPath("/srv/app/web")
         #expect(folders(model) == [".", "."])
         #expect(noted(model) == [Self.tab(1)])
-        for path in ["", "srv", "/s", "/srv"] { model.setRemoteRoot(path) }
+        for path in ["", "srv", "/s", "/srv"] { model.setRootPath(path) }
         #expect(folders(model) == ["app/web", "app/api"])
         #expect(noted(model).isEmpty)
     }
 
-    @Test func aServerTabIsNeverMeasuredFromTheRootHere() throws {
+    /// The home folder there has another name than the one here.
+    @Test func aServersHomeIsThisMacsHome() throws {
         let f = try remoteFixture()
         defer { f.tearDown() }
-        let model = try remoteEditor(f, [remoteTab(f.base.path + "/app/web"), remoteTab(f.base.path + "/app/api")])
-        model.setRootPath(f.base.path)
+        let model = try remoteEditor(f, [remoteTab("/home/ann/app/web"), remoteTab("/home/ann/app/api")])
+        #expect(model.draft?.rootPath == NSHomeDirectory() + "/app")
         #expect(folders(model) == ["web", "api"])
-        // Nor from the folder of a server it isn't on.
-        model.setRemoteServer(pin: "bb22")
-        model.setRemoteRoot(f.base.path)
-        #expect(folders(model) == ["web", "api"])
+        model.setRootPath(NSHomeDirectory())
+        #expect(folders(model) == ["app/web", "app/api"])
         #expect(noted(model).isEmpty)
     }
 
-    @Test func choosingTheServerOfAMixedSessionMeasuresItsTabs() throws {
+    @Test func aMixedSessionIsMeasuredFromTheFolderOfThisMacsTab() throws {
         let f = try remoteFixture()
         defer { f.tearDown() }
         let local = TabRuntime(workingDirectory: f.base.path + "/here", hostBridgeFactory: .disabled)
         let model = try remoteEditor(f, [local, remoteTab("/srv/app/web"), remoteTab("/srv/app", on: Self.rimu)])
+        #expect(model.draft?.rootPath == f.base.path + "/here")
         #expect(folders(model) == [".", ".", "."])
-        #expect(noted(model) == [.remoteServer, Self.tab(1), Self.tab(2)])
-        model.setRemoteServer(pin: "aa11")
-        model.setRemoteRoot("/srv/app")
+        #expect(noted(model) == [Self.tab(1), Self.tab(2)])
+        model.setRootPath("/srv/app")
         #expect(folders(model) == [".", "web", "."])
-        #expect(noted(model) == [Self.tab(2)])
+        #expect(noted(model) == [Self.tab(0)])
     }
 }

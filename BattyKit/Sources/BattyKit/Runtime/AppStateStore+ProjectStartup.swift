@@ -17,12 +17,12 @@ public struct ProjectStartupTrustRequest: Identifiable, Sendable, Equatable {
     public let projectName: String
     public let commandsHash: String
     public let rows: [ProjectStartupCommandRow]
-    /// False for an Open on Server and for a separate copy: the sheet offers
-    /// no "Don't ask again".
+    /// False for a separate copy, and when it opens on this Mac in place of the
+    /// host: the sheet offers no "Don't ask again".
     public var canRemember: Bool = true
-    /// The one-off server's name for an Open on Server, else nil.
+    /// The name of the host it opens on, else nil.
     public var serverName: String? = nil
-    /// Set when it opens on this Mac in place of its server.
+    /// Set when it opens on this Mac in place of the chosen host.
     var instead: ProjectOpensHereInstead? = nil
 }
 
@@ -38,7 +38,7 @@ public struct ProjectRunningRequest: Identifiable, Sendable, Equatable {
     }
 }
 
-/// Why a Project that opens on a server opens on this Mac.
+/// Why a Project that the user opened on a host opens on this Mac.
 enum ProjectOpensHereInstead: Sendable, Equatable {
     case remoteOff(server: String)
     case notPaired(server: String)
@@ -137,8 +137,8 @@ struct PendingStartupOpen {
     var asksAboutStarting: Bool { question != nil && serverRun != nil }
 
     func isSeparateCopy(of project: Project) -> Bool {
-        guard let ownBelfry, ownBelfry.serverKeyHash == project.remote?.serverKeyHash else { return false }
-        return ownBelfry.state == .separateCopy
+        guard let ownBelfry, ownBelfry.state == .separateCopy else { return false }
+        return project.remote.map { $0.serverKeyHash == ownBelfry.serverKeyHash } ?? (project.hosts[ownBelfry.serverKeyHash] != nil)
     }
 }
 
@@ -148,7 +148,7 @@ private enum ProjectOpenStep {
     case none
     /// Its sheet needs this folder's answer first.
     case askFolder(String, for: Project)
-    /// This Mac is the Project's server: does it already run in its Belfry?
+    /// This Mac is a host of the Project: does it already run in its Belfry?
     case askOwnBelfry(serverKeyHash: String)
     /// Its sheet needs the paired servers first.
     case awaitServers(for: Project)
@@ -170,14 +170,15 @@ extension AppStateStore {
     /// Opens a Project the way a user-facing entry point does: applies the
     /// startup-command policy (`ProjectStartupTrust`), asking first when the
     /// command set is new or has changed, or when the Project opens somewhere
-    /// it isn't approved for. `completion` runs once, when the
+    /// it isn't approved for. It opens on this Mac unless `onServer` names a
+    /// host. `completion` runs once, when the
     /// Session exists or the open failed; if the user answers the sheet it
     /// runs after that answer, and with `ProjectOpenError.cancelled` if they
     /// dismiss it. Focusing a Project that is already open never prompts and
-    /// never runs commands. A Project that opens on this Mac and names no
-    /// folder here fails with `ProjectOpenError.noLocalFolder` before anything
-    /// is asked: the folder is part of what an approval covers. A Project that
-    /// opens here because this Mac is its server, and already runs in this
+    /// never runs commands. A Project without a folder can't open on this Mac
+    /// (`ProjectOpenError.noLocalFolder`), and nothing is asked before: the
+    /// folder is part of what an approval covers. A Project that was opened
+    /// with this Mac as its host, and already runs in this
     /// Mac's Belfry, opens only as a separate copy that the user asked for; a
     /// `batty` call asks for it with `.openNew`, and fails otherwise.
     ///
@@ -194,8 +195,8 @@ extension AppStateStore {
     /// (pass it to `cancelProjectOpen(id:)` to end it), or nil when it has
     /// already ended. `fromCli` marks the watch events as driven by a
     /// `batty` call. `onServer` opens on that server this one time; the
-    /// commands are checked against the Project as it opens there, and that
-    /// approval is never remembered. `withoutRunning` opens it without its
+    /// commands are checked against the Project as it opens there, and an
+    /// approval is remembered for that host alone. `withoutRunning` opens it without its
     /// startup commands and asks nothing about them.
     ///
     /// On a server that keeps Projects running (`FeatureFlags.projectRuns`),
@@ -455,9 +456,8 @@ extension AppStateStore {
                 return .none
             }
         }
-        // Certain wherever it opens. An approval for here may count, which only
-        // the place can tell.
-        guard ProjectStartupTrust.decide(effective) == .prompt, effective.approvedHereHash == nil else { return .open(effective) }
+        // Certain wherever it opens.
+        guard ProjectStartupTrust.decide(effective) == .prompt else { return .open(effective) }
         guard defaultTargetWindow() != nil else {
             logger.error("requestOpenProject: no window available for the trust sheet")
             endOpen(openID, with: .failure(ProjectOpenError.noWindow))
@@ -585,7 +585,7 @@ extension AppStateStore {
             projectName: project.name,
             commandsHash: project.startupCommandsHash,
             rows: ProjectStartupTrust.rows(for: project, target: target),
-            canRemember: onServer == nil && !open.isSeparateCopy(of: project),
+            canRemember: startupPlace(of: project, at: target) == .asNamed && !open.isSeparateCopy(of: project),
             serverName: onServer?.serverName,
             instead: opensHereInstead(project, at: target)
         )
@@ -725,8 +725,9 @@ extension AppStateStore {
     private func askForOwnServerKeys(_ openID: UUID) async {
         guard let open = pendingStartupOpens[openID], let project = projectStore.project(id: open.projectID) else { return }
         let effective = Self.remoteOverride(open.requestedServer, for: project).map(project.opening(on:)) ?? project
-        guard effective.opensRemotely, let key = effective.remote?.serverKeyHash,
-              remoteServerDirectory.localServerKeyHashes.isEmpty, remoteServerDirectory.ownServerKeyHashes.contains(key) else { return }
+        let keys = effective.opensRemotely ? Set([effective.remote?.serverKeyHash].compactMap(\.self)) : Set(effective.hosts.keys)
+        guard featureFlags.remoteTerminals, remoteTerminalsEnabled, remoteServerDirectory.localServerKeyHashes.isEmpty,
+              !remoteServerDirectory.ownServerKeyHashes.isDisjoint(with: keys) else { return }
         await remoteServerDirectory.refreshLocalServerKeys(atMost: Self.ownBelfryWaitLimit, clock: remoteListWaitClock)
     }
 
@@ -804,10 +805,9 @@ extension AppStateStore {
     func outcome(
         for answer: PendingStartupOpen.Answer, of open: PendingStartupOpen, project: Project, target: ProjectOpenTarget
     ) -> ProjectStartupOutcome {
-        let isOneTime = projectStore.project(id: project.id).flatMap { Self.remoteOverride(open.requestedServer, for: $0) } != nil
-        return ProjectStartupTrust.outcome(
+        ProjectStartupTrust.outcome(
             for: answer.choice, project: project, place: startupPlace(of: project, at: target),
-            canRemember: !isOneTime && !open.isSeparateCopy(of: project))
+            canRemember: !open.isSeparateCopy(of: project))
     }
 
     /// `project` is the Project as it opens, with its one-time server.
@@ -914,13 +914,6 @@ extension AppStateStore {
         projectStore.retryLoadIfNeeded()
         let onServer = onServer && remoteMenuState().isVisible
         if windowRuntime.projectPickerOnServer != onServer { windowRuntime.projectPickerOnServer = onServer }
-        // Asked before the sheet exists, so its cards usually have the answers.
-        let roots = ProjectPickerModel.rootsOnThisMac(
-            projectStore.projects,
-            remoteServers: remoteTerminalsEnabled ? remoteServerDirectory.servers : nil,
-            localServerKeyHashes: remoteServerDirectory.localServerKeyHashes)
-        let localFolders = self.localFolders
-        Task { _ = await localFolders.presence(of: Dictionary(uniqueKeysWithValues: roots.map { ($0, FolderReads.waitLimit) })) }
         if !windowRuntime.projectPickerShown { sheetOpens(on: windowRuntime.id) }
         windowRuntime.projectPickerShown = true
     }

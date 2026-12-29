@@ -24,6 +24,8 @@ nonisolated public struct FiredReminder: Sendable, Hashable, Identifiable {
     public var seen: Bool
     /// As in `SessionReminder`.
     public var requestedBy: ReminderRequester?
+    /// The host that the Session was on.
+    public var hostPin: String?
 
     public init(
         id: UUID,
@@ -34,7 +36,8 @@ nonisolated public struct FiredReminder: Sendable, Hashable, Identifiable {
         dueAt: Date,
         firedAt: Date,
         seen: Bool = false,
-        requestedBy: ReminderRequester? = nil
+        requestedBy: ReminderRequester? = nil,
+        hostPin: String? = nil
     ) {
         self.id = id
         self.sessionID = sessionID
@@ -45,6 +48,7 @@ nonisolated public struct FiredReminder: Sendable, Hashable, Identifiable {
         self.firedAt = firedAt
         self.seen = seen
         self.requestedBy = requestedBy
+        self.hostPin = hostPin
     }
 
     public func displayText(sessionTitle: String) -> String {

@@ -242,7 +242,7 @@ struct MenuBarSnapshot: Equatable {
                 systemImage: ProjectAppearance.systemName(symbol: symbol, customName: customSymbolName),
                 servers: ProjectServerChoice.menuServers(
                     creatable: creatable,
-                    projectPin: projects.first { $0.id == id }?.remote?.serverKeyHash,
+                    projectPin: projects.first { $0.id == id }?.lastHostPin,
                     defaultPin: defaultPin, lastUsedPin: lastUsedPin))
         }
         remote.canEnd = tab?.remote?.canEndRemoteTerminal == true

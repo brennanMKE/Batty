@@ -414,6 +414,8 @@ still open the Project, because its terminals run where the folder is.
 
 ### Recommendation: a Project names one server, and says where it opens
 
+**Replaced by #1349:** a Project has one path, stores no server and no `opensOn`, and the user chooses This Mac or a remote at each open. What this document says about `remote`, `opensOn` and the editor's **Remote** rows is history.
+
 Model additions (all optional, so every stored Project decodes unchanged):
 
 ```

@@ -49,16 +49,16 @@ struct ProjectServerChoiceTests {
         #expect(ProjectServerChoice.menuServers(creatable: [a, b], projectPin: "zz", defaultPin: "bb", lastUsedPin: nil) == [b, a])
     }
 
-    @Test func remoteOnTheProjectsOwnServerKeepsItsSavedFolder() {
+    /// A copy for one open there, as for what already runs.
+    @Test func aCopyThatOpensThereKeepsItsFolder() {
         let project = Project(name: "P", rootPath: "/Users/me/Developer/P",
                               remote: ProjectRemote(serverKeyHash: "bb", serverName: "old name", rootPath: "~/src/P"))
         #expect(ProjectServerChoice.remote(for: project, on: b, home: home)
             == ProjectRemote(serverKeyHash: "bb", serverName: "bravo", rootPath: "~/src/P"))
     }
 
-    @Test func remoteOnAnotherServerWritesTheRootTildeRelative() {
-        let project = Project(name: "P", rootPath: "/Users/me/Developer/P",
-                              remote: ProjectRemote(serverKeyHash: "bb", serverName: "bravo", rootPath: "~/src/P"))
+    @Test func theFolderInHomeIsWrittenTildeRelative() {
+        let project = Project(name: "P", rootPath: "/Users/me/Developer/P")
         #expect(ProjectServerChoice.remote(for: project, on: a, home: home)
             == ProjectRemote(serverKeyHash: "aa", serverName: "alpha", rootPath: "~/Developer/P"))
     }
@@ -68,10 +68,7 @@ struct ProjectServerChoiceTests {
         #expect(ProjectServerChoice.remote(for: project, on: a, home: home).rootPath == "/opt/work/P")
     }
 
-    @Test func anotherServerUsesTheRemoteFolderWithoutALocalOne() {
-        let project = Project(name: "P", rootPath: "", remote: ProjectRemote(serverKeyHash: "bb", serverName: "bravo", rootPath: "~/src/P"), opensOn: .remote)
-        #expect(ProjectServerChoice.remote(for: project, on: a, home: home)
-            == ProjectRemote(serverKeyHash: "aa", serverName: "alpha", rootPath: "~/src/P"))
+    @Test func withoutAFolderItIsTheHomeFolder() {
         #expect(ProjectServerChoice.remote(for: Project(name: "P", rootPath: ""), on: a, home: home).rootPath == "~")
     }
 

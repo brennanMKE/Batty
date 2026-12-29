@@ -6,22 +6,23 @@ import Foundation
 import GatewayProtocol
 import Testing
 
-/// `project list` in a remote terminal: the Projects that open on its own server, and no word of others.
+/// `project list` in a remote terminal: the Projects that the user opened on its own server or saved
+/// from a Session there, and no word of others.
 @MainActor
 struct ProgramProjectListTests {
     private typealias F = ProgramChangeFixture
 
-    /// Saves one that opens on `server`, with Panes of `kinds`, and a folder on this Mac.
+    /// Saves one that was opened on `server`, with Panes of `kinds`.
     @discardableResult
     private func save(
-        _ p: ProgramProjectFixture, _ name: String, on server: RemoteServerRef = F.server, folder: String = "~/Developer/site", opensThere: Bool = true,
+        _ p: ProgramProjectFixture, _ name: String, on server: RemoteServerRef = F.server, folder: String = "~/Developer/site", wasOpenedThere: Bool = true,
         kinds: [PaneContentKind] = [.terminal, .terminal]
     ) throws -> Project {
         let panes: [ProjectPane] = kinds.map { $0 == .terminal ? .terminal(tabs: [ProjectTab(startupCommand: "make HIDDEN-COMMAND")]) : ProjectPane(kind: $0) }
         let project = Project(
-            name: name, rootPath: "/Users/someone/HIDDEN-ROOT/\(name)", color: .violet, symbol: .hammer,
+            name: name, rootPath: NSHomeDirectory() + folder.dropFirst(), color: .violet, symbol: .hammer,
             layout: ProjectLayout(root: .split(direction: .horizontal, children: panes.map(ProjectLayoutNode.pane))),
-            remote: ProjectRemote(serverKeyHash: server.pin, serverName: server.name, rootPath: folder), opensOn: opensThere ? .remote : .thisMac)
+            hosts: wasOpenedThere ? [server.pin: ProjectHostUse(approvedHash: "HIDDEN-HASH")] : [:])
         try p.store.projectStore.upsert(project)
         return project
     }
@@ -38,7 +39,7 @@ struct ProgramProjectListTests {
         return try #require(answer.result(as: ChannelProjectList.self))
     }
 
-    @Test func onlyThisServersProjectsAreListed() async throws {
+    @Test func onlyProjectsOpenedOnThisServerAreListed() async throws {
         let p = try ProgramProjectFixture()
         let namesake = RemoteServerRef(pin: "PIN-NAMESAKE", name: F.server.name)
         pair(p, [F.server, F.otherServer, namesake])
@@ -50,13 +51,9 @@ struct ProgramProjectListTests {
         #expect(list.server == "cameron" && list.omitted == nil)
     }
 
-    /// Server is set, and Open on is this Mac. Also while a Session of it is on the server.
-    @Test func aProjectThatOpensOnThisMacIsNotListed() async throws {
+    @Test func aProjectOpenedOnlyHereIsNotListed() async throws {
         let p = try ProgramProjectFixture()
-        let project = try save(p, "Site", opensThere: false)
-        #expect(try await list(p).projects.isEmpty)
-        p.mine.projectID = project.id
-        p.mine.remoteHome = SessionRemoteHome(server: F.server, folder: "~/Developer/site", localRoot: nil)
+        try save(p, "Site", wasOpenedThere: false)
         #expect(try await list(p).projects.isEmpty)
     }
 
@@ -78,7 +75,7 @@ struct ProgramProjectListTests {
         let alone = try await list(p)
         try save(p, "Secret client", on: F.otherServer)
         try save(p, "Site 2", on: F.otherServer)
-        try save(p, "Taxes", opensThere: false)
+        try save(p, "Taxes", wasOpenedThere: false)
         _ = try p.link([], name: "Diary")
         #expect(p.projects.count == (hasOneOfItsOwn ? 5 : 4))
         let among = try await list(p)
@@ -121,7 +118,7 @@ struct ProgramProjectListTests {
     @Test func aLongListFits() async throws {
         let p = try ProgramProjectFixture()
         for index in 0..<120 { try save(p, "Site \(index) " + String(repeating: "é", count: 60), folder: "~/" + String(repeating: "f", count: 80)) }
-        try save(p, "Elsewhere", opensThere: false)
+        try save(p, "Elsewhere", wasOpenedThere: false)
         let list = try await list(p)
         #expect(!list.projects.isEmpty && list.projects.count < 120)
         #expect(list.omitted == 120 - list.projects.count)

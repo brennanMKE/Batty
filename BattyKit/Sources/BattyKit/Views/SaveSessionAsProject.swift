@@ -2,16 +2,6 @@
 
 import Foundation
 
-/// What "Copy from current Session" puts in the Project Editor's draft.
-struct SessionCopy {
-    var capture: SessionProjectCapture
-    /// The draft's Remote with what the Session fills in, or nil to leave the
-    /// Server row alone.
-    var remote: ProjectRemote?
-    /// The line under the Server row.
-    var remoteNote: String?
-}
-
 /// The shared action behind every "Save as Project" entry point. It captures
 /// the Session, builds a draft, and opens the Project Editor on it; the
 /// Project is stored only when the user clicks Save there.
@@ -25,15 +15,10 @@ enum SaveSessionAsProject {
     /// Where a new Project's folders are measured from, as far as the caller
     /// says; nil takes it from the Session.
     struct NewProjectPlace {
-        /// The absolute root on this Mac.
+        /// The Project's folder.
         var root: String?
-        /// The server folder, for a Session whose terminals are all on one server.
-        var remoteFolder: String?
         /// For a program on a server, which gets nothing else of the Session.
         var part: SessionServerPart?
-        /// Where the Project will open, nil for this Mac, given the server
-        /// filled in from the Session.
-        var opening: @MainActor (ProjectRemote?) -> ProjectRemote? = { $0 }
     }
 
     static func menuModel(store: AppStateStore, session: SessionRuntime?) -> SaveSessionAsProjectMenuModel {
@@ -56,7 +41,7 @@ enum SaveSessionAsProject {
     ) -> ProjectDraft {
         let projectStore = store.projectStore
         if let project = updatedProject(destination, of: session, store: store) {
-            var draft = capturedDraft(for: session, onto: project, sessionRemote: openedRemote(of: session, project), store: store, links: links, gitDirectory: gitDirectory)
+            var draft = capturedDraft(for: session, onto: project, sessionRemote: session.remoteOverride, store: store, links: links, gitDirectory: gitDirectory)
             let title = session.title.trimmingCharacters(in: .whitespacesAndNewlines)
             if !title.isEmpty, title != project.name { draft.name = title }
             if session.sessionColor != project.color {
@@ -77,19 +62,13 @@ enum SaveSessionAsProject {
             })
         }
         var draft = captured.newDraft(name: name, existingNames: projectStore.projects.map(\.name))
-        switch home {
-        case .thisMac: break
-        case .server(let remote, let localRoot):
-            draft.remote = remote
-            draft.opensOn = .remote
-            // The matching folder here is only a guess, so it is kept only
-            // when the server's is known and it exists.
-            if place.root == nil, remote.rootPath.isEmpty || links.presence(of: localRoot) != .folder {
+        if case .server(let remote, _) = home {
+            draft.hosts[remote.serverKeyHash] = ProjectHostUse()
+            // Whether the folder is on this Mac doesn't matter.
+            if place.root == nil, remote.rootPath.isEmpty {
                 draft.rootPath = ""
                 draft.rootNeedsChoosing = false
             }
-        case .mixed:
-            draft.captureNotes[.remoteServer] = mixedNote
         }
         if session.projectID == nil, let symbolName = session.sessionSymbolName, !symbolName.isEmpty {
             let resolved = ProjectAppearance.resolve(symbol: draft.symbol, customName: symbolName)
@@ -112,29 +91,23 @@ enum SaveSessionAsProject {
         return store.projectStore.project(id: id)
     }
 
-    /// A one-off Open on Server's Tabs are relative to its own root.
-    private static func openedRemote(of session: SessionRuntime, _ project: Project) -> ProjectRemote? {
-        session.oneOffRemote(for: project) ?? (project.opensRemotely ? project.remote : nil)
-    }
-
     private static func newCapture(
         of session: SessionRuntime, place: NewProjectPlace, store: AppStateStore, links: FolderLinks,
         gitDirectory: (@MainActor (PaneRuntime) -> String?)?
     ) -> (captured: SessionProjectCapture, home: SessionTerminalHome) {
         let servers = store.remoteServerDirectory
-        let home = SessionTerminalHome.of(session.tree, pairedServers: servers.hasLoaded ? servers.servers : nil, gateOpen: store.remoteTerminalsEnabled, folder: place.remoteFolder, part: place.part)
+        let home = SessionTerminalHome.of(session.tree, pairedServers: servers.hasLoaded ? servers.servers : nil, gateOpen: store.remoteTerminalsEnabled, folder: place.root.map { RemoteFolderPrefill.folder(forLocalPath: $0) }, part: place.part)
         var root = place.root
         var sessionRemote: ProjectRemote?
         if case .server(let remote, let localRoot) = home {
             sessionRemote = remote
             // With no known server folder, `localRoot` is only this Mac's home.
             if root == nil, !remote.rootPath.isEmpty { root = localRoot }
+        } else if home == .mixed, root == nil, SessionProjectCapture.derivedRoot(of: session.tree) == nil,
+                  let front = SessionTerminalHome.front(of: session.tree) {
+            (sessionRemote, root) = (front.remote, front.localRoot)
         }
-        let opening = place.opening(sessionRemote)
-        let localRoots = (root ?? SessionProjectCapture.derivedRoot(of: session.tree)).map { root in
-            store.localRoots(forNew: Project(name: "", rootPath: root, remote: opening, opensOn: opening == nil ? .thisMac : .remote), from: session)
-        } ?? []
-        let captured = capture(session, root: root, localRoots: localRoots, remote: opening, sessionRemote: sessionRemote, part: place.part, asking: place.part?.asking, store: store, links: links, gitDirectory: gitDirectory)
+        let captured = capture(session, root: root, sessionRemote: sessionRemote, part: place.part, asking: place.part?.asking, store: store, links: links, gitDirectory: gitDirectory)
         return (captured, home)
     }
 
@@ -146,12 +119,9 @@ enum SaveSessionAsProject {
         for session: SessionRuntime, destination: Destination, place: NewProjectPlace = NewProjectPlace(), store: AppStateStore, links: FolderLinks
     ) -> FolderQuestions {
         if let project = updatedProject(destination, of: session, store: store) {
-            return questions(for: session, onto: project, sessionRemote: openedRemote(of: session, project), store: store, links: links)
+            return questions(for: session, onto: project, sessionRemote: session.remoteOverride, store: store, links: links)
         }
-        let (captured, home) = newCapture(of: session, place: place, store: store, links: links, gitDirectory: nil)
-        var questions = captured.folders.questions
-        if case .server(let remote, let localRoot) = home, place.root == nil, !remote.rootPath.isEmpty { questions.presence.insert(localRoot) }
-        return links.unasked(questions)
+        return links.unasked(newCapture(of: session, place: place, store: store, links: links, gitDirectory: nil).captured.folders.questions)
     }
 
     /// The same for `draft(for:onto:sessionRemote:store:links:)`.
@@ -163,18 +133,17 @@ enum SaveSessionAsProject {
         of session: SessionRuntime, onto project: Project, sessionRemote: ProjectRemote?, asking: AskingFolder?, store: AppStateStore, links: FolderLinks,
         gitDirectory: (@MainActor (PaneRuntime) -> String?)?
     ) -> SessionProjectCapture {
-        capture(session, root: project.storedRootPath, localRoots: store.localRoots(of: session, for: project), remote: project.opensRemotely ? project.remote : nil, sessionRemote: sessionRemote, asking: asking, base: session.projectBase(for: project.id), store: store, links: links, gitDirectory: gitDirectory)
+        capture(session, root: project.storedRootPath, localRoots: store.localRoots(of: session, for: project), sessionRemote: sessionRemote, asking: asking, base: session.projectBase(for: project.id), store: store, links: links, gitDirectory: gitDirectory)
             .keepingUnansweredFolders(of: session, base: session.projectBase(for: project.id))
     }
 
     /// `project` with its layout replaced by `session`'s, measured from
-    /// `project`'s root on this Mac (`AppStateStore.localRoots`), and on a server from the folder `project`
-    /// opens in. `sessionRemote` is the server the Session opened on; its Tabs
-    /// and views are kept too, measured from its folder. A view that reads any
+    /// `project`'s root (`AppStateStore.localRoots`). `sessionRemote` is the
+    /// server the Session opened on; its Tabs
+    /// and views are measured from its folder there. A view that reads any
     /// other server is left out. The
     /// Session need not be one of `project`'s: `batty project edit
-    /// --from-session` takes any. Remote, Remote folder, Open on and the root
-    /// are kept. A Session of `project` is compared with what it was opened
+    /// --from-session` takes any. The root is kept. A Session of `project` is compared with what it was opened
     /// with, once the draft is rebased.
     static func draft(
         for session: SessionRuntime,
@@ -234,88 +203,48 @@ enum SaveSessionAsProject {
         return draft
     }
 
-    private static var mixedNote: String {
-        String(localized: "This Session has terminals on more than one computer, so no server is filled in and its Tabs open on this Mac. To open them all on one server, choose it here.", comment: "Project Editor: Save Session as Project for a Session with terminals on more than one computer")
-    }
-
-    /// `session`'s layout for the open draft. A draft with no Remote takes the
-    /// one Paired Server all the terminals are on, as a new Project does. One
-    /// with a Remote keeps it, and the folders on that server are measured
-    /// from its Remote folder wherever the Project opens. Writes nothing. What
-    /// it has to know from the disk is in the result's `capture.folders.questions`.
+    /// `session`'s layout for the open draft. A draft with a folder keeps it,
+    /// and every folder is measured from it; one without takes the Session's. Writes nothing. What
+    /// it has to know from the disk is in the result's `folders.questions`.
     static func copy(
         of session: SessionRuntime,
         into draft: ProjectDraft,
         store: AppStateStore,
         links: FolderLinks,
         gitDirectory: (@MainActor (PaneRuntime) -> String?)? = nil
-    ) -> SessionCopy {
+    ) -> SessionProjectCapture {
         let project = draft.makeProject()
         let servers = store.remoteServerDirectory
-        func home(folder: String?) -> SessionTerminalHome {
-            SessionTerminalHome.of(session.tree, pairedServers: servers.hasLoaded ? servers.servers : nil, gateOpen: store.remoteTerminalsEnabled, folder: folder)
-        }
-        let chosen = project.remote
-        var found = home(folder: nil)
-        if case .server(let remote, _) = found, let chosen, remote.serverKeyHash == chosen.serverKeyHash {
-            // The matching root is that of the draft's own Remote folder.
-            found = home(folder: chosen.rootPath)
-        }
-
-        var measured = chosen
-        var filledIn: ProjectRemote?
-        var localRoot: String?
-        var note: String?
-        switch found {
-        case .thisMac: break
-        case .mixed:
-            if chosen == nil { note = mixedNote }
-        case .server(let remote, let root):
-            localRoot = remote.rootPath.isEmpty ? nil : root
-            if chosen == nil {
-                measured = remote
-                filledIn = remote
-                if store.projectStore.project(id: draft.id) != nil { note = filledInNote(remote) }
-            } else if remote.serverKeyHash != chosen?.serverKeyHash {
-                note = String(localized: "This Session's terminals are on \(remote.serverName), not on the server chosen here, so Server is unchanged.", comment: "Project Editor: Copy from current Session when the Session is on another server than the Project's; the argument is the Session's server")
-            } else if chosen?.rootPath.isEmpty == true, !remote.rootPath.isEmpty {
-                measured?.rootPath = remote.rootPath
-                filledIn = measured
-            }
-        }
-        let opensOnServer = chosen == nil || project.opensOn == .remote
+        let isPlaced = !draft.rootNeedsChoosing && project.rootPath.hasPrefix("/")
+        let home = SessionTerminalHome.of(
+            session.tree, pairedServers: servers.hasLoaded ? servers.servers : nil, gateOpen: store.remoteTerminalsEnabled,
+            folder: isPlaced ? RemoteFolderPrefill.folder(forLocalPath: project.rootPath) : nil)
+        var root: String?
         var localRoots: [String] = []
-        let root: String?
+        var sessionRemote: ProjectRemote?
+        if case .server(let remote, let localRoot) = home {
+            sessionRemote = remote
+            if !remote.rootPath.isEmpty { root = localRoot }
+        }
         if draft.rootNeedsChoosing {
             // Folders measured from the placeholder would outlive it.
             root = Project.noLocalFolderPath
-        } else if project.rootPath.hasPrefix("/") || (measured != nil && !project.hasLocalFolder) {
-            root = project.storedRootPath
+        } else if isPlaced {
+            root = project.rootPath
             localRoots = store.localRoots(of: session, for: project)
-        } else {
-            root = localRoot
         }
-        let captured = capture(
-            session, root: root, localRoots: localRoots,
-            remote: opensOnServer ? measured : nil, sessionRemote: measured, store: store, links: links, gitDirectory: gitDirectory)
-        return SessionCopy(capture: captured, remote: filledIn, remoteNote: note)
-    }
-
-    private static func filledInNote(_ remote: ProjectRemote) -> String {
-        remote.rootPath.isEmpty
-            ? String(localized: "Server and Open on were filled in from this Session, whose terminals are on \(remote.serverName).", comment: "Project Editor: Copy from current Session filled in a saved Project's server, but the folder there isn't known; the argument is the server's name")
-            : String(localized: "Server, the folder there and Open on were filled in from this Session, whose terminals are on \(remote.serverName).", comment: "Project Editor: Copy from current Session filled in a saved Project's server; the argument is its name")
+        return capture(session, root: root, localRoots: localRoots, sessionRemote: sessionRemote, store: store, links: links, gitDirectory: gitDirectory)
     }
 
     private static func capture(
-        _ session: SessionRuntime, root: String?, localRoots: [String] = [], remote: ProjectRemote?, sessionRemote: ProjectRemote?,
+        _ session: SessionRuntime, root: String?, localRoots: [String] = [], sessionRemote: ProjectRemote?,
         part: SessionServerPart? = nil, asking: AskingFolder? = nil, base: Project? = nil, store: AppStateStore, links: FolderLinks, gitDirectory: (@MainActor (PaneRuntime) -> String?)?
     ) -> SessionProjectCapture {
         let project = session.projectID.flatMap { store.projectStore.project(id: $0) }
         let captured = if let gitDirectory {
-            SessionProjectCapture.capture(session: session, root: root, localRoots: localRoots, remote: remote, sessionRemote: sessionRemote, part: part, asking: asking, links: links, savedIn: project, base: base, gitDirectory: gitDirectory)
+            SessionProjectCapture.capture(session: session, root: root, localRoots: localRoots, sessionRemote: sessionRemote, part: part, asking: asking, links: links, savedIn: project, base: base, gitDirectory: gitDirectory)
         } else {
-            SessionProjectCapture.capture(session: session, root: root, localRoots: localRoots, remote: remote, sessionRemote: sessionRemote, part: part, asking: asking, links: links, savedIn: project, base: base)
+            SessionProjectCapture.capture(session: session, root: root, localRoots: localRoots, sessionRemote: sessionRemote, part: part, asking: asking, links: links, savedIn: project, base: base)
         }
         return store.droppingStaleStartupCommands(captured, of: session)
     }

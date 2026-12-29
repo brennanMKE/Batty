@@ -71,10 +71,7 @@ extension AppStateStore {
         guard let pending = pendingProjectAttaches[id] else { return nil }
         let key = pending.key
         let paired = remoteServerDirectory.servers.first { $0.pin == key.pin }
-        func known() -> RemoteServerRef {
-            let saved = projectStore.project(id: key.projectID)?.remote
-            return paired ?? pending.server ?? RemoteServerRef(pin: key.pin, savedName: saved?.serverKeyHash == key.pin ? saved?.serverName : nil)
-        }
+        func known() -> RemoteServerRef { paired ?? pending.server ?? RemoteServerRef(pin: key.pin, savedName: nil) }
         guard remoteTerminalsEnabled else {
             endAttach(id, with: .failure(ProjectOpenError.remoteOff(known().name)))
             return nil
@@ -230,10 +227,16 @@ extension AppStateStore {
             ?? (pending.look ?? RunningProjectLook(name: "", color: nil, icon: nil)).project(id: pending.key.projectID, on: server, folder: folder)
     }
 
-    /// For this one time, as an Open on Server: the saved Project can open
-    /// somewhere else. Its own place there when it has one.
+    /// The saved Project as it opens on `server`.
+    func savedProject(_ key: ProjectRunKey, on server: RemoteServerRef) -> Project? {
+        projectStore.project(id: key.projectID).map { $0.opening(on: attachPlace(of: $0, on: server, folder: nil)) }
+    }
+
+    /// Where `project` opens on `server`. `folder`, where it runs there, counts
+    /// only when it has none of its own.
     func attachPlace(of project: Project, on server: RemoteServerRef, folder: String?) -> ProjectRemote {
         if let remote = project.remote, remote.serverKeyHash == server.pin { return remote }
+        if project.hasLocalFolder { return ProjectServerChoice.remote(for: project, on: server) }
         let root = folder.flatMap { ProjectValidator.isRemoteFolderShape($0) ? $0 : nil } ?? "~"
         return ProjectRemote(serverKeyHash: server.pin, serverName: server.name, rootPath: root)
     }

@@ -464,7 +464,7 @@ def projects(action, folder, path, run_folder=""):
 
         def own(project):
             # Foundation writes /private/var as /var.
-            root, inside = (str(one).removeprefix("/private") for one in ((project.get("remote") or {}).get("rootPath"), run_folder))
+            root, inside = (str(one).removeprefix("/private") for one in (project.get("rootPath"), run_folder))
             return project["id"] not in known and not project.get("isShared") and len(inside) > 1 and root.startswith(inside + "/")
         left = [p for p in now["projects"] if not own(p)]
         same = left == before["projects"] and (gone.exists() or {**now, "projects": 0} == {**before, "projects": 0})

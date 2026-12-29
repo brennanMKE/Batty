@@ -16,7 +16,7 @@ struct ProgramProjectCreateTests {
     private static let onServer: [String: ChannelJSON] = [
         "remote": .string("cameron"), "remote-root": .string("/srv/app"), "opens-on": .string("remote"),
     ]
-    private static let unclear = "the folder of this Session on cameron isn't known, so nothing was saved; give it with --remote and --remote-root, or ask the user to choose Projects > Save Session as Project\u{2026} in Batty"
+    private static let unclear = "the folder of this Session on cameron isn't known, so nothing was saved; give it with --remote-root, or ask the user to choose Projects > Save Session as Project\u{2026} in Batty"
 
     @Test func itSavesAtOnceWithoutAnEditor() async throws {
         let p = try ProgramProjectFixture()
@@ -27,8 +27,7 @@ struct ProgramProjectCreateTests {
         #expect(saved.name == "FamilyHelpDesk" && saved.color == .orange && saved.symbol == .server && !saved.isShared)
         #expect(saved.theme == ThemePair(dark: "Nord", light: "Nord Light"))
         #expect(saved.layout.panes.flatMap(\.tabs).map(\.title) == ["claude"])
-        #expect(saved.remote == ProjectRemote(serverKeyHash: ProgramChangeFixture.server.pin, serverName: "cameron", rootPath: "/srv/HIDDEN-ROOT/app"))
-        #expect(saved.opensOn == .remote)
+        #expect(saved.rootPath == "/srv/HIDDEN-ROOT/app" && saved.hosts == [ProgramChangeFixture.server.pin: ProjectHostUse()])
         #expect(p.store.windows[0].selectedSessionID == p.other.id && p.other.projectID == nil)
         #expect(ProjectStore(fileURL: p.world.projectsFile).projects.map(\.id) == [saved.id])
     }
@@ -143,11 +142,12 @@ struct ProgramProjectCreateTests {
             for (args, folder) in [(Self.look, "/srv/HIDDEN-ROOT/app"), (withServer, "/srv/app"), (Self.onServer, "/srv/app")] {
                 let p = try ProgramProjectFixture(beside: { [isLocal ? $0.localTab() : $0.remoteTab(ProgramChangeFixture.otherServer)] })
                 let answer = try await p.answer(.projectCreate, args)
-                #expect(answer.status == .ok && answer.project?.warnings == [Self.oneLeftOut])
+                let ignored = args["remote"] == nil ? [] : ["a Project doesn't store where it opens, so --remote and --opens-on save nothing"]
+                #expect(answer.status == .ok && answer.project?.warnings == [Self.oneLeftOut] + ignored)
                 let saved = try #require(p.projects.first)
                 #expect(p.projects.count == 1 && saved.layout.panes.map { $0.tabs.map(\.title) } == [["claude"]])
-                #expect(saved.opensOn == .remote && saved.remote == ProjectRemote(serverKeyHash: ProgramChangeFixture.server.pin, serverName: "cameron", rootPath: folder))
-                #expect(!saved.hasLocalFolder && p.mine.projectID == nil)
+                #expect(saved.rootPath == folder && saved.hosts == [ProgramChangeFixture.server.pin: ProjectHostUse()])
+                #expect(p.mine.projectID == nil)
             }
         }
     }
@@ -240,15 +240,15 @@ struct ProgramProjectCreateTests {
             return [tab]
         }, named: false)
         p.mine.tree.root.firstLeafPane.tabs.reverse()
-        let outside = "1 Tab has a folder that isn't in the Project's by its path, so it opens in the Project's folder; --remote with --remote-root chooses another one"
+        let outside = "1 Tab has a folder that isn't in the Project's by its path, so it opens in the Project's folder; --remote-root chooses another one"
         #expect(try await p.answer(.projectCreate, [:]).project?.warnings == [outside])
         let saved = try #require(p.projects.first)
-        #expect(saved.remote?.rootPath == "/Volumes/External/HarborDesk" && saved.name == "HarborDesk")
+        #expect(saved.rootPath == "/Volumes/External/HarborDesk" && saved.name == "HarborDesk")
         #expect(saved.layout.panes[0].tabs.map(\.workingDirectory) == [".", "."])
         // A folder that the request names is used as it is.
-        let named: [String: ChannelJSON] = ["name": .string("All"), "remote": .string("cameron"), "remote-root": .string("/")]
+        let named: [String: ChannelJSON] = ["name": .string("All"), "remote-root": .string("/")]
         #expect(try await p.answer(.projectCreate, named).project?.warnings == nil)
-        #expect(p.projects.first { $0.name == "All" }?.remote?.rootPath == "/")
+        #expect(p.projects.first { $0.name == "All" }?.rootPath == "/")
     }
 
     /// `session.info` withholds an automatic name, since it can come from files on this Mac.
@@ -264,7 +264,7 @@ struct ProgramProjectCreateTests {
         #expect(try await p.answer(.projectCreate, Self.look).answer.message == Self.unclear)
         #expect(p.projects.isEmpty)
         #expect(try await p.answer(.projectCreate, Self.look.merging(["remote": .string("cameron"), "remote-root": .string("~/Desk")]) { $1 }).status == .ok)
-        #expect(p.projects.first?.remote?.rootPath == "~/Desk")
+        #expect(p.projects.first?.rootPath == NSHomeDirectory() + "/Desk")
     }
 
     /// A program that runs without a shell: nothing else says where it is.
@@ -273,7 +273,7 @@ struct ProgramProjectCreateTests {
             let p = try ProgramProjectFixture(folder: "", beside: { f in beside.map { f.remoteTab($0) } })
             #expect(try await p.answer(.projectCreate, Self.look, callerFolder: "/Users/me/Developer/Widget").status == .ok)
             let saved = try #require(p.projects.first)
-            #expect(saved.remote?.rootPath == "/Users/me/Developer/Widget" && saved.opensOn == .remote && !saved.hasLocalFolder)
+            #expect(saved.rootPath == NSHomeDirectory() + "/Developer/Widget" && saved.hosts.keys.sorted() == [ProgramChangeFixture.server.pin])
             #expect(saved.layout.panes.flatMap(\.tabs).map(\.workingDirectory) == ["."])
         }
     }
@@ -282,11 +282,11 @@ struct ProgramProjectCreateTests {
     @Test func theCallersFolderNeverReplacesAKnownOne() async throws {
         let reported = try ProgramProjectFixture()
         _ = try await reported.answer(.projectCreate, Self.look, callerFolder: "/tmp/elsewhere")
-        #expect(reported.projects.first?.remote?.rootPath == "/srv/HIDDEN-ROOT/app")
+        #expect(reported.projects.first?.rootPath == "/srv/HIDDEN-ROOT/app")
         let listed = try ProgramProjectFixture(folder: "")
         listed.tab.remote?.apply(RemoteTerminalSnapshot(terminalID: "t1", connection: .live(.controller), metadata: TerminalMetadata(workingDirectory: "/srv/listed")))
         _ = try await listed.answer(.projectCreate, Self.look, callerFolder: "/tmp/elsewhere")
-        #expect(listed.projects.first?.remote?.rootPath == "/srv/listed")
+        #expect(listed.projects.first?.rootPath == "/srv/listed")
     }
 
     /// Another Tab whose folder isn't known opens in the Project's folder, as before.
@@ -297,7 +297,7 @@ struct ProgramProjectCreateTests {
             return [known, f.remoteTab()]
         })
         #expect(try await p.answer(.projectCreate, Self.look, callerFolder: "/srv/app/web").status == .ok)
-        #expect(p.projects.first?.remote?.rootPath == "/srv/app")
+        #expect(p.projects.first?.rootPath == "/srv/app")
         #expect(p.projects.first?.layout.panes[0].tabs.map(\.workingDirectory) == ["web", "api", "."])
     }
 
@@ -310,14 +310,14 @@ struct ProgramProjectCreateTests {
         #expect(SessionTerminalHome.remoteFolder(of: p.tab) == nil)
     }
 
-    /// The server reports the folder, so it would choose where the Project opens on this Mac.
-    @Test func theServersFolderIsNeverTakenForOneOnThisMac() async throws {
+    /// Whether the folder is on this Mac changes nothing, and tells the server nothing.
+    @Test func theServersFolderIsNotLookedForOnThisMac() async throws {
         let here = TestTemporaryDirectory.runRoot.appendingPathComponent("batty-program-root-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: here, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: here) }
         let p = try ProgramProjectFixture(folder: here.path)
         #expect(try await p.answer(.projectCreate, Self.look).status == .ok)
-        #expect(p.projects.first?.hasLocalFolder == false && p.projects.first?.remote?.rootPath == here.path)
+        #expect(p.projects.first?.rootPath == here.path && !p.text().contains(here.lastPathComponent))
     }
 
     @Test func sharedIsSavedAtOnce() async throws {
@@ -330,7 +330,7 @@ struct ProgramProjectCreateTests {
     /// so Batty shows them before it runs any.
     @Test func startupCommandsAreNeverApproved() async throws {
         let p = try ProgramProjectFixture()
-        var old = try p.link([p.mine], opensOnServer: true)
+        var old = try p.link([p.mine], openedOnServer: true)
         old.layout = ProjectLayout(root: .pane(ProjectPane(kind: .terminal, tabs: [ProjectTab(title: "claude", startupCommand: "make run")])))
         old.runStartupCommandsOnOpen = true
         old.approvedCommandsHash = old.startupCommandsHash
@@ -342,7 +342,7 @@ struct ProgramProjectCreateTests {
         #expect(try await p.answer(.projectCreate, Self.look).status == .ok)
         let saved = try #require(p.projects.first { $0.id != old.id })
         #expect(saved.startupCommands.map(\.command) == ["make run"])
-        #expect(saved.approvedCommandsHash == nil && saved.approvedHereHash == nil)
+        #expect(saved.approvedCommandsHash == nil && saved.hosts.values.allSatisfy { $0.approvedHash == nil })
         #expect(ProjectStartupTrust.decide(saved) == .prompt)
         #expect(p.store.projectStore.project(id: old.id) == old && p.mine.projectID == saved.id)
     }
@@ -428,11 +428,12 @@ struct ProgramProjectCreateTests {
         let saved = try #require(p.projects.first)
         #expect(saved.customColorHex == "#A1B2C3" && saved.customSymbolName == "envelope.badge")
         #expect(saved.theme == ThemePair(dark: "Dracula", light: "Nord Light") && saved.background?.terminalOpacity == 0.7)
-        #expect(saved.remote?.rootPath == "~/Developer/Desk" && saved.opensOn == .remote)
+        #expect(saved.rootPath == NSHomeDirectory() + "/Developer/Desk")
         #expect(answer.answer.result == .object([
             "created": .bool(true), "changed": .bool(true), "storedOn": .string("this-mac"), "colorHex": .string("#A1B2C3"),
-            "symbolName": .string("envelope.badge"), "themeDark": .string("Dracula"), "terminalOpacity": .int(70), "remote": .string("cameron"),
-            "remoteRoot": .string("~/Developer/Desk"), "opensOn": .string("remote"),
+            "symbolName": .string("envelope.badge"), "themeDark": .string("Dracula"), "terminalOpacity": .int(70),
+            "remoteRoot": .string("~/Developer/Desk"),
+            "warnings": .array([.string("a Project doesn't store where it opens, so --remote and --opens-on save nothing")]),
         ]))
     }
 
@@ -469,6 +470,27 @@ struct ProgramProjectCreateTests {
         let old = try p.link([p.mine])
         #expect(try await p.answer(.projectCreate, Self.look).project?.created == true)
         #expect(p.projects.count == 2 && p.mine.projectID != old.id && p.mine.title == "FamilyHelpDesk")
+        #expect(p.store.projectStore.project(id: old.id) == old)
+    }
+
+    /// The server can read the look of the Session's new Project, so nothing of the old one goes into it.
+    @Test(arguments: [false, true])
+    func theLookOfAProjectOpenedHereIsNotGivenAway(isOpenedThere: Bool) async throws {
+        let p = try ProgramProjectFixture()
+        let old = try p.link([p.mine], openedOnServer: isOpenedThere)
+        p.tab.projectStartupCommand = "make"
+        #expect(try await p.answer(.projectCreate, [:]).project?.created == true)
+        let made = try #require(p.projects.first { $0.id != old.id })
+        #expect(p.mine.projectID == made.id && old.color == .pink && old.symbol == .chip)
+        let info = try #require(try p.f.answer(.sessionInfo, [:], from: p.tab, to: p.store).result(as: ChannelSession.self))
+        let commands = made.layout.panes.flatMap(\.tabs).map(\.startupCommand)
+        if isOpenedThere {
+            #expect(made.color == .pink && commands == ["make"])
+            #expect(info.color == "pink")
+        } else {
+            #expect(made.name == "app" && made.color == .blue && made.symbol == .folder && commands == [nil])
+            #expect((info.name, info.project) == ("app", "app") && info.color == "blue" && info.symbol == "folder")
+        }
         #expect(p.store.projectStore.project(id: old.id) == old)
     }
 }

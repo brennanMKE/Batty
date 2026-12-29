@@ -298,8 +298,11 @@ nonisolated class ProjectsUITestCase: XCTestCase {
     }
 
     @MainActor
-    func pressReturn(in app: XCUIApplication, option: Bool = false) {
-        app.typeKey(XCUIKeyboardKey.return.rawValue, modifierFlags: option ? [.option] : [])
+    func pressReturn(in app: XCUIApplication, option: Bool = false, control: Bool = false) {
+        var modifiers: XCUIElement.KeyModifierFlags = []
+        if option { modifiers.insert(.option) }
+        if control { modifiers.insert(.control) }
+        app.typeKey(XCUIKeyboardKey.return.rawValue, modifierFlags: modifiers)
     }
 
     /// Sidebar Open Project button, filter, Return (Option-Return
@@ -310,6 +313,16 @@ nonisolated class ProjectsUITestCase: XCTestCase {
         filterPicker(to: name, in: app)
         pressReturn(in: app, option: option)
         XCTAssertTrue(waitFor({ !self.element("project-picker.root", in: app).exists }, timeout: 10), "the picker did not close after Return")
+    }
+
+    /// As `openThroughPicker`, on the one paired server: Control-Return, once the footer offers it.
+    @MainActor
+    func openOnRemoteThroughPicker(_ name: String, in app: XCUIApplication) {
+        presentPicker(in: app)
+        filterPicker(to: name, in: app)
+        XCTAssertTrue(element("project-picker.key.on-server", in: app).waitForExistence(timeout: 20), "the picker doesn't offer Open on Remote")
+        pressReturn(in: app, control: true)
+        XCTAssertTrue(waitFor({ !self.element("project-picker.root", in: app).exists }, timeout: 10), "the picker did not close after Control-Return")
     }
 
     /// As `openThroughPicker`, for a Project that a server lists as running: it has a row

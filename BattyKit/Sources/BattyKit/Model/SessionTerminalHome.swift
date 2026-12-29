@@ -70,6 +70,15 @@ enum SessionTerminalHome: Equatable {
         return tabs.first { $0.id == id }
     }
 
+    /// The server and folder of the remote terminal the user is in, and that
+    /// folder as one on this Mac.
+    @MainActor
+    static func front(of tree: SplitTree, localHome: String = NSHomeDirectory()) -> (remote: ProjectRemote, localRoot: String)? {
+        guard let tab = frontTab(of: tree, among: terminalTabs(of: tree), part: nil), let server = tab.remote?.server, let folder = remoteFolder(of: tab) else { return nil }
+        return (ProjectRemote(serverKeyHash: server.pin, serverName: server.name, rootPath: folder),
+                localFolder(for: folder, serverHome: serverHome(of: [tab]), localHome: localHome))
+    }
+
     /// The folder a remote Tab is in on its server: the one its terminal
     /// reported, else the one Belfry reports, else the one it was created in,
     /// else the one that a program asking from it runs in.

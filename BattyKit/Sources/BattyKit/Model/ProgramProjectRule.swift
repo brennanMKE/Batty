@@ -5,17 +5,17 @@ import Foundation
 /// Which saved Projects a program in a remote terminal may list and open. Pure.
 enum ProgramProjectRule {
     enum Problem: Equatable {
-        /// It doesn't open on that server, so the server may not learn that it exists.
+        /// The user hasn't opened it on that server, so the server may not learn that it exists.
         case elsewhere
         /// A Pane of it would read this Mac.
         case viewsOfThisMac
     }
 
-    /// Whether `project`, which opens at `target`, may be opened by a program on the server with `pin`.
+    /// Whether `project`, which would open there at `target`, may be opened by a program on the server with `pin`.
     /// Only the pin counts, since two servers can have one name. `hasRemoteViews`: views of a Project
     /// that opens on a server read that server.
     static func problem(project: Project, target: ProjectOpenTarget?, hasRemoteViews: Bool, pin: String) -> Problem? {
-        guard project.opensRemotely, project.remote?.serverKeyHash == pin,
+        guard project.hosts[pin] != nil,
               case .remote(let server, _, _)? = target, server.pin == pin else { return .elsewhere }
         return readsThisMac(project.layout, hasRemoteViews: hasRemoteViews) ? .viewsOfThisMac : nil
     }
@@ -39,7 +39,7 @@ enum ProgramProjectRule {
 
     /// Whether an open of `now` starts and shows what an open of `then` would have.
     static func isSameDefinition(_ then: Project, _ now: Project) -> Bool {
-        then.opensOn == now.opensOn && then.remote == now.remote && then.runStartupCommandsOnOpen == now.runStartupCommandsOnOpen
+        then.rootPath == now.rootPath && then.runStartupCommandsOnOpen == now.runStartupCommandsOnOpen
             && then.startupCommandsHash == now.startupCommandsHash && then.layout.isSameDefinition(as: now.layout)
     }
 

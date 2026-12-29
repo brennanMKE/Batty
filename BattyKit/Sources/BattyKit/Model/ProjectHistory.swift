@@ -47,6 +47,7 @@ struct ProjectHistoryEntry: Equatable {
         object["lastOpenedAt"] = nil
         object["approvedCommandsHash"] = nil
         object["approvedHereHash"] = nil
+        object["hosts"] = nil
         return .object(object)
     }
 
@@ -108,6 +109,9 @@ struct ProjectHistory {
         case fileChanged, replacedByAnotherMac, deletedByAnotherMac, olderThanThisMac
         /// The user's save won over a change they had not seen.
         case replacedByThisMac
+        /// As it was with a server and where it opens, before a save here
+        /// wrote its one path.
+        case serverRemoved
     }
 
     struct Version {

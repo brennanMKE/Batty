@@ -12,7 +12,7 @@ struct ProjectTabImageTests {
     private static func path(_ digest: String, name: String = "Canal After Rain") -> String { "/images/\(digest)/\(name).png" }
 
     private func decodeTab(_ object: [String: Any]) throws -> ProjectTab {
-        try ProjectsFile.decoder.decode(ProjectTab.self, from: JSONSerialization.data(withJSONObject: object))
+        try ProjectsFile.decoder().decode(ProjectTab.self, from: JSONSerialization.data(withJSONObject: object))
     }
 
     private func tabObject(image: [String: Any]) -> [String: Any] {
@@ -95,7 +95,7 @@ struct ProjectTabImageTests {
         let project = Project(name: "A", rootPath: "/tmp", layout: layout)
         let data = try ProjectsFile.encoder.encode(project)
         #expect(!String(decoding: data, as: UTF8.self).contains("\"image\""))
-        #expect(try ProjectsFile.encoder.encode(ProjectsFile.decoder.decode(Project.self, from: data)) == data)
+        #expect(try ProjectsFile.encoder.encode(ProjectsFile.decoder().decode(Project.self, from: data)) == data)
     }
 
     @Test func paneImagesCountAsNamedDigests() {

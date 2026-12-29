@@ -468,7 +468,7 @@ struct ProjectEditorValidationTests {
             model.setRootPath(missing)
             #expect(model.validationIssues[.root] == nil)
             await model.folderCheck?.value
-            #expect(model.validate().warnings[.root] == "This folder isn't on this Mac. The Project can't open here until it is.")
+            #expect(model.validate().warnings[.root] == "This folder isn't on this Mac.")
         }
         model.setRootPath(fixture.root.path)
         await model.folderCheck?.value
@@ -1992,176 +1992,22 @@ struct ProjectEditorRemoteChangeTests {
 }
 
 @MainActor
-struct ProjectEditorRemoteTests {
-    private static let pin = "ab12cd34ef56ab12cd34ef56ab12cd34ef56ab12cd34ef56ab12cd34ef56ab12"
-    private static let gordon = RemoteServerRef(pin: pin, name: "gordon")
-
-    private func model(
-        _ fixture: EditorFixture, store: ProjectStore, selecting id: UUID? = nil,
-        gate: Bool = true, servers: [RemoteServerRef] = [gordon], remoteTerminals: Bool = true
-    ) -> ProjectEditorViewModel {
-        ProjectEditorViewModel(
-            store: store,
-            initialSelection: id ?? store.projects.first?.id,
-            featureFlags: FeatureFlags(sharedProjectImages: false, remoteTerminals: remoteTerminals),
-            remoteServers: { servers },
-            remoteGateOpen: { gate },
-            recentRemoteFolders: { _ in ["~/recent"] })
+struct ProjectEditorFolderTests {
+    private func model(_ fixture: EditorFixture, store: ProjectStore) -> ProjectEditorViewModel {
+        ProjectEditorViewModel(store: store, initialSelection: store.projects.first?.id, featureFlags: FeatureFlags(sharedProjectImages: false, remoteTerminals: true))
     }
 
-    private func stored(
-        _ fixture: EditorFixture, shared: Bool = false, remote: ProjectRemote? = nil, opensOn: ProjectOpensOn = .thisMac
-    ) throws -> (ProjectStore, Project) {
+    /// The folder needn't exist, and there is always one.
+    @Test func aFolderThatIsNotHereSavesAndNoFolderDoesNot() throws {
+        let fixture = try EditorFixture()
         let store = fixture.store()
-        var project = fixture.simpleProject(name: "Site")
-        project.isShared = shared
-        project.remote = remote
-        project.opensOn = opensOn
-        try store.upsert(project)
-        return (store, try #require(store.project(id: project.id)))
-    }
-
-    @Test func remoteRowsHiddenWithGateClosed() throws {
-        let fixture = try EditorFixture()
-        let (store, _) = try stored(fixture)
-        #expect(!model(fixture, store: store, gate: false).showsRemoteRows)
-    }
-
-    @Test func remoteRowsHiddenWithNoPairedServer() throws {
-        let fixture = try EditorFixture()
-        let (store, _) = try stored(fixture)
-        #expect(!model(fixture, store: store, servers: []).showsRemoteRows)
-    }
-
-    @Test func remoteRowsShownWithGateOpenAndAServer() throws {
-        let fixture = try EditorFixture()
-        let (store, _) = try stored(fixture)
-        #expect(model(fixture, store: store).showsRemoteRows)
-    }
-
-    @Test func remoteRowsShownWhenTheProjectHasARemoteEvenWithGateClosed() throws {
-        let fixture = try EditorFixture()
-        let (store, _) = try stored(fixture, remote: ProjectRemote(serverKeyHash: Self.pin, serverName: "gordon", rootPath: "~/x"))
-        #expect(model(fixture, store: store, gate: false, servers: []).showsRemoteRows)
-    }
-
-    @Test func remoteRowsHiddenWithFlagOffEvenWhenTheProjectHasARemote() throws {
-        let fixture = try EditorFixture()
-        let remote = ProjectRemote(serverKeyHash: Self.pin, serverName: "gordon", rootPath: "~/x")
-        let (store, project) = try stored(fixture, remote: remote, opensOn: .remote)
-        #expect(project.opensOn == .remote)
-        let m = model(fixture, store: store, gate: false, servers: [], remoteTerminals: false)
-        #expect(!m.showsRemoteRows)
-        m.setName("Renamed")
-        #expect(m.save() != nil)
-        let saved = try #require(fixture.reloaded().project(id: project.id))
-        #expect(saved.name == "Renamed")
-        #expect(saved.remote == remote)
-        #expect(saved.opensOn == .remote)
-    }
-
-    @Test func unpairedServerIsListedAsNotPaired() throws {
-        let fixture = try EditorFixture()
-        let (store, _) = try stored(fixture, remote: ProjectRemote(serverKeyHash: "ffee", serverName: "faraway", rootPath: "~/x"))
+        try store.upsert(fixture.simpleProject(name: "Site"))
         let m = model(fixture, store: store)
-        #expect(m.remoteServerChoices.map(\.pin) == [Self.pin, "ffee"])
-        #expect(m.remoteServerChoices.last?.isPaired == false)
-        #expect(m.remoteServerChoices.last?.title.contains("faraway") == true)
-        #expect(!m.remoteServerIsPaired)
-        #expect(m.remoteServerName == "faraway")
-    }
-
-    @Test func choosingAServerForASharedProjectPreselectsRemote() throws {
-        let fixture = try EditorFixture()
-        let (store, _) = try stored(fixture, shared: true)
-        let m = model(fixture, store: store)
-        m.setRemoteServer(pin: Self.pin)
-        #expect(m.draft?.remote?.serverKeyHash == Self.pin)
-        #expect(m.draft?.remote?.serverName == "gordon")
-        #expect(m.draft?.opensOn == .remote)
-        #expect(m.draft?.remote?.rootPath.isEmpty == false)
-    }
-
-    @Test func choosingAServerForALocalProjectKeepsThisMac() throws {
-        let fixture = try EditorFixture()
-        let (store, _) = try stored(fixture)
-        let m = model(fixture, store: store)
-        m.setRemoteServer(pin: Self.pin)
-        #expect(m.draft?.remote != nil)
-        #expect(m.draft?.opensOn == .thisMac)
-    }
-
-    @Test func clearingTheServerResetsOpensOn() throws {
-        let fixture = try EditorFixture()
-        let (store, _) = try stored(fixture, shared: true)
-        let m = model(fixture, store: store)
-        m.setRemoteServer(pin: Self.pin)
-        #expect(m.draft?.opensOn == .remote)
-        m.setRemoteServer(pin: nil)
-        #expect(m.draft?.remote == nil)
-        #expect(m.draft?.opensOn == .thisMac)
-        #expect(!m.isDirty, "back to what was stored")
-    }
-
-    @Test func remoteEditsSaveAndReload() throws {
-        let fixture = try EditorFixture()
-        let (store, project) = try stored(fixture)
-        let m = model(fixture, store: store)
-        m.setRemoteServer(pin: Self.pin)
-        m.setRemoteRoot("  ~/Developer/Site  ")
-        m.setOpensOn(.remote)
-        #expect(m.save() != nil)
-        let saved = try #require(fixture.reloaded().project(id: project.id))
-        #expect(saved.remote == ProjectRemote(serverKeyHash: Self.pin, serverName: "gordon", rootPath: "~/Developer/Site"))
-        #expect(saved.opensOn == .remote)
-    }
-
-    @Test func aServerProjectSavesWithoutAFolder() throws {
-        let fixture = try EditorFixture()
-        let (store, project) = try stored(fixture)
-        let m = model(fixture, store: store)
-        m.setRemoteServer(pin: Self.pin)
-        m.setRemoteRoot("~/Developer/Site")
-        m.setOpensOn(.remote)
+        m.setRootPath("/Volumes/Elsewhere/site")
+        #expect(m.validate().errors.isEmpty && m.save()?.rootPath == "/Volumes/Elsewhere/site")
         m.setRootPath("")
-        #expect(m.validate().errors.isEmpty && m.validate().warnings.isEmpty)
-        #expect(!m.hasLocalFolder)
-        #expect(m.save()?.rootPath == "")
-        let saved = try #require(fixture.reloaded().project(id: project.id))
-        #expect(saved.rootPath == "" && saved.opensRemotely)
-        #expect(m.draft?.rootPath == "" && !m.isDirty)
-        #expect(m.listEntries.map(\.path) == ["gordon:~/Developer/Site"])
-        m.setName("Renamed")
-        #expect(m.listEntries.map(\.path) == ["gordon:~/Developer/Site"])
-        #expect(m.save() != nil)
-        let raw = String(decoding: try Data(contentsOf: fixture.projectsFile), as: UTF8.self)
-        #expect(raw.contains("no-local-folder") && !raw.contains("\"rootPath\" : \"\""))
-    }
-
-    @Test func clearingTheRemoteAsksForAFolderAgain() throws {
-        let fixture = try EditorFixture()
-        let (store, _) = try stored(fixture, remote: ProjectRemote(serverKeyHash: Self.pin, serverName: "gordon", rootPath: "~/x"), opensOn: .remote)
-        let m = model(fixture, store: store)
-        m.setRootPath("")
-        #expect(m.canSave)
-        m.setRemoteServer(pin: nil)
         #expect(m.validate().errors == [.root: "Choose the Project's root folder."])
         #expect(m.save() == nil)
-    }
-
-    @Test func choosingAServerDropsThePlaceholderRoot() throws {
-        let fixture = try EditorFixture()
-        let m = model(fixture, store: fixture.store())
-        var draft = ProjectDraft(name: "Captured", rootPath: NSHomeDirectory(), color: .pink)
-        draft.rootNeedsChoosing = true
-        m.requestNavigation(.newDraft(draft))
-        #expect(m.validate().errors[.root] != nil)
-        m.setRemoteServer(pin: Self.pin)
-        #expect(m.draft?.rootPath == "")
-        #expect(m.draft?.remote?.rootPath == "~/recent", "the placeholder isn't written as the server's folder")
-        #expect(m.validate().errors.isEmpty)
-        m.setRemoteServer(pin: nil)
-        #expect(m.validate().errors == [.root: "Choose the Project's root folder."])
     }
 
     @Test func theSameRootTextIsNotAChoice() throws {
@@ -2176,9 +2022,6 @@ struct ProjectEditorRemoteTests {
         #expect(m.draft?.captureNotes == [field: "note"])
         #expect(m.validate().errors[.root]?.hasPrefix("Batty could not tell") == true)
         #expect(m.save() == nil)
-        m.setRemoteServer(pin: Self.pin)
-        #expect(m.draft?.rootPath == "")
-        #expect(m.draft?.remote?.rootPath == "~/recent")
 
         // The home folder typed out is a choice.
         m.requestNavigation(.newDraft(draft))
@@ -2200,28 +2043,10 @@ struct ProjectEditorRemoteTests {
         #expect(m.saveError == nil)
     }
 
-    @Test func aRecentRemoteFolderNamesAnUntitledProject() throws {
-        let fixture = try EditorFixture()
-        let m = model(fixture, store: fixture.store())
-        m.requestNavigation(.newDraft(ProjectDraft(name: ProjectEditorViewModel.untitledName, rootPath: "", color: .pink)))
-        m.setRemoteServer(pin: Self.pin)
-        m.chooseRecentRemoteFolder("~/Developer/notes")
-        #expect(m.draft?.remote?.rootPath == "~/Developer/notes")
-        #expect(m.draft?.name == "notes")
-        m.chooseRecentRemoteFolder("/srv/site")
-        #expect(m.draft?.name == "site", "an automatic name follows the folder")
-        m.setName("Mine")
-        m.chooseRecentRemoteFolder("/srv/other")
-        #expect(m.draft?.name == "Mine")
-        m.setName("")
-        m.setRootPath(fixture.root.path)
-        m.chooseRecentRemoteFolder("/srv/third")
-        #expect(m.draft?.name == "", "with a folder on this Mac that one names it")
-    }
-
     @Test func theRootPanelStartsNowhereWithoutAFolder() throws {
         let fixture = try EditorFixture()
-        let (store, _) = try stored(fixture)
+        let store = fixture.store()
+        try store.upsert(fixture.simpleProject(name: "Site"))
         let m = model(fixture, store: store)
         let window = NSWindow(contentRect: .zero, styleMask: [.titled], backing: .buffered, defer: true)
         window.isReleasedWhenClosed = false
@@ -2233,28 +2058,5 @@ struct ProjectEditorRemoteTests {
         #expect(starts.first??.standardizedFileURL.path == fixture.root.standardizedFileURL.path)
         // An empty path as a URL is the current directory.
         #expect(starts.last??.standardizedFileURL.path != URL(fileURLWithPath: "").standardizedFileURL.path)
-    }
-
-    @Test func saveKeepsANewerSyncedRemoteNotEditedHere() {
-        let baseline = Project(name: "Site", rootPath: "/tmp/site")
-        var stored = baseline
-        stored.remote = ProjectRemote(serverKeyHash: Self.pin, serverName: "gordon", rootPath: "~/Site")
-        stored.opensOn = .remote
-        var edited = baseline
-        edited.name = "Renamed"
-        edited = edited.rebased(from: baseline, onto: stored).project
-        #expect(edited.remote == stored.remote)
-        #expect(edited.opensOn == .remote)
-        #expect(edited.name == "Renamed")
-    }
-
-    @Test func aRemoteEditedHereWinsOverTheSyncedOne() {
-        let baseline = Project(name: "Site", rootPath: "/tmp/site")
-        var stored = baseline
-        stored.remote = ProjectRemote(serverKeyHash: Self.pin, serverName: "gordon", rootPath: "~/Site")
-        var edited = baseline
-        edited.remote = ProjectRemote(serverKeyHash: "ffee", serverName: "other", rootPath: "~/Mine")
-        edited = edited.rebased(from: baseline, onto: stored).project
-        #expect(edited.remote?.serverKeyHash == "ffee")
     }
 }

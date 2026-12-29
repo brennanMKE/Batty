@@ -60,7 +60,7 @@ struct RunSessionRestoreTests {
             web.workingDirectory = "/Users/someone/Developer/Batty/src"
             guard case .opened(let session, _) = try store.attachSession(
                 id: id, pin: "aa11", run: isRun ? run(slots) : nil, terminals: [RunSessionRestoreTests.info("t-a", "build"), web],
-                folders: [f.localRoot.path: .missing]) else { throw Unexpected() }
+                folders: [f.localRoot.path: .missing], onServer: f.remote) else { throw Unexpected() }
             return session
         }
 
@@ -361,18 +361,18 @@ struct RunSessionRestoreTests {
         #expect(session.tree.allPanes[0].tabs.contains { $0 === tab } && tab.isAddedToRun)
     }
 
-    /// Where the Project opens now is for the next Open.
-    @Test func aProjectThatMovedLeavesTheRunsSessionWhereItRuns() throws {
+    /// The Project's new folder is for the next Open.
+    @Test func aProjectWithAnotherFolderLeavesTheRunsSessionWhereItRuns() throws {
         let w = try World()
         defer { w.tearDown() }
         _ = try w.attach()
         var moved = try w.stored()
-        moved.remote = ProjectRemote(serverKeyHash: "bb22", serverName: "joe", rootPath: "~/x")
+        moved.rootPath = "/srv/x"
         try w.store.projectStore.upsert(moved)
         let session = try w.relaunch()
         #expect(session.remoteHome?.server.pin == "aa11" && session.remoteHome?.folder == Self.folder && session.run != nil)
-        // An open asks the new server, as before.
-        #expect(w.store.showsNothingThatRuns(session, of: moved))
+        // An open on another server asks that one.
+        #expect(w.store.showsNothingThatRuns(session, of: moved.opening(on: ProjectRemote(serverKeyHash: "bb22", serverName: "joe", rootPath: "/srv/x"))))
         w.f.defaults.set(false, forKey: SettingsPreference.remoteTerminalsEnabledKey)
         w.store.refreshRemoteHomes()
         #expect(session.remoteHome == nil)
@@ -654,7 +654,7 @@ struct RunSessionRestoreTests {
         web.command = "npm start"
         guard case .opened(let first, _) = try w.store.attachSession(
             id: w.id, pin: "aa11", run: isRun ? w.run([web, Fixtures.running("x")]) : nil,
-            terminals: [Self.info("t-a", "web"), Self.info("t-x", "added", labels: ["batty.create": "x"])], folders: [w.f.localRoot.path: .missing]) else { throw Unexpected() }
+            terminals: [Self.info("t-a", "web"), Self.info("t-x", "added", labels: ["batty.create": "x"])], folders: [w.f.localRoot.path: .missing], onServer: w.f.remote) else { throw Unexpected() }
         #expect(tabs(first)[1].isAddedToRun)
         let session = try w.relaunch()
         #expect(session.showsWhatRuns && tabs(session)[1].isAddedToRun && (session.run != nil) == isRun)
@@ -666,7 +666,7 @@ struct RunSessionRestoreTests {
 
     /// Whatever became of the Project and its server, a relaunch changes neither
     /// what an Update saves nor what it asks.
-    @Test(arguments: ["as it was", "moved server", "moved folder", "this Mac", "edited", "unpaired"], [true, false])
+    @Test(arguments: ["as it was", "moved folder", "edited", "unpaired"], [true, false])
     func anUpdateIsTheSameBeforeAndAfterARelaunch(_ change: String, isRun: Bool) throws {
         let docs = ProjectTab(title: "docs", workingDirectory: "docs", startupCommand: "serve")
         for touches in [[], ["name"], ["close"], ["add"], ["look"], ["split"], ["name", "close", "look", "split"]] as [[String]] {
@@ -684,9 +684,7 @@ struct RunSessionRestoreTests {
             }
             var project = try w.stored()
             switch change {
-            case "moved server": project.remote = ProjectRemote(serverKeyHash: "bb22", serverName: "joe", rootPath: "~/x")
-            case "moved folder": project.remote?.rootPath = "~/elsewhere"
-            case "this Mac": project.opensOn = .thisMac
+            case "moved folder": project.rootPath = NSHomeDirectory() + "/elsewhere"
             case "edited":
                 project.name = "Elsewhere"
                 project.layout.root = .pane(.terminal(tabs: [Self.build, docs, ProjectTab(title: "web", workingDirectory: "www", startupCommand: "yarn")]))
@@ -726,8 +724,6 @@ struct RunSessionRestoreTests {
         var draft = SaveSessionAsProject.draft(for: session, destination: .newProject, store: w.store)
         draft.name = "Copy"
         draft.rootPath = w.f.localRoot.path
-        // No Tab has said its folder yet.
-        draft.remote?.rootPath = "~/copy"
         model.requestNavigation(.newDraft(draft))
         #expect(model.save() != nil)
         #expect(w.store.projectStore.projects.contains { $0.name == "Copy" })

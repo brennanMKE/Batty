@@ -11,7 +11,6 @@ struct ProjectRebaseTests {
     private typealias Edit = (inout Project) -> Void
 
     private static let hosted = ProjectTabImage.custom(digest: String(repeating: "a", count: 64), name: "Waves")
-    private static let pin = String(repeating: "ab", count: 32)
 
     /// Non-default everywhere: Terminal, Git Status, Logs and a kind this
     /// build doesn't know.
@@ -31,8 +30,7 @@ struct ProjectRebaseTests {
             name: "Site", rootPath: "/tmp/site", color: .teal, symbol: .chip, layout: layout, runStartupCommandsOnOpen: true,
             approvedCommandsHash: "approved", lastOpenedAt: Date(timeIntervalSince1970: 1_000), isShared: true,
             modifiedAt: Date(timeIntervalSince1970: 2_000), background: projectBackgroundValue(path: nil),
-            theme: ThemePair(dark: "Dracula", light: nil), notificationsMuted: true, paneListExpanded: true,
-            remote: ProjectRemote(serverKeyHash: Self.pin, serverName: "gordon", rootPath: "~/site"), opensOn: .remote)
+            theme: ThemePair(dark: "Dracula", light: nil), notificationsMuted: true, paneListExpanded: true)
     }
 
     private static func editPane(_ slot: Int, of project: inout Project, _ change: (inout ProjectPane) -> Void) {
@@ -52,7 +50,6 @@ struct ProjectRebaseTests {
         (.color, { $0.color = .orange }, { $0.customColorHex = "#123456" }),
         (.symbol, { $0.symbol = .hammer }, { $0.customSymbolName = "leaf.fill" }),
         (.theme, { $0.theme = nil }, { $0.theme = ThemePair(dark: "Dracula", light: "TokyoNight Day") }),
-        (.remote, { $0.opensOn = .thisMac }, { $0.remote?.rootPath = "~/there" }),
         (.background, { $0.background = nil }, { $0.background = secondBackgroundValue(path: nil) }),
         (.layout, { $0.layout = .preset(.threeRows) }, { $0.layout = .preset(.twoByTwoGrid) }),
         (.repository(slot: 1), pane(1) { $0.repositoryPath = "here" }, pane(1) { $0.repositoryPath = "there" }),
@@ -602,11 +599,11 @@ struct ProjectRebaseTests {
         #expect(result.conflicts.isEmpty)
     }
 
-    @Test func theSecondApprovalIsTheStoredOne() {
-        let base = edited(base()) { $0.approvedHereHash = "base" }
-        let own = edited(base) { $0.approvedHereHash = "own" }
-        let stored = edited(base) { $0.approvedHereHash = "stored" }
-        #expect(own.rebased(from: base, onto: stored).project.approvedHereHash == "stored")
+    @Test func theHostsAreTheStoredOnes() {
+        let base = edited(base()) { $0.hosts = ["aa11": ProjectHostUse(approvedHash: "base")] }
+        let own = edited(base) { $0.hosts = ["aa11": ProjectHostUse(approvedHash: "own")] }
+        let stored = edited(base) { $0.hosts = ["aa11": ProjectHostUse(approvedHash: "stored"), "bb22": ProjectHostUse()] }
+        #expect(own.rebased(from: base, onto: stored).project.hosts == stored.hosts)
     }
 
     /// Names every stored field, so one that is added without a place in the
@@ -624,7 +621,7 @@ struct ProjectRebaseTests {
             $0.customSymbolName = "leaf.fill"
             $0.runStartupCommandsOnOpen = false
             $0.approvedCommandsHash = "other"
-            $0.approvedHereHash = "other here"
+            $0.hosts = ["other": ProjectHostUse(approvedHash: "other there")]
             $0.lastOpenedAt = nil
             $0.isShared = false
             $0.modifiedAt = nil
@@ -633,8 +630,6 @@ struct ProjectRebaseTests {
             $0.theme = nil
             $0.notificationsMuted = false
             $0.paneListExpanded = false
-            $0.remote?.rootPath = "~/there"
-            $0.opensOn = .thisMac
             $0.layout.preset = nil
             $0.layout.focusedSlot = 2
             $0.layout.splitFractions = nil
@@ -663,7 +658,8 @@ struct ProjectRebaseTests {
             let (one, other) = (fields(one), fields(other))
             return Set(one.keys.filter { one[$0] == other[$0] })
         }
-        #expect(unchanged(base, stored) == ["id"])
+        // The last two are never stored: they are of one open.
+        #expect(unchanged(base, stored) == ["id", "remote", "opensOn"])
         #expect(unchanged(base.layout, stored.layout) == [])
         let panes = zip(base.layout.panes, stored.layout.panes).map { unchanged($0, $1) }
         let first = try #require(panes.first)

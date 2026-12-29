@@ -13,7 +13,7 @@ struct ProjectThemeModelTests {
     }
 
     private func roundTrip(_ project: Project) throws -> Project {
-        try ProjectsFile.decoder.decode(Project.self, from: ProjectsFile.encoder.encode(project))
+        try ProjectsFile.decoder().decode(Project.self, from: ProjectsFile.encoder.encode(project))
     }
 
     @Test func projectWithNoThemeEncodesByteIdentically() throws {
@@ -55,7 +55,7 @@ struct ProjectThemeModelTests {
     @Test func wrongTypeThemeFollowsSettingsAndKeepsTheProject() throws {
         var object = try #require(try JSONSerialization.jsonObject(with: ProjectsFile.encoder.encode(project())) as? [String: Any])
         object["theme"] = "Nord"
-        let decoded = try ProjectsFile.decoder.decode(Project.self, from: JSONSerialization.data(withJSONObject: object))
+        let decoded = try ProjectsFile.decoder().decode(Project.self, from: JSONSerialization.data(withJSONObject: object))
         #expect(decoded.theme == nil)
         #expect(decoded.name == "Model")
     }

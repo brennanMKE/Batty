@@ -138,8 +138,8 @@ nonisolated final class ProjectsStartupTests: ProjectsUITestCase {
             preset: "singlePane",
             runStartupCommands: true
         )
-        project["remote"] = ["serverKeyHash": String(repeating: "3", count: 64), "serverName": "UITest Server", "rootPath": root.path]
-        project["opensOn"] = "remote"
+        // It was opened on this Mac's own server.
+        project["hosts"] = [String(repeating: "3", count: 64): [String: Any]()]
         let (app, _) = try launchApp(
             projects: [project],
             extraArguments: BattyUITestHarness.remoteTerminalsOptInArguments,

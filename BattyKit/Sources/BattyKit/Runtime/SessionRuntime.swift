@@ -98,15 +98,14 @@ public final class SessionRuntime: Identifiable {
     /// The parts of the look that a Project left behind when the restore unlinked it. A server may
     /// not learn them (`AppStateStore.lookIsGiven`) until the user sets them again.
     @ObservationIgnored var formerProjectLook: SessionLook = []
-    /// Set when the Session's Project opens on a server: ⌘T, ⌘D and the
+    /// Set when the Session was opened on a host: ⌘T, ⌘D and the
     /// Tab bar's + create there. Written when the Session is built or
     /// restored, never from a view.
     public internal(set) var remoteHome: SessionRemoteHome?
-    /// The server a one-off Open on Server chose, used in place of the saved
-    /// Project's remote until the Project itself is saved to open on that
-    /// server, in any folder, or the Session is linked to another Project.
-    /// Never written from a view; the Project is never changed. Where folders
-    /// are measured from is `oneOffRemote(for:)`.
+    /// The host the user opened this Session's Project on, and the folder
+    /// there, where its folders are measured from. The Session keeps it until
+    /// it is linked to another Project. Never written from a view; the Project
+    /// is never changed.
     public internal(set) var remoteOverride: ProjectRemote?
     /// The server and Remote folder of a Session that opened on this Mac
     /// because this Mac is that server. Its Tabs are in that folder, read
@@ -453,14 +452,6 @@ extension SessionRuntime {
         runClosed = []
         showsWhatRuns = false
         baseIsRearranged = false
-    }
-
-    /// The one-off server and folder this Session's folders are measured from,
-    /// or nil when it has none or `project` opens on that server itself: the
-    /// Session is then an ordinary one, and the Project's Remote folder counts.
-    func oneOffRemote(for project: Project) -> ProjectRemote? {
-        guard let remoteOverride else { return nil }
-        return project.opensRemotely && project.remote?.serverKeyHash == remoteOverride.serverKeyHash ? nil : remoteOverride
     }
 
     /// Turns a restored Session whose Project is gone into a plain Session:

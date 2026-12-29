@@ -479,8 +479,8 @@ struct UpdateFromOlderSessionTests {
         let oneOff = ProjectRemote(serverKeyHash: "aa11", serverName: "gordon", rootPath: "~/one-off")
         let session = try f.store.openProject(id: stored.id, onServer: oneOff).session
         #expect(session.remoteOverride == oneOff)
-        #expect(session.projectBase?.project.remote == stored.remote)
-        #expect(session.projectBase?.project.opensOn == stored.opensOn)
+        #expect(session.projectBase?.project.rootPath == stored.rootPath)
+        #expect(session.projectBase?.project.remote == nil && session.projectBase?.formerRemote == nil)
     }
 
     @Test func linkingToAnotherProjectReplacesTheBase() throws {

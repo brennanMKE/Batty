@@ -39,8 +39,10 @@ struct ProjectsFile: Encodable {
         return e
     }()
 
-    static let decoder: JSONDecoder = {
+    /// `home` is this Mac's home folder.
+    static func decoder(home: String = NSHomeDirectory()) -> JSONDecoder {
         let d = JSONDecoder()
+        d.userInfo[.projectHome] = home
         d.dateDecodingStrategy = .custom { decoder in
             let string = try decoder.singleValueContainer().decode(String.self)
             guard let date = makeFormatter(fractional: true).date(from: string)
@@ -50,7 +52,7 @@ struct ProjectsFile: Encodable {
             return date
         }
         return d
-    }()
+    }
 }
 
 /// The stored objects as they are, keys this Batty doesn't know included.
@@ -192,7 +194,7 @@ public final class ProjectStore {
         case .failed: (bytes, state) = (nil, .readFailed)
         case .contents(let data): (bytes, state) = (data, .loaded)
         }
-        let loaded = bytes.map { Self.parse($0) }
+        let loaded = bytes.map { Self.parse($0, home: home) }
         self.projects = loaded?.projects ?? []
         self.unreadableOriginal = loaded?.unreadableOriginal
         self.seenBytes = bytes
@@ -269,7 +271,7 @@ public final class ProjectStore {
     func imagePathsInFile() -> Set<String>? {
         guard let fileURL,
               let data = try? readFile(fileURL),
-              let file = try? Self.decodeFile(data),
+              let file = try? Self.decodeFile(data, home: home),
               file.dropped == 0, file.newerVersion == nil
         else { return nil }
         return Set(file.projects.flatMap(\.allBackgroundImagePaths))
@@ -281,7 +283,7 @@ public final class ProjectStore {
     func sharedImageDigestsInFile() -> Set<String>? {
         guard let fileURL,
               let data = try? readFile(fileURL),
-              let file = try? Self.decodeFile(data),
+              let file = try? Self.decodeFile(data, home: home),
               file.dropped == 0, file.newerVersion == nil
         else { return nil }
         return Set(file.projects.compactMap { $0.sharedImage?.digest }).union(file.projects.flatMap(\.tabCustomDigests))
@@ -316,7 +318,7 @@ public final class ProjectStore {
     /// Whether `projects.json` names this image for a Project whose entry in
     /// this list doesn't: another running copy saved it since this list was read.
     func fileNamesImageTheListDoesNot(digest: String) -> Bool {
-        guard let fileURL, let data = try? readFile(fileURL), let file = try? Self.decodeFile(data) else { return false }
+        guard let fileURL, let data = try? readFile(fileURL), let file = try? Self.decodeFile(data, home: home) else { return false }
         func names(_ project: Project?) -> Bool {
             project?.allBackgroundImagePaths.contains { TerminalBackgroundImageImporter.digest(ofPath: $0) == digest } ?? false
         }
@@ -367,7 +369,9 @@ public final class ProjectStore {
 
     /// The save itself. The caller has just read the file and merged.
     private func put(_ project: Project, replacing replaced: Project?, overruled: [Project]) throws {
-        var project = project
+        var project = project.withoutRemote
+        // What a host was used for since this edit began stays.
+        project.hosts.merge(self.project(id: project.id)?.hosts ?? [:]) { _, stored in stored }
         project.name = project.name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !project.name.isEmpty else { throw ProjectStoreError.emptyName }
         let key = Self.nameKey(project.name)
@@ -601,11 +605,13 @@ public final class ProjectStore {
     /// fully loaded (a dropped Project or a newer version), only memory is
     /// updated: opening a Project must not rewrite a file the user has not
     /// explicitly saved.
-    public func recordOpen(id: UUID, at date: Date) throws {
+    /// `pin` is the host it opened on, nil for this Mac.
+    public func recordOpen(id: UUID, at date: Date, onHost pin: String? = nil) throws {
         try requireReadableFile()
         guard let index = projects.firstIndex(where: { $0.id == id }) else { throw ProjectStoreError.unknownProject(id) }
         var updated = projects
         updated[index].lastOpenedAt = date
+        if let pin { updated[index].hosts[pin, default: ProjectHostUse()].lastOpenedAt = date }
         if unreadableOriginal != nil {
             replaceInMemory(updated)
             logger.notice("recordOpen: projects file not fully loaded; keeping lastOpenedAt in memory only")
@@ -614,7 +620,7 @@ public final class ProjectStore {
         try commit(updated)
     }
 
-    /// Stores one startup-command approval and leaves the other. Device state, like `recordOpen`:
+    /// Stores one startup-command approval and leaves the others. Device state, like `recordOpen`:
     /// it does not stamp `modifiedAt` or reach the backend, and while the file
     /// on disk could not be fully loaded only memory is updated.
     public func recordApproval(id: UUID, _ approval: ProjectStartupApproval) throws {
@@ -622,8 +628,8 @@ public final class ProjectStore {
         guard let index = projects.firstIndex(where: { $0.id == id }) else { throw ProjectStoreError.unknownProject(id) }
         var updated = projects
         switch approval {
-        case .asNamed(let hash): updated[index].approvedCommandsHash = hash
-        case .here(let hash): updated[index].approvedHereHash = hash
+        case .thisMac(let hash): updated[index].approvedCommandsHash = hash
+        case .host(let pin, let hash): updated[index].hosts[pin, default: ProjectHostUse()].approvedHash = hash
         }
         if unreadableOriginal != nil {
             replaceInMemory(updated)
@@ -787,7 +793,7 @@ public final class ProjectStore {
     /// follows, because a backend change skipped while the file was unread
     /// won't be sent again.
     private func takeOver(_ data: Data) throws {
-        let parsed = Self.parse(data)
+        let parsed = Self.parse(data, home: home)
         let isComplete = parsed.unreadableOriginal == nil
         let current = Dictionary(parsed.projects.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         let replaced = projects.filter { project in
@@ -818,7 +824,7 @@ public final class ProjectStore {
     private static func loses(_ project: Project, to other: Project) -> Bool {
         func saved(_ project: Project) -> Project {
             guard let data = try? ProjectsFile.encoder.encode(project) else { return project }
-            return (try? ProjectsFile.decoder.decode(Project.self, from: data)) ?? project
+            return (try? ProjectsFile.decoder().decode(Project.self, from: data)) ?? project
         }
         return project.isReplaced(by: other) && saved(project).isReplaced(by: saved(other))
     }
@@ -828,22 +834,22 @@ public final class ProjectStore {
     /// version.
     private func storedObjects(of projects: [Project]) -> [ProjectJSONValue] {
         guard !projects.isEmpty else { return [] }
-        let stored = seenBytes.map(Self.storedObjects) ?? [:]
+        let stored = seenBytes.map { Self.storedObjects(in: $0, home: home) } ?? [:]
         return projects.compactMap { project in
             if let (original, object) = stored[project.id], !Self.loses(project, to: original), original.modifiedAt?.wholeMilliseconds == project.modifiedAt?.wholeMilliseconds {
                 return object
             }
             guard let encoded = try? ProjectsFile.encoder.encode(project) else { return nil }
-            return try? ProjectsFile.decoder.decode(ProjectJSONValue.self, from: encoded)
+            return try? ProjectsFile.decoder().decode(ProjectJSONValue.self, from: encoded)
         }
     }
 
-    private static func storedObjects(in data: Data) -> [UUID: (project: Project, object: ProjectJSONValue)] {
-        guard let file = try? ProjectsFile.decoder.decode(RawProjectsFile.self, from: data) else { return [:] }
+    private static func storedObjects(in data: Data, home: String) -> [UUID: (project: Project, object: ProjectJSONValue)] {
+        guard let file = try? ProjectsFile.decoder().decode(RawProjectsFile.self, from: data) else { return [:] }
         var result: [UUID: (project: Project, object: ProjectJSONValue)] = [:]
         for object in file.projects {
             guard let encoded = try? ProjectsFile.encoder.encode(object),
-                  let project = try? ProjectsFile.decoder.decode(Project.self, from: encoded),
+                  let project = try? ProjectsFile.decoder(home: home).decode(Project.self, from: encoded),
                   result[project.id] == nil
             else { continue }
             result[project.id] = (project, object)
@@ -889,11 +895,24 @@ public final class ProjectStore {
             let backup = try writer.keepBackup(of: original, for: fileURL)
             logger.error("preserved unreadable projects file at \(backup.path, privacy: .public)")
         }
+        try keepServers()
         try writer.write(data, to: fileURL, expecting: .contents(seenBytes))
         unreadableOriginal = nil
         seenBytes = data
         setFileState(.loaded)
         logger.debug("projects saved (\(self.projects.count) projects, \(data.count) bytes)")
+    }
+
+    /// Puts every Project the file still has with a server in the history,
+    /// because the write leaves the server out. Throws when it can't be kept.
+    private func keepServers() throws {
+        guard let seenBytes, let file = try? JSONDecoder().decode(RawProjectsFile.self, from: seenBytes) else { return }
+        let withServer = file.projects.filter { value in
+            guard case .object(let object) = value, let remote = object["remote"] else { return false }
+            return remote != .null
+        }
+        guard !withServer.isEmpty else { return }
+        try history?.add(withServer, reason: .serverRemoved, at: clock())
     }
 
     private static func nameKey(_ name: String) -> String {
@@ -927,9 +946,9 @@ public final class ProjectStore {
     }
 
     /// `unreadableOriginal` is `data` when it didn't fully load.
-    private static func parse(_ data: Data) -> (projects: [Project], unreadableOriginal: Data?) {
+    private static func parse(_ data: Data, home: String) -> (projects: [Project], unreadableOriginal: Data?) {
         do {
-            let file = try decodeFile(data)
+            let file = try decodeFile(data, home: home)
             if let newerVersion = file.newerVersion {
                 logger.error("projects file version \(newerVersion) is newer than \(ProjectsFile.currentVersion); keeping the original until the next save")
             }
@@ -941,8 +960,8 @@ public final class ProjectStore {
         }
     }
 
-    private static func decodeFile(_ data: Data) throws -> (projects: [Project], dropped: Int, newerVersion: Int?) {
-        let file = try ProjectsFile.decoder.decode(LossyProjectsFile.self, from: data)
+    private static func decodeFile(_ data: Data, home: String) throws -> (projects: [Project], dropped: Int, newerVersion: Int?) {
+        let file = try ProjectsFile.decoder(home: home).decode(LossyProjectsFile.self, from: data)
         var seen = Set<UUID>()
         var names = Set<String>()
         var projects: [Project] = []
@@ -971,7 +990,7 @@ extension Project {
             var copy = project
             copy.lastOpenedAt = nil
             copy.approvedCommandsHash = nil
-            copy.approvedHereHash = nil
+            copy.hosts = [:]
             copy.modifiedAt = nil
             copy.sharedName = nil
             return copy

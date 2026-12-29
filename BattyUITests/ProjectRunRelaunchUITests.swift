@@ -5,20 +5,15 @@ import XCTest
 /// A Session of a Project that its server keeps running, after a quit and a new launch (#1132).
 /// The stand-in server lives in the app, so each launch says what became of the Project.
 nonisolated final class ProjectRunRelaunchUITests: ProjectsUITestCase {
-    private static let server = "UITest Server"
-    /// `UITestGatewayFixture.pin(for: .empty)`.
-    private static let pin = String(repeating: "3", count: 64)
     private static let projectID = UUID()
 
     /// The layout file is the test's own, in the folder that `setUpWithError` makes.
     @MainActor
     private func launch(_ answer: String, saving isFirst: Bool = false) throws -> XCUIApplication {
         try XCTSkipUnless(ProjectRunOpenUITests.isOnInBeta, "running Projects are off in this build")
-        var project = ProjectFixture.project(
+        let project = ProjectFixture.project(
             name: "Site", root: try makeDirectory("site"), layout: ProjectFixture.terminal([ProjectFixture.tab("Server"), ProjectFixture.tab("Tests")]),
             preset: "singlePane", id: Self.projectID)
-        project["remote"] = ["serverKeyHash": Self.pin, "serverName": Self.server, "rootPath": "/srv/uitest"]
-        project["opensOn"] = "remote"
         return try launchApp(
             projects: isFirst ? [project] : nil,
             extraArguments: BattyUITestHarness.remoteTerminalsOptInArguments + [BattyUITestHarness.keepTerminalsRunningKeyArgument, "YES"],
@@ -74,7 +69,7 @@ nonisolated final class ProjectRunRelaunchUITests: ProjectsUITestCase {
         XCTAssertEqual(pane.activeTabID, before.activeTabID)
         assertNoQuestion(in: relaunched)
         // It is still that Project's Session, so an Open leads to it.
-        openThroughPicker("Site", in: relaunched)
+        openOnRemoteThroughPicker("Site", in: relaunched)
         XCTAssertEqual(waitForSessions(named: "Site").map(\.id), [session.id])
         assertNoQuestion(in: relaunched)
     }

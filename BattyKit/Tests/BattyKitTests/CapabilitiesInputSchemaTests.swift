@@ -359,9 +359,7 @@ struct CapabilitiesInputSchemaTests {
 
     @Test func projectRemoteConflictsAreDeclared() {
         let create = ProjectCreateCommand.capabilitiesInputSchema(flags: Self.remoteFlagsOn).conflicts
-        for key in ["remote-root", "opens-on"] {
-            #expect(create.contains { $0.kind == .requires && $0.parameter == key && $0.requiresParameter == "remote" })
-        }
+        #expect(!create.contains { Self.projectRemoteKeys.contains($0.parameter ?? "") || !Set($0.parameters ?? []).isDisjoint(with: Self.projectRemoteKeys) }, "they save nothing")
         let edit = ProjectEditCommand.capabilitiesInputSchema(flags: Self.remoteFlagsOn).conflicts
         for key in ["remote", "remote-root", "opens-on"] {
             #expect(edit.contains { $0.kind == .mutuallyExclusive && $0.parameters == ["no-remote", key] })

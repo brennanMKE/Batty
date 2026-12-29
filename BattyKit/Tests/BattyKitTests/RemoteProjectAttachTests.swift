@@ -179,20 +179,20 @@ struct RemoteProjectAttachTests {
             let model = w.editor()
             var draft = SaveSessionAsProject.draft(for: session, destination: .newProject, store: w.store)
             #expect(draft.name == "Site" && draft.customSymbolName == "figure.walk.circle")
-            draft.remote?.rootPath = "/usr"
+            draft.rootPath = "/usr"
             model.requestNavigation(.newDraft(draft))
             #expect(model.save() != nil)
             let copy = try #require(w.store.projectStore.projects.first { $0.name == "Site" })
             #expect(copy.id != World.site && w.store.projectStore.project(id: World.site) == nil)
             #expect(session.projectID == World.site && session.run == run && session.projectBase == base && terminals(session) == ids)
             // The other Mac's commands are in the copy, and nobody has allowed them.
-            #expect(copy.startupCommands.map(\.command) == ["npm start"] && copy.approvedCommandsHash == nil && copy.approvedHereHash == nil)
+            #expect(copy.startupCommands.map(\.command) == ["npm start"] && copy.approvedCommandsHash == nil && copy.hosts[w.pin]?.approvedHash == nil)
             // The copy is a Project of its own, which doesn't run. Its commands are asked about.
             let typed = harness.provider.typed
             var asks = copy
             asks.runStartupCommandsOnOpen = true
             try w.store.projectStore.upsert(asks)
-            w.store.requestOpenProject(id: copy.id)
+            w.store.requestOpenProject(id: copy.id, onServer: ProjectRemote(serverKeyHash: w.pin, serverName: "cameron", rootPath: "/usr"))
             await w.finish(\.projectOpenTask)
             #expect(w.open.trusts.map(\.projectID) == [copy.id] && w.open.trusts.first?.rows.map(\.command) == ["npm start"])
             #expect(w.calls.starts.isEmpty && harness.provider.typed == typed)
@@ -207,7 +207,7 @@ struct RemoteProjectAttachTests {
             let session = try #require(await w.attach(w.siteKey)).get().session
             for tab in tabs(session) { see(tab, .ended(exitCode: 0)) }
             var draft = SaveSessionAsProject.draft(for: session, destination: .newProject, store: w.store)
-            draft.remote?.rootPath = "/usr"
+            draft.rootPath = "/usr"
             let model = w.editor()
             model.requestNavigation(.newDraft(draft))
             #expect(model.save() != nil)
@@ -222,7 +222,7 @@ struct RemoteProjectAttachTests {
             try await World.start(project, on: harness)
             let session = try #require(await w.attach(w.siteKey)).get().session
             var arrived = project
-            arrived.rootPath = ""
+            (arrived.rootPath, arrived.remote, arrived.opensOn) = ("/usr", nil, .thisMac)
             // Has one more Tab by now, which doesn't run.
             arrived.layout.root = .pane(.terminal(tabs: World.siteTabs + [ProjectTab(title: "Later", startupCommand: "make")]))
             arrived.theme = ThemePair(dark: "Dracula", light: nil)
@@ -237,21 +237,21 @@ struct RemoteProjectAttachTests {
         }
     }
 
-    /// As a sync brings it: no open Session is told. It has another name there and opens on that Mac, or on another server.
-    @Test func aProjectThatArrivesAndOpensElsewhereIsNotChangedByTheAttach() async throws {
-        for opensOnServer in [true, false] {
+    /// As a sync brings it: no open Session is told. It has another name there, and the folder that the run started in or another one.
+    @Test func aProjectThatArrivesWithAnotherFolderIsNotChangedByTheAttach() async throws {
+        for folder in ["/usr", "/Users/someone/private/site"] {
             try await withServer { w, harness in
                 let saves = [ProjectTab(title: "Web", workingDirectory: "lib", startupCommand: "npm start"), ProjectTab(title: "Shell")]
                 try await World.start(World.siteProject(pin: w.pin, tabs: saves), on: harness)
                 let session = try #require(await w.attach(w.siteKey)).get().session
                 // Its shells say where they are.
                 for (tab, folder) in zip(tabs(session), ["/usr/lib", "/usr"]) { tab.workingDirectory = folder }
-                var arrived = World.siteProject(pin: opensOnServer ? "bb22" : w.pin, tabs: saves)
+                var arrived = World.siteProject(pin: w.pin, tabs: saves)
                 arrived.name = "Web site"
                 arrived.color = .green
                 arrived.customColorHex = nil
                 arrived.theme = ThemePair(dark: "Dracula", light: nil)
-                if opensOnServer { arrived.rootPath = "" } else { (arrived.remote, arrived.opensOn) = (nil, .thisMac) }
+                (arrived.rootPath, arrived.remote, arrived.opensOn) = (folder, nil, .thisMac)
                 try w.store.projectStore.upsert(arrived)
                 let saved = try #require(w.store.projectStore.project(id: World.site))
                 #expect(session.run != nil && session.remoteHome?.server.pin == w.pin)
@@ -360,7 +360,7 @@ struct RemoteProjectAttachTests {
 
     @Test func attachShowsTheSavedLook() async throws {
         try await withServer { w, harness in
-            var project = try w.open.stored()
+            var project = try w.open.opening()
             let ids = try await World.start(project, on: harness)
             try w.open.change {
                 $0.name = "Mine"
@@ -370,7 +370,7 @@ struct RemoteProjectAttachTests {
             project = try w.open.stored()
             let session = try #require(await w.attach(w.savedKey)).get().session
             #expect(session.title == "Mine" && session.sessionColor == .green && session.themeOverride == project.theme && terminals(session) == ids)
-            #expect(session.remoteOverride == nil)
+            #expect(session.remoteOverride == w.open.remote)
             // Used, and nothing allowed.
             let stored = try w.open.stored()
             #expect(stored.lastOpenedAt != nil && stored.approvedCommandsHash == nil)
@@ -378,15 +378,14 @@ struct RemoteProjectAttachTests {
         }
     }
 
-    /// It opens on this Mac, or on another server.
-    @Test func attachOnAServerThatIsNotTheProjectsOwn() async throws {
+    /// The Project opened on this Mac only, or on another server.
+    @Test func attachOnAServerThatTheProjectNeverOpenedOn() async throws {
         try await withServer { w, harness in
-            let ids = try await World.start(try w.open.stored(), on: harness)
+            let ids = try await World.start(try w.open.opening(), on: harness)
             for opensHere in [true, false] {
                 try w.open.change {
-                    $0.rootPath = ""
-                    $0.remote = opensHere ? nil : ProjectRemote(serverKeyHash: "bb22", serverName: "joe", rootPath: "~/other")
-                    $0.opensOn = opensHere ? .thisMac : .remote
+                    $0.rootPath = "/srv/other"
+                    $0.hosts = opensHere ? [:] : ["bb22": ProjectHostUse()]
                 }
                 let project = try w.open.stored()
                 let session = try #require(await w.attach(w.savedKey)).get().session
@@ -394,7 +393,8 @@ struct RemoteProjectAttachTests {
                 #expect(session.remoteOverride?.serverKeyHash == w.pin)
                 #expect(try #require(await w.attach(w.savedKey)).get().session === session)
                 var stored = try w.open.stored()
-                stored.lastOpenedAt = project.lastOpenedAt
+                #expect(stored.hosts[w.pin]?.lastOpenedAt != nil && stored.hosts[w.pin]?.approvedHash == nil)
+                (stored.lastOpenedAt, stored.hosts) = (project.lastOpenedAt, project.hosts)
                 #expect(stored == project)
                 try w.open.close(session)
             }
@@ -421,7 +421,7 @@ struct RemoteProjectAttachTests {
     @Test func theMenuKnowsWhatIsOpenHere() async throws {
         try await withServer { w, harness in
             try await World.start(World.siteProject(pin: w.pin), on: harness)
-            try await World.start(try w.open.stored(), on: harness)
+            try await World.start(try w.open.opening(), on: harness)
             try w.open.change {
                 $0.name = "Mine"
                 $0.symbol = .hammer
@@ -523,10 +523,10 @@ struct RemoteProjectAttachTests {
     @Test func attachAndOpenAtOnceMakeOneSession() async throws {
         for opensFirst in [true, false] {
             try await withServer { w, harness in
-                if !opensFirst { try await World.start(try w.open.stored(), on: harness) }
+                if !opensFirst { try await World.start(try w.open.opening(), on: harness) }
                 try w.open.approve()
                 var results: [ProjectOpenOutcome] = []
-                @MainActor func open() { w.store.requestOpenProject(id: w.open.id, completion: { results.append($0) }) }
+                @MainActor func open() { w.store.requestOpenProject(id: w.open.id, onServer: w.open.remote, completion: { results.append($0) }) }
                 @MainActor func attach() { w.store.requestAttach(w.savedKey) { results.append($0) } }
                 if opensFirst { open() }
                 // Before anything was awaited, so both are on their way.
@@ -559,7 +559,7 @@ struct RemoteProjectAttachTests {
             defer { w.tearDown() }
             try w.open.approve()
             var opened: ProjectOpenOutcome?, attached: ProjectOpenOutcome?, cancelled: ProjectOpenOutcome?
-            w.store.requestOpenProject(id: w.open.id, completion: { opened = $0 })
+            w.store.requestOpenProject(id: w.open.id, onServer: w.open.remote, completion: { opened = $0 })
             _ = await reached.next()
             let asked = w.calls.calls.count
             w.store.requestAttach(w.savedKey) { cancelled = $0 }
@@ -598,7 +598,7 @@ struct RemoteProjectAttachTests {
     @Test func twoAttachesAtOnce() async throws {
         try await withServer { w, harness in
             try await World.start(World.siteProject(pin: w.pin), on: harness)
-            try await World.start(try w.open.stored(), on: harness)
+            try await World.start(try w.open.opening(), on: harness)
             var results: [ProjectOpenOutcome] = []
             let first = w.store.requestAttach(w.siteKey) { results.append($0) }
             let one = w.store.projectAttachTask
@@ -737,11 +737,9 @@ struct RemoteProjectAttachTests {
         let shown = try problem(await w.attach(w.siteKey))
         let text = "Nothing was opened or started. You can pair them again in Settings, under Remote Terminals."
         #expect(shown.step == .none && shown.message == "This Mac isn't paired with cameron. \(text)")
-        // Not asked at all now. The saved Project names its own server, which can be another one.
+        // Not asked at all now, and nothing knows its name.
         let count = w.calls.calls.count
-        #expect(try problem(await w.attach(w.savedKey)).message == shown.message)
-        try w.open.change { $0.remote = ProjectRemote(serverKeyHash: "bb22", serverName: "joe", rootPath: "~") }
-        #expect(try !problem(await w.attach(w.savedKey)).message.contains("joe"))
+        #expect(try problem(await w.attach(w.savedKey)).message.hasSuffix(text))
         #expect(w.calls.calls.count == count && w.sessions().isEmpty)
         w.open.f.defaults.set(false, forKey: SettingsPreference.remoteTerminalsEnabledKey)
         guard case .failure(ProjectOpenError.remoteOff)? = await w.attach(w.siteKey) else {

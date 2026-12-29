@@ -1020,8 +1020,10 @@ project_saved_at_once() {
   record projects-mixed project list --json
   record mixed-list list --json
   record close-front tab close --tab "$front_tab" --json
-  edit created project create --from-session --name "$project" --remote "test-loop-$(state kind)" --remote-root "$folder" --opens-on remote --color amber --symbol-name envelope.fill || return 0
+  edit created project create --from-session --name "$project" --remote-root "$folder" --color amber --symbol-name envelope.fill || return 0
   record projects-created project list --json
+  # Both were saved from this server, so its programs may see them.
+  edit known project list || return 0
   edit taken project create --from-session --name "${(U)project}" || return 0
   edit edited project edit "$project" --color teal || return 0
   # Asked for once more, `changed` false says that it is set.
@@ -1075,24 +1077,24 @@ second_device() {  # second_device <kind>
     || err "pairing the second device failed: $(/usr/bin/tail -1 "$D/second.err")"
 }
 
-# project_new <word> <layout>: saves it in Batty Beta, to open on the run's server. Sets
-# project, project_id and project_dir. Its folder there is what makes it the run's own
+# project_new <word> <layout>: saves it in Batty Beta. Sets project, project_id and
+# project_dir. Its folder is what makes it the run's own
 # (`remote-loop-helper.py projects`).
 project_new() {
   project="Remote Loop $1 $EPOCHSECONDS"
   project_dir="$STATE/terminals/project-$1-$EPOCHSECONDS"
   /bin/mkdir -p "$project_dir"
-  record "saved-$1" project create --name "$project" --remote "test-loop-$(state kind)" --remote-root "$project_dir" --opens-on remote --layout-json "$2" --json
+  record "saved-$1" project create --name "$project" --path "$project_dir" --layout-json "$2" --json
   project_id=${(L)$(field "saved-$1" id)}
   [[ -n "$project_id" ]] || err "project create saved nothing: $(/usr/bin/head -c 200 "$D/saved-$1.err")"
   print -r -- "{\"project\": \"$project_id\", \"name\": \"$project\", \"folder\": \"$project_dir\"}" > "$D/project-$1.json"
 }
-# project_open <name>: opens it as an agent would, and brings Batty Beta to the front.
+# project_open <name>: opens it on the run's server, as an agent would, and brings Batty Beta to the front.
 # Sets session, empty when nothing opened. The server's limit refuses before anything
 # is made, so only that is asked again.
 project_open() {
   local deadline=$(( SECONDS + 90 )) one
-  while record "$1" project open "$project" --json; /usr/bin/grep -qE "Too many new terminals|can't start more terminals right now" "$D/$1.err"; do
+  while record "$1" project open "$project" --server "test-loop-$(state kind)" --json; /usr/bin/grep -qE "Too many new terminals|can't start more terminals right now" "$D/$1.err"; do
     (( SECONDS < deadline )) || err "timeout: the server's limits allow a new Project"
     sleep 2
   done
@@ -1146,18 +1148,20 @@ print(*next(((t["id"], t.get("openTabID") or "") for t in json.load(open(sys.arg
              and sys.argv[3] in ((t.get("labels") or {}).get("belfry.project"), (t.get("labels") or {}).get("batty.project"))), ()))' "$D/$1.json" "$2" "$project_id"
 }
 
-# `project list` and `project open` by the terminal's program: one Project that opens on the run's
-# server, and one that has it as its server and opens on this Mac, in a folder of
-# this Mac that is named nowhere else.
+# `project list` and `project open` by the terminal's program: one Project that was opened on the run's
+# server before, and one that never was, in a folder of this Mac that is named nowhere else.
 front_app() { /usr/bin/lsappinfo info -only bundleid "$(/usr/bin/lsappinfo front)" 2>/dev/null; }
 project_inside() {
   local other deadline
   new_terminal "projects-$EPOCHSECONDS" || err "remote open made no terminal: $(/usr/bin/head -c 200 "$D/open.json")"
   wait_mine 20 mine
   other="Remote Loop private $EPOCHSECONDS"
-  record saved-private project create --name "$other" --path "$HOME/Public" --remote "test-loop-$(state kind)" --remote-root "$STATE/terminals/private-$EPOCHSECONDS" \
-    --opens-on this-mac --layout-json "$PROJECT_TABS" --json
+  record saved-private project create --name "$other" --path "$HOME/Public" --layout-json "$PROJECT_TABS" --json
   project_new open "$PROJECT_TABS"
+  project_open known
+  project_close known-closed
+  project_over known
+  project_server known
   print -r -- "{\"terminal\": \"$term\", \"tab\": \"$tab\", \"project\": \"$project\", \"folder\": \"$project_dir\", \"private\": \"$other\", \"path\": \"$HOME/Public\", \"app\": \"$BUNDLE_ID\"}" > "$D/ids.json"
   # So that coming forward would show. On the user's Mac nothing is put in front.
   [[ "$(/usr/sbin/sysctl -n kern.hv_vmm_present 2>/dev/null)" != 1 ]] || /usr/bin/open -a Finder
@@ -1800,8 +1804,8 @@ print(json.dumps({"root": {"kind": "terminal", "tabs": [{"title": f"Tab {n} " + 
     project_file shells
     record before list --json
     local running=()
-    ( record one project open "$project" --json ) & running+=($!)
-    ( record two project open "$project" --json ) & running+=($!)
+    ( record one project open "$project" --server "test-loop-$(state kind)" --json ) & running+=($!)
+    ( record two project open "$project" --server "test-loop-$(state kind)" --json ) & running+=($!)
     ( other_device_starts ) & running+=($!)
     wait $running
     for one in one two other; do [[ -s "$D/$one.rc" ]] || err "timeout: three opens at once ($one)"; done

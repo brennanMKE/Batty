@@ -142,8 +142,8 @@ private func perform(_ service: AppXPCService, verb: String, payload: Data? = ni
 }
 
 @MainActor
-private func open(_ service: AppXPCService, _ name: String, openNew: Bool = false) async throws -> XPCResponse {
-    try await perform(service, verb: XPCVerb.projectOpen, payload: JSONEncoder().encode(ProjectOpenRequest(name: name, openNew: openNew)))
+private func open(_ service: AppXPCService, _ name: String, openNew: Bool = false, server: String? = nil) async throws -> XPCResponse {
+    try await perform(service, verb: XPCVerb.projectOpen, payload: JSONEncoder().encode(ProjectOpenRequest(name: name, openNew: openNew, server: server)))
 }
 
 private func reply(_ response: XPCResponse) throws -> ProjectOpenReply {
@@ -413,22 +413,28 @@ struct ProjectXPCTests {
         #expect(store.windows.flatMap(\.sessions).count == sessionsBefore, "a late answer to a withdrawn sheet opens nothing")
     }
 
-    /// The open still waits for the paired servers, so no prompt was up.
+    /// The open still waits for the Project's folder, so no prompt was up.
     @Test func aLimitWithoutASheetIsAnOrdinaryFailure() async throws {
-        let f = try RemoteProjectFixture(localRootExists: true, startupCommand: "make", remoteRootIsTheLocalRoot: true, servers: nil)
+        let held = HeldFolders()
+        defer { held.disk.releaseAll() }
+        let f = try RemoteProjectFixture(localRootExists: true, startupCommand: "make", localFolders: held.folders)
         defer { f.tearDown() }
-        let listClock = TestClock(), clock = TestClock()
-        f.store.remoteListWaitClock = listClock
+        held.disk.addFolder(f.localRoot.path)
+        held.disk.hold(f.localRoot.path)
+        var project = f.project
+        project.approvedCommandsHash = project.startupCommandsHash
+        try f.store.projectStore.upsert(project)
+        let clock = TestClock()
         let service = makeService(f.store, clock: clock)
         let pending = Task { @MainActor in try await open(service, "batty") }
-        #expect(await listClock.waitForSleepers(1))
+        #expect(await held.disk.started.next() != nil)
         #expect(await clock.waitForSleepers(1))
         #expect(await clock.advance(by: .seconds(ProjectOpenRequest.confirmationBoundSeconds)) == 1)
         let response = try await pending.value
         #expect(!response.ok)
         #expect(response.error == "\u{201C}Batty\u{201D} didn\u{2019}t open within 120 seconds; nothing was opened")
         #expect(f.store.pendingStartupOpens.isEmpty)
-        f.directory.replace(with: [])
+        held.disk.releaseAll()
         await awaitTaskBounded(f.store.projectOpenTask)
         #expect(f.store.openProjectIDs.isEmpty)
         #expect(f.store.windows.allSatisfy { $0.pendingStartupTrusts.isEmpty })
@@ -452,7 +458,7 @@ struct ProjectXPCTests {
         try world.approve()
         let clock = TestClock()
         let service = makeService(world.store, clock: clock)
-        let pending = Task { @MainActor in try await open(service, "Batty") }
+        let pending = Task { @MainActor in try await open(service, "Batty", server: "cameron") }
         #expect(await sent.next() != nil)
         let task = world.store.projectOpenTask
         #expect(await clock.waitForSleepers(1))
@@ -482,14 +488,14 @@ struct ProjectXPCTests {
         })
         defer { world.tearDown() }
         let service = makeService(world.store)
-        let first = try reply(try await open(service, "Batty"))
+        let first = try reply(try await open(service, "Batty", server: "cameron"))
         #expect(first.status == .opened && first.created && first.attached == true && first.note == nil)
-        let again = try reply(try await open(service, "Batty", openNew: true))
+        let again = try reply(try await open(service, "Batty", openNew: true, server: "cameron"))
         #expect(!again.created && again.attached == nil && again.sessionID == first.sessionID)
 
         let lost = try ProjectRunOpenWorld(pin: "aa11", calls: RunCallProxy { _ in .failure(RunCallProxy.lost) })
         defer { lost.tearDown() }
-        let refused = try await open(makeService(lost.store), "Batty")
+        let refused = try await open(makeService(lost.store), "Batty", server: "cameron")
         #expect(!refused.ok && refused.error == "Can't reach cameron. Nothing was opened or started.")
     }
 
@@ -498,6 +504,7 @@ struct ProjectXPCTests {
     /// `batty project open` whose sheet is answered with Run Commands while
     /// the Project's folder is held, brought to the end of the limit.
     private func answeredAtTheLimit(_ f: RemoteProjectFixture, _ held: HeldFolders, _ clock: TestClock) async throws -> Task<XPCResponse, Error> {
+        held.disk.addFolder(f.localRoot.path)
         held.disk.hold(f.localRoot.path)
         let service = makeService(f.store, clock: clock)
         let pending = Task { @MainActor in try await open(service, "Batty") }
@@ -515,7 +522,7 @@ struct ProjectXPCTests {
     @Test func anAnswerJustBeforeTheLimitStillOpens() async throws {
         let held = HeldFolders()
         defer { held.disk.releaseAll() }
-        let f = try RemoteProjectFixture(startupCommand: "make", localFolders: held.folders)
+        let f = try RemoteProjectFixture(localRootExists: true, startupCommand: "make", localFolders: held.folders)
         defer { f.tearDown() }
         let clock = TestClock()
         let pending = try await answeredAtTheLimit(f, held, clock)
@@ -530,7 +537,7 @@ struct ProjectXPCTests {
     @Test func anAnsweredOpenThatWouldAskAgainAfterTheLimitEnds() async throws {
         let held = HeldFolders()
         defer { held.disk.releaseAll() }
-        let f = try RemoteProjectFixture(startupCommand: "make", localFolders: held.folders)
+        let f = try RemoteProjectFixture(localRootExists: true, startupCommand: "make", localFolders: held.folders)
         defer { f.tearDown() }
         let clock = TestClock()
         let pending = try await answeredAtTheLimit(f, held, clock)
@@ -553,7 +560,7 @@ struct ProjectXPCTests {
         #expect(AppXPCService.answeredProjectOpenSeconds < 10)
         let held = HeldFolders()
         defer { held.disk.releaseAll() }
-        let f = try RemoteProjectFixture(startupCommand: "make", localFolders: held.folders)
+        let f = try RemoteProjectFixture(localRootExists: true, startupCommand: "make", localFolders: held.folders)
         defer { f.tearDown() }
         let clock = TestClock()
         let pending = try await answeredAtTheLimit(f, held, clock)

@@ -14,7 +14,7 @@ struct ProjectRemoteCodingTests {
     private let validID = "11111111-1111-1111-1111-111111111111"
 
     private func decode(_ json: String) throws -> Project {
-        try ProjectsFile.decoder.decode(Project.self, from: Data(json.utf8))
+        try ProjectsFile.decoder(home: "/Users/test").decode(Project.self, from: Data(json.utf8))
     }
 
     private func encode(_ project: Project) throws -> Data {
@@ -60,15 +60,20 @@ struct ProjectRemoteCodingTests {
         #expect(try encode(decode(pinned)) == Data(pinned.utf8))
     }
 
-    @Test func roundTripsRemoteAndOpensOn() throws {
-        let project = Project(name: "P", rootPath: "/tmp/p", remote: gordon, opensOn: .remote)
-        let decoded = try decode(String(decoding: try encode(project), as: UTF8.self))
-        #expect(decoded.remote == gordon)
-        #expect(decoded.opensOn == .remote)
-        #expect(decoded.opensRemotely)
+    @Test func theServerOfOneOpenIsNotWritten() throws {
+        let plain = Project(name: "P", rootPath: "/tmp/p")
+        #expect(try encode(plain.opening(on: gordon)) == encode(plain))
     }
 
-    @Test func badRemoteValueDecodesAsNilAndKeepsTheProject() throws {
+    @Test func hostsRoundTripAndBadOnesDecodeAsNone() throws {
+        let hosts = [pin: ProjectHostUse(approvedHash: "h", lastOpenedAt: Date(timeIntervalSince1970: 1_700_000_000)), "aa11": ProjectHostUse()]
+        let project = Project(name: "P", rootPath: "/tmp/p", hosts: hosts)
+        #expect(try decode(String(decoding: try encode(project), as: UTF8.self)).hosts == hosts)
+        let bad = try decode(#"{"id":"\#(validID)","name":"P","rootPath":"/tmp/p","hosts":["x"],"layout":{"root":{"type":"pane","pane":{"kind":"terminal","tabs":[]}}}}"#)
+        #expect(bad.hosts.isEmpty && bad.name == "P")
+    }
+
+    @Test func aBadRemoteValueKeepsTheProjectAndItsFolder() throws {
         let bad = [
             #""remote":{"serverKeyHash":"","serverName":"g","rootPath":"~"},"#,
             #""remote":{"serverName":"g"},"#,
@@ -78,24 +83,16 @@ struct ProjectRemoteCodingTests {
             let project = try decode(#"{"id":"\#(validID)","name":"P","rootPath":"/tmp/p",\#(extra)"opensOn":"remote","layout":{"root":{"type":"pane","pane":{"kind":"terminal","tabs":[]}}}}"#)
             #expect(project.remote == nil)
             #expect(project.opensOn == .thisMac)
-            #expect(project.name == "P")
+            #expect(project.name == "P" && project.rootPath == "/tmp/p" && project.hosts.isEmpty)
         }
     }
 
-    @Test func emptyRemoteRootDecodesAsHome() throws {
-        let project = try decode(#"{"id":"\#(validID)","name":"P","rootPath":"/tmp/p","remote":{"serverKeyHash":"\#(pin)","serverName":"gordon","rootPath":""},"layout":{"root":{"type":"pane","pane":{"kind":"terminal","tabs":[]}}}}"#)
-        #expect(project.remote?.rootPath == "~")
-    }
-
-    @Test func unknownOpensOnDecodesAsThisMac() throws {
+    @Test func anUnknownOpensOnCountsAsThisMac() throws {
         let project = try decode(#"{"id":"\#(validID)","name":"P","rootPath":"/tmp/p","remote":{"serverKeyHash":"\#(pin)","serverName":"gordon","rootPath":"~/x"},"opensOn":"elsewhere","layout":{"root":{"type":"pane","pane":{"kind":"terminal","tabs":[]}}}}"#)
-        #expect(project.remote == ProjectRemote(serverKeyHash: pin, serverName: "gordon", rootPath: "~/x"))
-        #expect(project.opensOn == .thisMac)
+        #expect(project.rootPath == "/tmp/p" && project.remote == nil && project.hosts.isEmpty)
     }
 
-    @Test func opensOnRemoteWithoutRemoteNormalizesToThisMac() throws {
-        let decoded = try decode(#"{"id":"\#(validID)","name":"P","rootPath":"/tmp/p","opensOn":"remote","layout":{"root":{"type":"pane","pane":{"kind":"terminal","tabs":[]}}}}"#)
-        #expect(decoded.opensOn == .thisMac)
+    @Test func opensOnWithoutAServerIsThisMac() {
         #expect(Project(name: "P", rootPath: "/tmp/p", opensOn: .remote).opensOn == .thisMac)
     }
 
@@ -106,52 +103,6 @@ struct ProjectRemoteCodingTests {
         #expect(gordon.directory("./src/../docs/") == "~/Developer/Batty/docs")
         #expect(gordon.directory("../../etc") == "~/Developer/Batty/etc")
         #expect(ProjectRemote(serverKeyHash: pin, serverName: "g", rootPath: "/srv/").directory("a") == "/srv/a")
-    }
-}
-
-struct ProjectRemoteSyncRecordTests {
-    private let home = "/Users/test"
-    private let now = Date(timeIntervalSince1970: 1_800_000_000)
-    private let base = Date(timeIntervalSince1970: 1_700_000_000)
-
-    private func local(remote: ProjectRemote?, opensOn: ProjectOpensOn) -> Project {
-        Project(
-            name: "Site", rootPath: "/Users/test/Developer/Site", color: .teal,
-            approvedCommandsHash: "approved", lastOpenedAt: Date(timeIntervalSince1970: 1_650_000_000),
-            isShared: true, modifiedAt: base, remote: remote, opensOn: opensOn)
-    }
-
-    @Test func remoteFieldsTravelInARecordAndReplaceTheDefinition() {
-        let source = local(remote: gordon, opensOn: .remote)
-        let record = source.syncRecord(home: home)
-        #expect(record.remote == gordon && record.opensOn == .remote)
-        #expect(record.needsRemoteAwareReader)
-
-        var other = local(remote: nil, opensOn: .thisMac)
-        other.id = source.id
-        var newer = record
-        newer.modifiedAt = base.addingTimeInterval(60)
-        let merged = ProjectSyncMerge.apply(remote: [source.id: .record(newer)], to: [other], home: home, now: now)
-        #expect(merged.first?.remote == gordon)
-        #expect(merged.first?.opensOn == .remote)
-        #expect(merged.first?.approvedCommandsHash == "approved", "device state stays")
-    }
-
-    @Test func recordWithoutRemoteClearsRemote() {
-        let existing = local(remote: gordon, opensOn: .remote)
-        var record = local(remote: nil, opensOn: .thisMac).syncRecord(home: home)
-        record.id = existing.id
-        record.modifiedAt = base.addingTimeInterval(60)
-        #expect(!record.needsRemoteAwareReader)
-        let merged = ProjectSyncMerge.apply(remote: [existing.id: .record(record)], to: [existing], home: home, now: now)
-        #expect(merged.first?.remote == nil)
-        #expect(merged.first?.opensOn == .thisMac)
-    }
-
-    @Test func aThisMacRemoteRecordCarriesNoOpensOn() {
-        let record = local(remote: gordon, opensOn: .thisMac).syncRecord(home: home)
-        #expect(record.remote == gordon && record.opensOn == nil)
-        #expect(record.needsRemoteAwareReader)
     }
 }
 
@@ -310,110 +261,26 @@ struct ProjectRemoteApprovalHashTests {
     }
 }
 
+/// The one warning under Folder, whether or not a remote can be used.
 @MainActor
-struct ProjectRemoteValidatorTests {
+struct ProjectFolderWarningTests {
     private let root = "/projects/app"
 
-    private func validate(_ project: Project, gateOpen: Bool, existing: Set<String> = []) -> ProjectEditorValidation {
-        ProjectValidator.validate(
-            project, others: [],
-            presence: { existing.contains($0) ? .folder : .missing },
-            imageState: { _ in .none },
-            flags: FeatureFlags(sharedProjectImages: false),
-            remoteGateOpen: gateOpen)
-    }
-
-    private func project(remote: ProjectRemote? = gordon, opensOn: ProjectOpensOn = .remote) -> Project {
-        Project(name: "App", rootPath: root, layout: ProjectLayout(root: .pane(.terminal(tabs: [
-            ProjectTab(workingDirectory: "src"),
-        ]))), remote: remote, opensOn: opensOn)
-    }
-
-    @Test func missingRootIsAWarningWhenOpeningRemotelyWithTheGateOpen() {
-        let result = validate(project(), gateOpen: true)
-        #expect(result.errors[.root] == nil)
-        #expect(result.warnings[.root]?.contains("gordon") == true)
-        #expect(result.isValid)
-    }
-
-    @Test func missingRootWarnsThatItCantOpenHereWithTheGateClosed() {
-        let result = validate(project(), gateOpen: false)
-        #expect(result.isValid)
-        #expect(result.warnings[.root] == "This folder isn't on this Mac. The Project can't open here until it is.")
-    }
-
-    @Test func missingRootWarnsThatItCantOpenHereWhenTheProjectOpensOnThisMac() {
-        let result = validate(project(opensOn: .thisMac), gateOpen: true)
-        #expect(result.isValid)
-        #expect(result.warnings[.root] == "This folder isn't on this Mac. The Project can't open here until it is.")
-    }
-
-    @Test func emptyRemoteFolderIsAnError() {
-        var remote = gordon
-        remote.rootPath = "  "
-        let result = validate(project(remote: remote), gateOpen: true, existing: [root, root + "/src"])
-        #expect(result.errors[.remoteFolder]?.contains("gordon") == true)
-    }
-
-    @Test func tabDirectoriesAreNotCheckedWhenRemote() {
-        let remote = validate(project(), gateOpen: true, existing: [root])
-        #expect(remote.warnings[.tabDirectory(slot: 0, tab: 0)] == nil)
-        let local = validate(project(opensOn: .thisMac), gateOpen: true, existing: [root])
-        #expect(local.warnings[.tabDirectory(slot: 0, tab: 0)] != nil, "the fixture's folder is missing, so a local check warns")
-    }
-
-    // MARK: - Git Status folders
-
-    private static let missingRepository = "This folder does not exist yet; the Git Status view will not find a repository there."
-
-    private func withRepository(_ path: String, opensOn: ProjectOpensOn = .remote) -> Project {
-        Project(name: "App", rootPath: root, layout: ProjectLayout(root: .split(direction: .horizontal, children: [
-            .pane(.terminal(tabs: [ProjectTab(workingDirectory: "src")])), .pane(ProjectPane(kind: .gitStatus, repositoryPath: path)),
-        ])), remote: gordon, opensOn: opensOn)
-    }
-
-    /// The result, and the folders looked for on this Mac.
-    private func looked(_ project: Project, gateOpen: Bool = true, viewsReadServers: Bool, existing: Set<String>) -> (result: ProjectEditorValidation, asked: [String]) {
+    @Test func aFolderThatIsNotHereIsAWarningAndNothingBelowItIsLookedFor() {
+        let project = Project(name: "App", rootPath: root, layout: ProjectLayout(root: .split(direction: .horizontal, children: [
+            .pane(.terminal(tabs: [ProjectTab(workingDirectory: "src")])), .pane(ProjectPane(kind: .gitStatus, repositoryPath: "repo")),
+        ])))
         var asked: [String] = []
         let result = ProjectValidator.validate(
-            project, others: [], presence: { asked.append($0); return existing.contains($0) ? .folder : .missing }, imageState: { _ in .none },
-            flags: FeatureFlags(sharedProjectImages: false), remoteGateOpen: gateOpen, viewsReadServers: viewsReadServers)
-        return (result, asked)
-    }
-
-    @Test func aRepositoryOnTheServerIsNotLookedForHere() {
-        let (result, asked) = looked(withRepository("repo"), viewsReadServers: true, existing: [root])
-        #expect(result.warnings.isEmpty && result.errors.isEmpty)
+            project, others: [], presence: { asked.append($0); return .missing }, imageState: { _ in .none }, flags: FeatureFlags(sharedProjectImages: false))
+        #expect(result.isValid && result.warnings == [.root: "This folder isn't on this Mac."])
         #expect(asked == [root])
     }
 
-    @Test func aRepositoryReadHereIsStillChecked() {
-        let cases: [(name: String, project: Project, gateOpen: Bool, viewsReadServers: Bool)] = [
-            ("Remote Terminals off", withRepository("repo"), false, true),
-            ("opens here", withRepository("repo", opensOn: .thisMac), true, true),
-            ("views read this Mac", withRepository("repo"), true, false),
-        ]
-        for c in cases {
-            let missing = looked(c.project, gateOpen: c.gateOpen, viewsReadServers: c.viewsReadServers, existing: [root, root + "/src"])
-            #expect(missing.result.warnings == [.repository(slot: 1): Self.missingRepository], "\(c.name)")
-            let found = looked(c.project, gateOpen: c.gateOpen, viewsReadServers: c.viewsReadServers, existing: [root, root + "/src", root + "/repo"])
-            #expect(found.result.warnings.isEmpty, "\(c.name)")
-        }
-    }
-
-    @Test func aRepositoryOutsideTheRootIsAlwaysAnError() {
-        for (gateOpen, opensOn, viewsReadServers) in [(true, .remote, true), (false, .remote, true), (true, .thisMac, true), (true, .remote, false)] as [(Bool, ProjectOpensOn, Bool)] {
-            let (result, _) = looked(withRepository("../x", opensOn: opensOn), gateOpen: gateOpen, viewsReadServers: viewsReadServers, existing: [root, root + "/src"])
-            #expect(result.errors == [.repository(slot: 1): "This path leaves the Project's root folder."])
-        }
-    }
-
-    @Test func theRootWarningNamesGitStatusOnlyWhenOneReadsThisMac() {
-        let tabsOnly = "This folder isn't on this Mac. Tabs open on gordon."
-        #expect(looked(project(), viewsReadServers: false, existing: []).result.warnings == [.root: tabsOnly])
-        #expect(looked(withRepository("repo"), viewsReadServers: true, existing: []).result.warnings == [.root: tabsOnly])
-        #expect(looked(withRepository("repo"), viewsReadServers: false, existing: []).result.warnings
-            == [.root: "This folder isn't on this Mac. Tabs open on gordon; Git Status Panes need the folder here."])
+    @Test func aRepositoryOutsideTheRootIsAnError() {
+        let project = Project(name: "App", rootPath: root, layout: ProjectLayout(root: .pane(ProjectPane(kind: .gitStatus, repositoryPath: "../x"))))
+        let result = ProjectValidator.validate(project, others: [], presence: { _ in .missing }, imageState: { _ in .none }, flags: FeatureFlags(sharedProjectImages: false))
+        #expect(result.errors == [.repository(slot: 0): "This path leaves the Project's root folder."])
     }
 }
 
@@ -437,45 +304,10 @@ struct ProjectRemoteCaptureTests {
         _ = try #require(pane.addRemoteTab(RemoteTabSpec(
             server: RemoteServerRef(pin: "ffee", name: "other"), request: .attach(terminalID: "t2", role: .controller),
             channel: FakeRemoteChannel(), clock: TestClock())))
-        let capture = SessionProjectCapture.capture(session: session, root: "/tmp", remote: gordon, gitDirectory: { _ in nil })
+        let capture = SessionProjectCapture.capture(session: session, root: "/tmp", sessionRemote: gordon, gitDirectory: { _ in nil })
         let tabs = try #require(capture.layout.panes.first?.tabs)
         #expect(tabs.map(\.workingDirectory) == [".", "src", "."])
         #expect(capture.notes[.tabDirectory(slot: 0, tab: 2)] != nil)
         #expect(capture.notes[.tabDirectory(slot: 0, tab: 1)] == nil)
-    }
-
-    @Test func updateProjectCarriesRemoteAndOpensOnFromTheStoredProject() {
-        let stored = Project(name: "P", rootPath: "/tmp", remote: gordon, opensOn: .remote)
-        let capture = SessionProjectCapture(layout: .preset(.singlePane), rootPath: "/tmp", rootIsFallback: false, color: .blue, notes: [:])
-        let draft = capture.updateDraft(of: stored)
-        #expect(draft.remote == gordon)
-        #expect(draft.opensOn == .remote)
-    }
-}
-
-@MainActor
-struct ProjectRemotePickerTests {
-    private func card(servers: [RemoteServerRef]?, opensOn: ProjectOpensOn = .remote) -> ProjectPickerCard {
-        let project = Project(name: "Batty", rootPath: "/Users/test/missing", remote: gordon, opensOn: opensOn)
-        return ProjectPickerModel(projects: [project], openProjectIDs: [], homeDirectory: "/Users/test", missingRoots: [project.rootPath], remoteServers: servers).cards[0]
-    }
-
-    @Test func remoteProjectCardSaysOpensOnServer() {
-        let c = card(servers: [RemoteServerRef(pin: pin, name: "gordon-short")])
-        #expect(c.opensOnServer == "gordon-short")
-        #expect(c.serverIsPaired)
-    }
-
-    @Test func unpairedRemoteProjectCardSaysNotPaired() {
-        let c = card(servers: [])
-        #expect(c.opensOnServer == "gordon")
-        #expect(!c.serverIsPaired)
-    }
-
-    @Test func remoteProjectCardWithGateClosedKeepsFolderNotFound() {
-        let c = card(servers: nil)
-        #expect(c.opensOnServer == nil)
-        #expect(c.rootIsMissing)
-        #expect(card(servers: [RemoteServerRef(pin: pin, name: "g")], opensOn: .thisMac).opensOnServer == nil)
     }
 }

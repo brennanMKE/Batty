@@ -271,7 +271,7 @@ final class CapturedLinksTests {
         held.disk.releaseAll()
         await task.value
         #expect(folders(model.draft) == ["src", "."])
-        #expect(model.draft?.captureNotes[Self.second] == CaptureText.resetTab(from: .thisMac, to: .thisMac, isMeasured: false))
+        #expect(model.draft?.captureNotes[Self.second] == CaptureText.resetTab)
         #expect(!model.isCopyingSession)
         #expect(!held.disk.touchedTheMainThread)
     }

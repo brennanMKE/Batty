@@ -92,13 +92,13 @@ extension ProjectEditCommand: ChannelCommand {
     nonisolated func channelNotes(_ answer: ChannelAnswer) -> [String] { RemoteChannelProject.notes(answer, json: options.json) }
 }
 
-/// `project list` and `project open`: only the Projects that open on this server.
+/// `project list` and `project open`: only the Projects that the user has opened on this server or saved from it.
 nonisolated enum RemoteChannelProjectOpen {
     static let refusesNew = "`--new` isn't available from a remote terminal: only the user opens another copy, in Batty"
-    static let refusesServer = "`--server` isn't available from a remote terminal: a Project opens on the server that it is saved for"
+    static let refusesServer = "`--server` isn't available from a remote terminal: it opens on this server"
 
     static func table(_ list: ChannelProjectList) -> String {
-        guard !list.projects.isEmpty else { return "No Projects open on \(list.server)." }
+        guard !list.projects.isEmpty else { return "No Project has been opened on \(list.server) or saved from it." }
         let name = max("NAME".count, list.projects.map(\.name.count).max() ?? 0) + 2
         let folder = max("FOLDER".count, list.projects.map(\.folder.count).max() ?? 0) + 2
         func pad(_ text: String, _ width: Int) -> String { text + String(repeating: " ", count: max(0, width - text.count)) }

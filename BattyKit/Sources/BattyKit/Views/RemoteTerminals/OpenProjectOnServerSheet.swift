@@ -33,9 +33,6 @@ struct OpenProjectOnServerSheet: View {
                 }
             }
             .accessibilityIdentifier("open-project-on-server.server")
-            Text("This open only; the Project isn\u{2019}t changed.")
-                .font(.caption)
-                .foregroundStyle(.secondary)
             HStack {
                 Spacer()
                 Button("Cancel", role: .cancel, action: close)

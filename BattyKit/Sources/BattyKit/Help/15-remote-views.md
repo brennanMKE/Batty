@@ -18,7 +18,7 @@ A server's Git Status rescans on its own when the folder changes. When its Belfr
 
 ## Views in a remote Project
 
-When a Project opens on a server, its Git Status, Process Status, System Metrics and Logs Panes read that server, and Git Status shows the Project's folder there. Right-click a view's header › **Read from** to switch one to this Mac.
+When you open a Project on a server, its Git Status, Process Status, System Metrics and Logs Panes read that server, and Git Status shows the Project's folder there. Right-click a view's header › **Read from** to switch one to this Mac.
 
 ## When the server can't be reached
 

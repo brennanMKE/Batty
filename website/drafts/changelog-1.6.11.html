@@ -63,12 +63,16 @@
                 1.6.11 on the server, which doesn&rsquo;t have to be open, and Tailscale on both computers for the page.
                 <code>--on host</code> uses the Batty on the server instead. (#0992)</li>
                 <li><strong>Programs in a remote terminal list and open your Projects on that server.</strong> <code>batty
-                project list</code> shows only the Projects that open on it, and <code>batty project open</code> opens one
+                project list</code> shows only the Projects that you opened on it from this Mac, or saved from a Session there, and <code>batty project open</code> opens one
                 without a question. A Project whose startup commands you haven&rsquo;t approved, or that has views of your Mac,
                 doesn&rsquo;t open. Both Macs need 1.6.11. (#1339)</li>
             </ul>
             <h3>Changed</h3>
             <ul>
+                <li><strong>A Project has one folder and no server setting.</strong> You choose each time: Return opens it on
+                this Mac, Control-Return on a remote. With one server it opens there at once. The folder needn&rsquo;t exist on
+                your Mac. Projects that had a server keep their folder there, and now open on this Mac unless you choose the
+                remote. <code>batty project open</code> does the same; add <code>--server</code>. (#1349)</li>
                 <li><strong>⌘W now ends a remote terminal that only you use</strong>, as it does for one on your Mac. If a
                 program is running in it, Batty asks, and Return keeps it running. A terminal that another Mac, another
                 program or an agent uses only disconnects, as before. (#1331)</li>

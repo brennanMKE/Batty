@@ -403,7 +403,7 @@ struct RunRestartTests {
             f.told = []
             let other = try f.harness.otherMac()
             let project = try f.w.stored()
-            let definition = try ProjectRunDefinition.make(project)
+            let definition = try ProjectRunDefinition.make(project.opening(on: f.w.remote))
             guard case .success(.runStarted(let started)) = await other.call(.runStart(other.target, projectID: f.projectID, RunStartRequest(definition: definition.definition, commandsHash: definition.commandsHash))),
                   started.started else { throw CancellationError() }
             await f.restart(tab)

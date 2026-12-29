@@ -167,7 +167,7 @@ struct RemoteChannelProjectTests {
         func project(_ name: String, isOpen: Bool = false, opens: Bool = true) -> ChannelProjectList.Project {
             .init(id: ChannelFixture.id, name: name, folder: "~/site", color: "violet", symbol: "hammer", panes: 2, isOpen: isOpen, opens: opens)
         }
-        #expect(try printed(ChannelProjectList(projects: [], server: "cameron")).output == ["No Projects open on cameron."])
+        #expect(try printed(ChannelProjectList(projects: [], server: "cameron")).output == ["No Project has been opened on cameron or saved from it."])
         let list = ChannelProjectList(projects: [project("Site", isOpen: true), project("Help Desk", opens: false)], server: "cameron", omitted: 1)
         let run = try printed(list)
         #expect(run.output == ["""

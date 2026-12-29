@@ -62,7 +62,7 @@ struct RemoteMixedSessionProjectTests {
         let saved = try #require(p.projects.first)
         #expect(saved.name == "Harbor Desk" && saved.customColorHex == "#F2B84B" && saved.symbol == .community && saved.isShared)
         #expect(saved.background?.imageOpacity == 0.6 && saved.background?.imagePath.map(FileManager.default.fileExists(atPath:)) == true)
-        #expect(saved.opensOn == .remote && saved.remote?.rootPath == Self.folder && !saved.hasLocalFolder)
+        #expect(saved.rootPath == Self.folder && saved.hosts == [ProgramChangeFixture.server.pin: ProjectHostUse()])
         #expect(saved.layout.panes.map(\.tabs.count) == [4])
         #expect(p.mine.projectID == saved.id && after.project == "Harbor Desk")
         #expect(RemoteChannelText.infoLines(before)[0].hasPrefix("session \(before.id) \"\(before.name)\" color="))
@@ -84,7 +84,7 @@ struct RemoteMixedSessionProjectTests {
             let saved = try #require(p.projects.first)
             #expect(p.projects.count == 1 && saved.name == "Harbor Desk" && saved.customColorHex == "#F2B84B" && saved.symbol == .community && saved.isShared)
             #expect(saved.background?.imageOpacity == 0.6 && saved.background?.imagePath.map(FileManager.default.fileExists(atPath:)) == true)
-            #expect(saved.opensOn == .remote && saved.remote?.rootPath == Self.folder && !saved.hasLocalFolder)
+            #expect(saved.rootPath == Self.folder && saved.hosts == [ProgramChangeFixture.server.pin: ProjectHostUse()])
             #expect(saved.layout.panes.map(\.tabs.count) == [1])
             #expect(p.mine.projectID == nil && after == before)
         }
@@ -99,7 +99,7 @@ struct RemoteMixedSessionProjectTests {
         }
         let (dispatch, _, _) = try await run(p)
         #expect(dispatch.exitCode == 0)
-        #expect(p.projects.first?.remote?.rootPath == Self.folder)
+        #expect(p.projects.first?.rootPath == Self.folder)
         #expect(p.projects.first?.layout.panes[0].tabs.map(\.workingDirectory) == [".", "."])
     }
 }

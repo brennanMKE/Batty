@@ -2299,8 +2299,8 @@ public final class AppStateStore {
     /// it. When the save adds, removes or changes the kind of a Pane, or adds
     /// or removes a Tab, those wait for the next open, with the layout, Tab
     /// directories and mute. Startup commands are never typed here; each Tab's
-    /// record of its saved command is brought up to date. A Session forgets
-    /// its one-off Open on Server once the Project opens on that server.
+    /// record of its saved command is brought up to date. A Session stays on
+    /// the host it was opened on.
     /// What the Session was given here is also taken into its base
     /// (`SessionProjectBase`), so a later Update takes it for no edit.
     ///
@@ -2325,13 +2325,8 @@ public final class AppStateStore {
         if themeChanged { applied.insert(.theme) }
         let resolution = saved.tabImages.isEmpty ? (project: saved, cachedDigests: Set<String>()) : resolveTabImages(of: saved)
         var waiting = false
-        var forgotOneOff = false
         for window in windows {
             for session in window.sessions where session.projectID == saved.id {
-                if session.remoteOverride != nil, session.oneOffRemote(for: saved) == nil {
-                    session.remoteOverride = nil
-                    forgotOneOff = true
-                }
                 if session.projectSymbol != saved.symbol { session.projectSymbol = saved.symbol }
                 if session.projectSymbolName != saved.customSymbolName { session.projectSymbolName = saved.customSymbolName }
                 // Before `followProjectBase` moves the base.
@@ -2368,13 +2363,9 @@ public final class AppStateStore {
                 session.clearImageProblemIfNoneIsMissing()
             }
         }
-        if forgotOneOff {
-            refreshRemoteHomes()
-        } else {
-            // A folder that is known already brings no changed answer.
-            if previous?.rootPath != saved.rootPath { updateRemoteHomes() }
-            askForRemoteHomeFolders(onlyUnknown: true)
-        }
+        // A folder that is known already brings no changed answer.
+        if previous?.rootPath != saved.rootPath { updateRemoteHomes() }
+        askForRemoteHomeFolders(onlyUnknown: true)
         if waiting { requestTabImages(for: resolution.project, touching: resolution.cachedDigests, userInitiated: userInitiated) }
         if userInitiated, let previous, nameChanged {
             retagRemoteProjectTerminals(projectID: saved.id, from: previous.name, to: saved.name)
@@ -2503,7 +2494,7 @@ public final class AppStateStore {
         let event = WatchEventPayload(type: "session_focused", sessionID: existing.id, fromCli: fromCli)
         AppEventWatcher.shared.send(eventType: event.type, payload: event)
         guard projectStore.project(id: project.id) != nil else { return existing }
-        recordProjectOpen(projectStore, id: project.id)
+        recordProjectOpen(projectStore, id: project.id, of: existing)
         reconcileSharedImage(of: project)
         if !project.tabImages.isEmpty { requestTabImages(for: resolveTabImages(of: project).project) }
         return existing
@@ -2564,14 +2555,14 @@ public final class AppStateStore {
         AppEventWatcher.shared.send(eventType: event.type, payload: event)
         // One that only runs on a server isn't saved here.
         guard projectStore.project(id: project.id) != nil else { return session }
-        recordProjectOpen(projectStore, id: project.id)
+        recordProjectOpen(projectStore, id: project.id, of: session)
         reconcileSharedImage(of: project)
         if !opened.tabImages.isEmpty { requestTabImages(for: opened, touching: cachedDigests) }
         return session
     }
 
-    /// The one-off server of an Open on Server, or nil when it is where the
-    /// saved Project already opens, which makes it an ordinary open.
+    /// The host the user chose for one open, or nil when `project` stands for
+    /// what runs there and isn't saved here, which makes it an ordinary open.
     static func remoteOverride(_ requested: ProjectRemote?, for project: Project) -> ProjectRemote? {
         guard let requested else { return nil }
         if project.opensRemotely, project.remote?.serverKeyHash == requested.serverKeyHash,
@@ -2626,10 +2617,15 @@ public final class AppStateStore {
             localServerKeyHashes: remoteServerDirectory.localServerKeyHashes)
     }
 
-    /// The key of this Mac's own Belfry when `project` opens here because this
-    /// Mac is its server (`ProjectOpenTarget.isServersOwnMac`), else nil.
+    /// The key of this Mac's own Belfry when `project`, which opens here, may
+    /// already run in it: this Mac is the host that was chosen, or one the
+    /// Project was opened on before. Else nil.
     func ownServerKeyHash(for project: Project) -> String? {
-        ProjectOpenTarget.isServersOwnMac(
+        guard project.opensRemotely else {
+            guard featureFlags.remoteTerminals, remoteTerminalsEnabled else { return nil }
+            return remoteServerDirectory.localServerKeyHashes.sorted().first { project.hosts[$0] != nil }
+        }
+        return ProjectOpenTarget.isServersOwnMac(
             project: project,
             remoteFlag: featureFlags.remoteTerminals,
             gateOpen: remoteTerminalsEnabled,
@@ -2660,7 +2656,7 @@ public final class AppStateStore {
             localServerKeyHashes: remoteServerDirectory.localServerKeyHashes)
     }
 
-    /// A restored Session of a Project that opens on a server makes new
+    /// A restored Session that was opened on a host makes new
     /// terminals there again. A Project that can't open remotely now leaves
     /// the Session local, until the paired servers arrive. A folder here that
     /// nobody has asked about yet counts as not there until it answers.
@@ -2673,6 +2669,7 @@ public final class AppStateStore {
                 continue
             }
             guard let id = session.projectID, let saved = projectStore.project(id: id) else { continue }
+            if session.remoteOverride == nil, session.landedHere == nil { session.remoteOverride = formerPlace(of: session, saved) }
             let project = effectiveProject(saved, for: session)
             guard project.opensRemotely else { continue }
             opensRemotely = true
@@ -2683,11 +2680,28 @@ public final class AppStateStore {
         if opensRemotely, featureFlags.remoteTerminals { startFollowingRemoteServers() }
     }
 
+    /// Where Batty 1.6.10 or older opened `session`, whose Project was set to
+    /// that server, so the layout file doesn't say. Its base does; without one,
+    /// a server that has all its terminals and that the Project was opened on.
+    private func formerPlace(of session: SessionRuntime, _ project: Project) -> ProjectRemote? {
+        if let former = session.projectBase?.formerRemote, session.projectBase?.project.id == project.id {
+            let isThere = session.tree.allPanes.contains { pane in
+                pane.source.server?.pin == former.serverKeyHash || pane.tabs.contains { $0.remote?.server.pin == former.serverKeyHash }
+            }
+            return isThere || heldRemoteLayout?.holds(sessionID: session.id) == true ? former : nil
+        }
+        guard session.projectBase == nil else { return nil }
+        let tabs = SessionTerminalHome.terminalTabs(of: session.tree)
+        guard let server = tabs.first?.remote?.server, project.hosts[server.pin] != nil,
+              tabs.allSatisfy({ $0.remote?.server.pin == server.pin }) else { return nil }
+        return ProjectServerChoice.remote(for: project, on: server)
+    }
+
     /// A failed write is logged, never thrown: the Session already exists and
     /// a stale timestamp is the lesser harm.
-    private func recordProjectOpen(_ store: ProjectStore, id: UUID) {
+    private func recordProjectOpen(_ store: ProjectStore, id: UUID, of session: SessionRuntime) {
         do {
-            try store.recordOpen(id: id, at: projectUsageClock())
+            try store.recordOpen(id: id, at: projectUsageClock(), onHost: session.remoteHome?.server.pin)
         } catch {
             logger.error("openProject: recording lastOpenedAt failed: \(error.localizedDescription, privacy: .public)")
         }

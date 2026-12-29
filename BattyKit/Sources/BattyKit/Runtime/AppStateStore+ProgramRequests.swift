@@ -409,14 +409,13 @@ extension AppStateStore {
     }
 
     /// Whether the server with `pin` may learn this part of the Session's look. What came from a
-    /// Project goes only to a server that the Project, or this Session's one-off Open on Server,
-    /// opens on. Nothing tells whether a name or color of a Project's Session is the user's own,
-    /// so there all of it is withheld.
+    /// Project goes only to a server that the user opened the Project on, or saved it from a Session
+    /// there. Nothing tells whether a name or color of a Project's Session is the user's own, so there
+    /// all of it is withheld.
     func lookIsGiven(_ part: SessionLook, of session: SessionRuntime, to pin: String) -> Bool {
         guard let projectID = session.projectID else { return session.formerProjectLook.isDisjoint(with: part) }
         guard let project = projectStore.project(id: projectID) else { return false }
-        return (project.opensRemotely && project.remote?.serverKeyHash == pin)
-            || session.oneOffRemote(for: project)?.serverKeyHash == pin
+        return session.remoteOverride?.serverKeyHash == pin || project.hosts[pin] != nil
     }
 
     /// The chip's title without an AI name. Those are made by reading the reported folder on this

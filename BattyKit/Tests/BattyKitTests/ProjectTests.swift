@@ -10,12 +10,12 @@ struct ProjectTests {
     @Test func aStorageSlotRoundTrips() throws {
         let data = try ProjectsFile.encoder.encode(ProjectPane(kind: .storage))
         #expect(String(decoding: data, as: UTF8.self).contains("\"storage\""))
-        #expect(try ProjectsFile.decoder.decode(ProjectPane.self, from: data) == ProjectPane(kind: .storage))
+        #expect(try ProjectsFile.decoder().decode(ProjectPane.self, from: data) == ProjectPane(kind: .storage))
     }
 
     private func roundTrip(_ project: Project) throws -> Project {
         let data = try ProjectsFile.encoder.encode(project)
-        return try ProjectsFile.decoder.decode(Project.self, from: data)
+        return try ProjectsFile.decoder().decode(Project.self, from: data)
     }
 
     @Test func roundTripsEveryPaneKindTabsAndNestedTopology() throws {
@@ -37,7 +37,7 @@ struct ProjectTests {
         let project = Project(
             name: "Batty", rootPath: "/Users/test/Batty", color: .violet,
             layout: ProjectLayout(root: nested, preset: nil),
-            runStartupCommandsOnOpen: true, approvedCommandsHash: "abc", approvedHereHash: "def",
+            runStartupCommandsOnOpen: true, approvedCommandsHash: "abc", hosts: ["aa11": ProjectHostUse(approvedHash: "def", lastOpenedAt: Date(timeIntervalSince1970: 1_600_000_000))],
             lastOpenedAt: Date(timeIntervalSince1970: 1_700_000_000)
         )
         let decoded = try roundTrip(project)
@@ -49,18 +49,18 @@ struct ProjectTests {
         #expect(decoded.startupCommands == [ProjectStartupCommand(paneIndex: 0, tabIndex: 0, command: "npm run dev")])
     }
 
-    @Test func anUnreadableSecondApprovalKeepsTheProject() throws {
-        let project = Project(name: "A", rootPath: "/tmp/a", approvedCommandsHash: "abc", approvedHereHash: "def")
+    @Test func anUnreadableHostKeepsTheProject() throws {
+        let project = Project(name: "A", rootPath: "/tmp/a", approvedCommandsHash: "abc", hosts: ["aa11": ProjectHostUse(approvedHash: "def")])
         let text = String(decoding: try ProjectsFile.encoder.encode(project), as: UTF8.self)
         #expect(text.contains("\"def\""))
-        let decoded = try ProjectsFile.decoder.decode(Project.self, from: Data(text.replacingOccurrences(of: "\"def\"", with: "5").utf8))
-        #expect(decoded.approvedHereHash == nil)
+        let decoded = try ProjectsFile.decoder().decode(Project.self, from: Data(text.replacingOccurrences(of: "\"def\"", with: "5").utf8))
+        #expect(decoded.hosts.isEmpty)
         #expect(decoded.approvedCommandsHash == "abc" && decoded.name == "A")
     }
 
-    @Test func withoutASecondApprovalTheFileIsUnchanged() throws {
+    @Test func withoutAHostTheFileIsUnchanged() throws {
         let project = Project(name: "A", rootPath: "/tmp/a", approvedCommandsHash: "abc")
-        #expect(!String(decoding: try ProjectsFile.encoder.encode(project), as: UTF8.self).contains("approvedHereHash"))
+        #expect(!String(decoding: try ProjectsFile.encoder.encode(project), as: UTF8.self).contains("hosts"))
     }
 
     @Test func presetPreservesPresetAndRoundTrips() throws {
@@ -133,7 +133,7 @@ struct ProjectTests {
     }
 
     private func decodeProject(_ json: String) throws -> Project {
-        try ProjectsFile.decoder.decode(Project.self, from: Data(json.utf8))
+        try ProjectsFile.decoder().decode(Project.self, from: Data(json.utf8))
     }
 
     private let validID = "11111111-1111-1111-1111-111111111111"
@@ -172,7 +172,7 @@ struct ProjectTests {
     @Test func anUnknownKindPaneEncodesBackToExactlyWhatWasRead() throws {
         let data = try ProjectsFile.encoder.encode(try unknownKindProject())
         #expect(UnknownPaneKindFixture.unknownPaneObject(in: data) == UnknownPaneKindFixture.paneObject)
-        let reread = try ProjectsFile.decoder.decode(Project.self, from: data)
+        let reread = try ProjectsFile.decoder().decode(Project.self, from: data)
         #expect(reread == (try unknownKindProject()))
     }
 
@@ -185,7 +185,7 @@ struct ProjectTests {
         let expected = UnknownPaneKindFixture.paneObject.mutableCopy() as! NSMutableDictionary
         expected.removeObject(forKey: "isHidden")
         #expect(UnknownPaneKindFixture.object(data) == expected)
-        let reread = try ProjectsFile.decoder.decode(ProjectPane.self, from: data)
+        let reread = try ProjectsFile.decoder().decode(ProjectPane.self, from: data)
         #expect(reread.kind == .unavailable)
         #expect(reread.unrecognized?.kind == "future-view")
         #expect(!reread.isHidden)
@@ -196,13 +196,13 @@ struct ProjectTests {
         let shown = UnknownPaneKindFixture.paneObject.mutableCopy() as! NSMutableDictionary
         shown.removeObject(forKey: "isHidden")
         let shownData = try JSONSerialization.data(withJSONObject: shown)
-        var pane = try ProjectsFile.decoder.decode(ProjectPane.self, from: shownData)
+        var pane = try ProjectsFile.decoder().decode(ProjectPane.self, from: shownData)
         #expect(!pane.isHidden)
         pane.isHidden = true
 
         let data = try ProjectsFile.encoder.encode(pane)
         #expect(UnknownPaneKindFixture.object(data) == UnknownPaneKindFixture.paneObject)
-        let reread = try ProjectsFile.decoder.decode(ProjectPane.self, from: data)
+        let reread = try ProjectsFile.decoder().decode(ProjectPane.self, from: data)
         #expect(reread.kind == .unavailable)
         #expect(reread.unrecognized?.kind == "future-view")
         #expect(reread.isHidden)

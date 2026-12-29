@@ -62,27 +62,13 @@ struct ProjectPickerModelTests {
         #expect(m.cards[1].isOpen)
     }
 
-    private func onAServer(_ name: String, opensOn: ProjectOpensOn = .remote) -> Project {
-        Project(name: name, rootPath: "", remote: ProjectRemote(serverKeyHash: "aa11", serverName: "gordon", rootPath: "~/Developer/notes"), opensOn: opensOn)
-    }
-
-    @Test func withoutAFolderTheRemoteFolderIsShownAndFound() {
-        var m = model([project("Alpha"), onAServer("Beta")])
-        #expect(m.cards.map(\.displayPath) == ["~/Developer/work", "gordon:~/Developer/notes"])
-        for query in ["per/notes", "gordon:"] {
-            m.setQuery(query)
-            #expect(m.cards.map(\.name) == ["Beta"], "\(query)")
-        }
-        m.setQuery("no-local")
+    @Test func aServerIsNeitherShownNorFound() {
+        var opened = project("Beta", root: "/Users/test/Developer/notes")
+        opened.hosts["aa11"] = ProjectHostUse(lastOpenedAt: .distantPast)
+        var m = model([project("Alpha"), opened])
+        #expect(m.cards.map(\.displayPath) == ["~/Developer/work", "~/Developer/notes"])
+        m.setQuery("aa11")
         #expect(m.cards.isEmpty)
-    }
-
-    @Test func withoutAFolderNothingSaysFolderNotFound() async {
-        let projects = [onAServer("Beta"), onAServer("Gamma", opensOn: .thisMac), project("Alpha", root: "/nope/\(UUID().uuidString)")]
-        let roots = ProjectPickerRoots(model(projects).rootsOnThisMac, folders: .unhurried())
-        await roots.ask(for: model(projects).rootsOnThisMac)
-        let m = model(projects).refreshed(projects: projects, openProjectIDs: [], missingRoots: roots.missing)
-        #expect(m.cards.filter(\.rootIsMissing).map(\.name) == ["Alpha"])
     }
 
     @Test func cardsAreRankedByRecencyWithOpenProjectsLastAndStillMarkedOpen() {
@@ -731,7 +717,7 @@ struct ProjectPickerViewTests {
         for (projects, open) in [(four, Set<UUID>()), ([project("Alpha"), project("Beta")], Set<UUID>()), ([], Set<UUID>()), (withOpen, Set([withOpen[1].id, withOpen[4].id]))] {
             let view = ProjectPickerView(
                 projects: { projects }, openProjectIDs: { open }, homeDirectory: "/Users/test", flags: FeatureFlags(sharedProjectImages: false),
-                folders: LocalFolders(), onAction: { _ in }, onSetShared: { _, _ in }, onCancel: {})
+                onAction: { _ in }, onSetShared: { _, _ in }, onCancel: {})
             let host = NSHostingView(rootView: view)
             host.frame = NSRect(x: 0, y: 0, width: 860, height: 600)
             host.layoutSubtreeIfNeeded()

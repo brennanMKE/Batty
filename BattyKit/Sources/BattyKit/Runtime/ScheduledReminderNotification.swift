@@ -15,6 +15,7 @@ nonisolated public struct ScheduledReminderNotification: Sendable, Equatable {
     public static let noteUserInfoKey = "co.sstools.Batty.reminderNote"
     public static let requesterNameUserInfoKey = "co.sstools.Batty.reminderRequesterName"
     public static let requesterPinUserInfoKey = "co.sstools.Batty.reminderRequesterPin"
+    public static let hostPinUserInfoKey = "co.sstools.Batty.sessionHostPin"
 
     public let reminderID: UUID
     public let title: String
@@ -23,6 +24,8 @@ nonisolated public struct ScheduledReminderNotification: Sendable, Equatable {
     public let categoryIdentifier: String
     public let projectID: UUID?
     public let sessionID: UUID
+    /// The host that the Session is on.
+    public let hostPin: String?
     public let playSound: Bool
     /// Trigger components. An instant Reminder is pinned to UTC so a time
     /// zone change does not move it; a Tomorrow Reminder carries no time
@@ -40,6 +43,7 @@ nonisolated public struct ScheduledReminderNotification: Sendable, Equatable {
         sessionTitle: String,
         projectID: UUID?,
         sessionID: UUID,
+        hostPin: String? = nil,
         playSound: Bool
     ) -> ScheduledReminderNotification {
         let components: DateComponents
@@ -69,6 +73,7 @@ nonisolated public struct ScheduledReminderNotification: Sendable, Equatable {
             categoryIdentifier: ReminderNotification.scheduledCategory,
             projectID: projectID,
             sessionID: sessionID,
+            hostPin: hostPin,
             playSound: playSound,
             dateComponents: components
         )
@@ -82,6 +87,7 @@ nonisolated public struct ScheduledReminderNotification: Sendable, Equatable {
         if let projectID {
             info[Self.projectIDUserInfoKey] = projectID.uuidString
         }
+        info[Self.hostPinUserInfoKey] = hostPin
         return info
     }
 
@@ -178,6 +184,8 @@ nonisolated public struct NotificationTapPayload: Sendable, Equatable {
     public var tabID: UUID?
     public var note: String?
     public var requestedBy: ReminderRequester?
+    /// The host that the Session was on.
+    public var hostPin: String?
     public var action: NotificationAction
 
     public init(
@@ -188,6 +196,7 @@ nonisolated public struct NotificationTapPayload: Sendable, Equatable {
         tabID: UUID? = nil,
         note: String? = nil,
         requestedBy: ReminderRequester? = nil,
+        hostPin: String? = nil,
         action: NotificationAction = .default
     ) {
         self.entryID = entryID
@@ -197,6 +206,7 @@ nonisolated public struct NotificationTapPayload: Sendable, Equatable {
         self.tabID = tabID
         self.note = note
         self.requestedBy = requestedBy
+        self.hostPin = hostPin
         self.action = action
     }
 
@@ -219,6 +229,7 @@ nonisolated public struct NotificationTapPayload: Sendable, Equatable {
             requestedBy: ReminderRequester(
                 storedName: userInfo[ScheduledReminderNotification.requesterNameUserInfoKey] as? String,
                 pin: userInfo[ScheduledReminderNotification.requesterPinUserInfoKey] as? String),
+            hostPin: userInfo[ScheduledReminderNotification.hostPinUserInfoKey] as? String,
             action: Self.action(for: actionIdentifier)
         )
     }

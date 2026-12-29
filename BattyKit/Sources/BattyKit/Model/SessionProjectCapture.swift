@@ -20,10 +20,10 @@ import Foundation
 /// so a Tab the Project didn't open has none; automatic Tab titles (a process
 /// name or folder name would freeze into a wrong label), Process Status pids,
 /// scrollback, non-Terminal Panes' placeholder Tab, view Panes that read a
-/// server other than the one the Project opens on (`remote`) or the one the
-/// Session opened on (`sessionRemote`); a Project has no per-Pane source yet,
-/// and one must never come back as a local view, a remote Tab's folder with
-/// neither server to measure it from: it is never compared with the root here,
+/// server other than the one the Session opened on (`sessionRemote`); a
+/// Project has no per-Pane source, and one must never come back as a view of
+/// another computer, a remote Tab's folder with
+/// no folder on its server to measure it from: it is never compared with the root here,
 /// and the backgrounds: `SaveSessionAsProject` reads the Session's, Panes' and Tabs' overrides
 /// through `paneIDs` and `tabIDs`, because it has to copy files.
 struct SessionProjectCapture: Equatable {
@@ -36,11 +36,10 @@ struct SessionProjectCapture: Equatable {
     var rootIsFallback: Bool
     var color: SessionColor
     /// Field messages for the editor: Tabs and repositories whose folder lies
-    /// outside the root and were stored as the root instead, and remote Tabs
-    /// with no folder in a Project that opens on this Mac.
+    /// outside the root and were stored as the root instead.
     var notes: [ProjectEditorField: String]
     /// A view Pane that is not in `layout` because it reads a server the
-    /// Project doesn't open on.
+    /// Session didn't open on.
     struct LeftOutView: Equatable {
         let kind: PaneContentKind
         let serverName: String
@@ -83,11 +82,8 @@ struct SessionProjectCapture: Equatable {
     /// folder is made relative to the first of them that contains it.
     /// `rootPath` stays `root`.
     ///
-    /// `remote` is where the Project opens, nil for this Mac. `sessionRemote`
-    /// is the server the Session itself opened on, when it may be another
-    /// one or another folder. Tabs and views on either are kept, each measured
-    /// from its own server's folder; `sessionRemote`'s folder counts when both
-    /// are one server.
+    /// `sessionRemote` is the server the Session opened on. Tabs and views on
+    /// it are kept, measured from `root` there, else from the folder it opened in.
     ///
     /// With `part`, the capture is as if the Session had nothing else. `asking`
     /// is only for a Tab whose folder isn't known otherwise.
@@ -110,7 +106,6 @@ struct SessionProjectCapture: Equatable {
         root requestedRoot: String? = nil,
         localRoots: [String] = [],
         homeDirectory: String = NSHomeDirectory(),
-        remote: ProjectRemote? = nil,
         sessionRemote: ProjectRemote? = nil,
         part: SessionServerPart? = nil,
         asking: AskingFolder? = nil,
@@ -144,12 +139,15 @@ struct SessionProjectCapture: Equatable {
         func serverHome(_ pin: String) -> String? {
             SessionTerminalHome.serverHome(of: SessionTerminalHome.terminalTabs(of: tree, on: pin), asking: asking)
         }
-        let servers = [sessionRemote, remote].compactMap { $0 }
-        for server in servers { folders.addServer(server.serverKeyHash, folder: server.rootPath, home: serverHome(server.serverKeyHash)) }
+        if let server = sessionRemote {
+            // The Project may have another folder since the Session opened, and opens there next.
+            let there = server.rootPath.isEmpty ? [] : [requestedRoot.map { RemoteFolderPrefill.folder(forLocalPath: $0, home: homeDirectory) }, server.rootPath].compactMap(\.self)
+            folders.addServer(server.serverKeyHash, folders: there.filter { !$0.isEmpty }, home: serverHome(server.serverKeyHash))
+        }
         let hasServerFolder = folders.hasServerFolder
-        // The user may choose one of these for the Project later.
+        // The user may set a folder that has these in it.
         for pin in SessionTerminalHome.terminalTabs(of: tree, on: part?.pin).compactMap({ $0.remote?.server.pin }) {
-            folders.addServer(pin, folder: "", home: serverHome(pin))
+            folders.addServer(pin, folders: [], home: serverHome(pin))
         }
         var remoteTabsWithoutAServer: Set<UUID> = []
         var slot = 0
@@ -157,9 +155,6 @@ struct SessionProjectCapture: Equatable {
         var tabIDs: [Int: [UUID]] = [:]
         var paneIDs: [Int: UUID] = [:]
         var origins = CaptureOrigins()
-        origins.measuredFor = remote
-        // Taken as certain here; `ProjectValidator` words the notes again.
-        let opensIn = CaptureOrigins.Place(remote)
         var focusedSlot = 0
         var fractions: [[Double]] = []
         if let homeRootNote { notes[.root] = homeRootNote }
@@ -193,16 +188,15 @@ struct SessionProjectCapture: Equatable {
                     var directory = "."
                     let field = ProjectEditorField.tabDirectory(slot: slot, tab: index)
                     let origin = CaptureOrigins.Place(tab.remote?.server)
-                    origins.tabs[slot, default: []].append(origin)
                     // A remote Tab's folder is only ever relative to a server folder.
                     if tab.isRemote {
                         let cwd = SessionTerminalHome.remoteFolder(of: tab, asking: asking)
                         if let relative = cwd.flatMap({ folders.add($0, at: field, on: origin).path }) {
                             directory = relative
-                        } else if hasServerFolder || remote == nil {
+                        } else {
                             if cwd == nil { origins.unknownFolders.insert(field) }
                             if !hasServerFolder { remoteTabsWithoutAServer.insert(tab.id) }
-                            notes[field] = CaptureText.resetTab(from: origin, to: opensIn, isMeasured: cwd != nil)
+                            notes[field] = CaptureText.resetTab
                         }
                     } else if let cwd = workingDirectory(of: tab) {
                         let meant = meantFolder(of: tab, in: cwd)
@@ -213,7 +207,7 @@ struct SessionProjectCapture: Equatable {
                             origins.unanswered.insert(field)
                             notes[field] = CaptureText.unansweredTab(keepsSaved: false)
                         } else {
-                            notes[field] = CaptureText.resetTab(from: origin, to: opensIn, isMeasured: false)
+                            notes[field] = CaptureText.resetTab
                         }
                     }
                     let title = tab.titleOverride?.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -224,9 +218,7 @@ struct SessionProjectCapture: Equatable {
             case .gitStatus:
                 var repository: String?
                 let origin = CaptureOrigins.Place(pane.source.server)
-                origins.views[slot] = origin
                 if let path = gitDirectory(pane) {
-                    let server = pane.source.server
                     let measured = folders.add(path, at: .repository(slot: slot), on: origin)
                     if let relative = measured.path {
                         repository = relative == "." ? nil : relative
@@ -234,17 +226,15 @@ struct SessionProjectCapture: Equatable {
                         origins.unanswered.insert(.repository(slot: slot))
                         notes[.repository(slot: slot)] = CaptureText.unansweredView(keepsSaved: false)
                     } else {
-                        notes[.repository(slot: slot)] = CaptureText.resetView(from: origin, to: opensIn, isMeasured: server != nil, projectPin: remote?.serverKeyHash)
+                        notes[.repository(slot: slot)] = CaptureText.resetView
                     }
                 }
                 return savedView(pane, repositoryPath: repository)
             case .processStatus, .systemMetrics:
-                origins.views[slot] = CaptureOrigins.Place(pane.source.server)
                 return savedView(pane)
             case .lmStudioDashboard, .storage:
                 return savedView(pane)
             case .logs:
-                origins.views[slot] = CaptureOrigins.Place(pane.source.server)
                 return savedView(pane)
             case .unavailable:
                 return savedView(pane)
@@ -279,7 +269,7 @@ struct SessionProjectCapture: Equatable {
             return .split(direction: direction, children: children)
         }
 
-        let kept = Self.localLayout(of: tree.root, keeping: Set(servers.map(\.serverKeyHash)), part: part)
+        let kept = Self.localLayout(of: tree.root, keeping: Set([sessionRemote?.serverKeyHash].compactMap(\.self)), part: part)
         var topology = kept.root.map(captureNode) ?? .pane(.terminal())
         // The visible Panes may all have been left out.
         if part != nil, topology.panes.allSatisfy(\.isHidden) {
@@ -299,8 +289,6 @@ struct SessionProjectCapture: Equatable {
             tabIDs = Dictionary(uniqueKeysWithValues: tabIDs.map { (swap[$0.key] ?? $0.key, $0.value) })
             paneIDs = Dictionary(uniqueKeysWithValues: paneIDs.map { (swap[$0.key] ?? $0.key, $0.value) })
             focusedSlot = swap[focusedSlot] ?? focusedSlot
-            origins.tabs = Dictionary(uniqueKeysWithValues: origins.tabs.map { (swap[$0.key] ?? $0.key, $0.value) })
-            origins.views = Dictionary(uniqueKeysWithValues: origins.views.map { (swap[$0.key] ?? $0.key, $0.value) })
             // Column-major sizes are [columns], [left rows], [right rows]. A
             // row-major grid has one row split and the same column split in
             // each row, so the left column's rows and the column split carry.

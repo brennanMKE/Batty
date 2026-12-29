@@ -49,92 +49,45 @@ struct ProjectValidatorTests {
         #expect(validate(Project(name: "A", rootPath: "relative/dir")).errors[.root] == "The root folder must be an absolute path.")
         let missing = validate(Project(name: "A", rootPath: "/nope"))
         #expect(missing.isValid)
-        #expect(missing.warnings[.root] == "This folder isn't on this Mac. The Project can't open here until it is.")
+        #expect(missing.warnings[.root] == "This folder isn't on this Mac.")
         #expect(validate(Project(name: "A", rootPath: "")).errors[.root] != nil)
         #expect(validate(project()).errors[.root] == nil)
     }
 
-    /// Root × where the Project opens × Remote Terminals on or off: the
-    /// folder never blocks a save, only its absence without a server does.
-    @Test func everyCellOfTheSavingTable() {
-        enum Root: CaseIterable { case relative, empty, missing, present }
-        enum Opens: CaseIterable { case noRemote, thisMac, server }
-        let remote = ProjectRemote(serverKeyHash: "aa11", serverName: "gordon", rootPath: "~/app")
-        let cantOpenHere = "This folder isn't on this Mac. The Project can't open here until it is."
-        for root in Root.allCases {
-            for opens in Opens.allCases {
-                for gateOpen in [true, false] {
-                    for gitStatus in [true, false] {
-                        for viewsReadServers in [true, false] where gateOpen || !viewsReadServers {
-                            let path = switch root {
-                            case .relative: "apps/app"
-                            case .empty: ""
-                            case .missing: "/projects/gone"
-                            case .present: self.root
-                            }
-                            var layout = ProjectLayout.preset(.horizontalSplit, kinds: [.terminal, gitStatus ? .gitStatus : .systemMetrics])
-                            layout.preset = nil
-                            let project = Project(
-                                name: "App", rootPath: path, layout: layout,
-                                remote: opens == .noRemote ? nil : remote, opensOn: opens == .server ? .remote : .thisMac)
-                            let result = ProjectValidator.validate(
-                                project, others: [], presence: { existing.contains($0) ? .folder : .missing }, imageState: { _ in .none },
-                                flags: FeatureFlags(sharedProjectImages: false), remoteGateOpen: gateOpen, viewsReadServers: viewsReadServers)
-                            let readsHere = gitStatus && !viewsReadServers
-                            let (error, warning): (String?, String?) = switch (root, opens) {
-                            case (.relative, _): ("The root folder must be an absolute path.", nil)
-                            case (.empty, .noRemote): ("Choose the Project's root folder.", nil)
-                            case (.empty, .thisMac): (nil, "There is no folder on this Mac. Batty asks for one when the Project opens here.")
-                            case (.empty, .server): (nil, gateOpen && readsHere ? "Git Status Panes need a folder on this Mac." : nil)
-                            case (.missing, .server) where gateOpen:
-                                (nil, readsHere ? "This folder isn't on this Mac. Tabs open on gordon; Git Status Panes need the folder here." : "This folder isn't on this Mac. Tabs open on gordon.")
-                            case (.missing, _): (nil, cantOpenHere)
-                            case (.present, _): (nil, nil)
-                            }
-                            let cell = Comment(rawValue: "\(root) \(opens) gate=\(gateOpen) git=\(gitStatus) views=\(viewsReadServers)")
-                            #expect(result.errors == (error.map { [.root: $0] } ?? [:]), cell)
-                            #expect(result.warnings == (warning.map { [.root: $0] } ?? [:]), cell)
-                        }
-                    }
-                }
-            }
+    /// The folder never blocks a save, only its absence does.
+    @Test func everyFolderOfTheSavingTable() {
+        let table: [(path: String, error: String?, warning: String?)] = [
+            ("apps/app", "The root folder must be an absolute path.", nil),
+            ("", "Choose the Project's root folder.", nil),
+            ("/projects/gone", nil, "This folder isn't on this Mac."),
+            (root, nil, nil),
+        ]
+        for row in table {
+            let result = validate(Project(name: "App", rootPath: row.path))
+            #expect(result.errors == (row.error.map { [.root: $0] } ?? [:]), "\(row)")
+            #expect(result.warnings == (row.warning.map { [.root: $0] } ?? [:]), "\(row)")
         }
     }
 
-    private func withoutAFolder(tab: String = ".", repository: String? = nil, opensOn: ProjectOpensOn = .thisMac) -> Project {
+    private func withoutAFolder(tab: String = ".", repository: String? = nil) -> Project {
         Project(name: "App", rootPath: "", layout: ProjectLayout(root: .split(direction: .horizontal, children: [
             .pane(.terminal(tabs: [ProjectTab(workingDirectory: tab)])), .pane(ProjectPane(kind: .gitStatus, repositoryPath: repository)),
-        ])), remote: ProjectRemote(serverKeyHash: "aa11", serverName: "gordon", rootPath: "~/app"), opensOn: opensOn)
+        ])))
     }
 
     @Test func withoutAFolderAnEscapingPathIsStillAnError() {
         let leaves = "This path leaves the Project's root folder."
-        #expect(validate(withoutAFolder(tab: "../x", repository: "/etc")).errors == [.tabDirectory(slot: 0, tab: 0): leaves, .repository(slot: 1): leaves])
-        #expect(validate(withoutAFolder(tab: "src", repository: "a/../repo")).errors.isEmpty)
+        let result = validate(withoutAFolder(tab: "../x", repository: "/etc"))
+        #expect(result.errors == [.root: "Choose the Project's root folder.", .tabDirectory(slot: 0, tab: 0): leaves, .repository(slot: 1): leaves])
+        #expect(validate(withoutAFolder(tab: "src", repository: "a/../repo")).errors.keys.map(\.cliPath) == ["path"])
     }
 
     @Test func withoutAFolderNothingIsLookedForOnDisk() {
-        for opensOn in [ProjectOpensOn.thisMac, .remote] {
-            var asked: [String] = []
-            _ = ProjectValidator.validate(
-                withoutAFolder(tab: "src", repository: "repo", opensOn: opensOn), others: [], presence: { asked.append($0); return .folder },
-                imageState: { _ in .none }, flags: FeatureFlags(sharedProjectImages: false), remoteGateOpen: true)
-            #expect(asked.isEmpty)
-        }
-    }
-
-    @Test func anUnknownCapturedFolderIsAnErrorOnlyWithoutARemote() {
-        #expect(validate(project(), rootNeedsChoosing: true).errors[.root]?.hasPrefix("Batty could not tell") == true)
-        #expect(validate(withoutAFolder(), rootNeedsChoosing: true).errors.isEmpty)
-    }
-
-    @Test func thePlaceholderRootIsAnErrorWithARemoteToo() {
-        var project = withoutAFolder()
-        project.rootPath = NSHomeDirectory()
-        for opensOn in [ProjectOpensOn.thisMac, .remote] {
-            project.opensOn = opensOn
-            #expect(validate(project, rootNeedsChoosing: true).errors[.root]?.hasPrefix("Batty could not tell") == true)
-        }
+        var asked: [String] = []
+        _ = ProjectValidator.validate(
+            withoutAFolder(tab: "src", repository: "repo"), others: [], presence: { asked.append($0); return .folder },
+            imageState: { _ in .none }, flags: FeatureFlags(sharedProjectImages: false))
+        #expect(asked.isEmpty)
     }
 
     @Test func rootNeedsChoosingIsAnError() {
@@ -239,55 +192,35 @@ struct ProjectValidatorTests {
     @Test func cliPathNamesEveryField() {
         let fields: [ProjectEditorField] = [
             .name, .root, .repository(slot: 1), .tabDirectory(slot: 0, tab: 2), .tabCommand(slot: 0, tab: 1),
-            .background, .tabBackground(slot: 2, tab: 0), .paneBackground(slot: 3), .theme, .remoteFolder, .opensOn,
+            .background, .tabBackground(slot: 2, tab: 0), .paneBackground(slot: 3), .theme,
         ]
         #expect(fields.map(\.cliPath) == [
             "name", "path", "layout.panes[1].repository", "layout.panes[0].tabs[2].cwd", "layout.panes[0].tabs[1].command",
-            "background", "layout.panes[2].tabs[0].background", "layout.panes[3].background", "theme", "remote-root", "opens-on",
+            "background", "layout.panes[2].tabs[0].background", "layout.panes[3].background", "theme",
         ])
-    }
-
-    private func remoteProject(folder: String) -> Project {
-        var made = project()
-        made.remote = ProjectRemote(serverKeyHash: "aa11", serverName: "gordon", rootPath: folder)
-        return made
-    }
-
-    @Test(arguments: ["Developer/app", "~user/app", "./app"])
-    func remoteFolderMustStartWithSlashOrTilde(folder: String) {
-        #expect(validate(remoteProject(folder: folder)).errors[.remoteFolder] == "The folder on gordon must start with / or ~.")
-    }
-
-    @Test(arguments: ["~", "~/Developer/app", "/srv/app", " ~/app "])
-    func remoteFolderTildeAndAbsoluteAreValid(folder: String) {
-        #expect(validate(remoteProject(folder: folder)).errors[.remoteFolder] == nil)
     }
 }
 
 @MainActor
 struct ProjectValidatorFolderAnswerTests {
-    private func project(opensOn: ProjectOpensOn = .thisMac) -> Project {
+    private func project() -> Project {
         var layout = ProjectLayout.preset(.horizontalSplit, kinds: [.terminal, .gitStatus])
         layout.root = layout.root.withPanes([
             .terminal(tabs: [ProjectTab(workingDirectory: "src")]), ProjectPane(kind: .gitStatus, repositoryPath: "repo"),
         ])
-        return Project(
-            name: "App", rootPath: "/projects/app", layout: layout,
-            remote: ProjectRemote(serverKeyHash: "aa11", serverName: "gordon", rootPath: "~/app"), opensOn: opensOn)
+        return Project(name: "App", rootPath: "/projects/app", layout: layout)
     }
 
     private func validate(_ project: Project, _ presence: (String) -> FolderPresence) -> ProjectEditorValidation {
         ProjectValidator.validate(
             project, others: [], presence: presence, imageState: { _ in .none },
-            flags: FeatureFlags(sharedProjectImages: false), remoteGateOpen: true)
+            flags: FeatureFlags(sharedProjectImages: false))
     }
 
-    @Test func noAnswerIsAWarningOnlyForAProjectThatOpensHere() {
+    @Test func noAnswerIsAWarning() {
         let here = validate(project()) { _ in .noAnswer }
         #expect(here.isValid)
         #expect(here.warnings == [.root: "This folder isn't answering. The Project can't open here until it does."])
-        let away = validate(project(opensOn: .remote)) { _ in .noAnswer }
-        #expect(away.isValid && away.warnings.isEmpty)
         // A Tab or Git Status folder that didn't answer says nothing either.
         let deeper = validate(project()) { $0 == "/projects/app" ? .folder : .noAnswer }
         #expect(deeper.warnings.isEmpty)
@@ -298,7 +231,7 @@ struct ProjectValidatorFolderAnswerTests {
         var asked: Set<String> = []
         _ = validate(project()) { asked.insert($0); return .folder }
         #expect(asked == ["/projects/app", "/projects/app/src", "/projects/app/repo"])
-        #expect(asked == Set(ProjectValidator.folders(of: project(), opensRemotely: false, viewsReadServers: false).values))
+        #expect(asked == Set(ProjectValidator.folders(of: project()).values))
         // An existing folder and a missing one give the same URL.
         var real = project()
         real.rootPath = NSTemporaryDirectory()

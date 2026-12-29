@@ -33,7 +33,7 @@ struct RemoteProjectViewsTests {
         flags: FeatureFlags = viewFlags
     ) throws -> SplitTree {
         try ProjectTreeBuilder.build(
-            project: f.project,
+            project: f.project.opening(on: f.remote),
             isSessionSelected: false,
             flags: flags,
             target: target ?? .remote(server: Self.gordonRef, root: RemoteProjectFixture.remoteRoot, localRoot: nil),
@@ -376,7 +376,7 @@ struct RemoteProjectViewsTests {
         let node = panes.reduce(SplitTreeNode.leaf(terminal)) { left, pane in
             .split(id: UUID(), direction: .horizontal, ratio: SplitRatio(0.5), left: left, right: .leaf(pane))
         }
-        return SessionProjectCapture.capture(session: SessionRuntime(title: "S", tree: SplitTree(root: node), colorIndex: 0), root: "/Users/test/proj", homeDirectory: "/Users/test", remote: remote, gitDirectory: git)
+        return SessionProjectCapture.capture(session: SessionRuntime(title: "S", tree: SplitTree(root: node), colorIndex: 0), root: "/Users/test/proj", homeDirectory: "/Users/test", sessionRemote: remote, gitDirectory: git)
     }
 
     private static let projectRemote = ProjectRemote(serverKeyHash: "aa11", serverName: "gordon.local", rootPath: "~/Developer/Batty")
@@ -432,7 +432,7 @@ struct RemoteProjectViewsTests {
         defer { f.tearDown() }
         let session = try f.open()
         defer { tearDownViews(session.tree) }
-        let captured = SessionProjectCapture.capture(session: session, root: f.project.rootPath, remote: f.project.remote)
+        let captured = SessionProjectCapture.capture(session: session, root: f.project.rootPath, sessionRemote: f.remote)
         #expect(captured.layout.root.panes.dropFirst().map { $0 } == [ProjectPane(kind: .gitStatus, repositoryPath: "repo"), ProjectPane(kind: .logs, logPredicate: "x")])
     }
 }

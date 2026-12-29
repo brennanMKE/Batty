@@ -152,7 +152,7 @@ struct ComposingKeyPressTests {
         case .openProject:
             let projects = names.map { Project(name: $0, rootPath: "/tmp", layout: .preset(.singlePane)) }
             return Shown(view: AnyView(ProjectPickerView(
-                projects: { projects }, openProjectIDs: { [] }, flags: FeatureFlags(sharedProjectImages: false), folders: LocalFolders(),
+                projects: { projects }, openProjectIDs: { [] }, flags: FeatureFlags(sharedProjectImages: false),
                 onAction: { action in log.entries.append(projects.first { action == .open($0.id, .focusExistingOrOpen) }?.name ?? "?") },
                 onSetShared: { _, _ in }, onCancel: { log.entries.append("closed") })), text: "alpha") { log.entries }
         case .commandPalette:

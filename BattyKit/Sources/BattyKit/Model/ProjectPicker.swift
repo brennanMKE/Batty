@@ -43,13 +43,6 @@ struct ProjectPickerCard: Identifiable, Equatable {
     let slots: [Slot]
     let lastOpenedAt: Date?
     let isShared: Bool
-    let rootIsMissing: Bool
-    /// The server's name when the Project opens there and Remote Terminals
-    /// is on; nil otherwise.
-    var opensOnServer: String? = nil
-    var serverIsPaired = false
-    /// Something else runs on that server, and it says that this one doesn't.
-    var isNotRunning = false
 
     var drawnColor: Color { ProjectAppearance.color(palette: color, customHex: customColorHex) }
     var systemName: String { ProjectAppearance.systemName(symbol: symbol, customName: customSymbolName) }
@@ -103,15 +96,6 @@ struct ProjectPickerModel: Equatable {
     private var openProjectIDs: Set<UUID>
     private let homeDirectory: String
     private let flags: FeatureFlags
-    /// Roots that answered that they aren't there. One that didn't answer isn't
-    /// in it, so its card shows its path as usual.
-    private var missingRoots: Set<String>
-    /// The Remote Terminals gate and the paired servers, read once when the
-    /// picker opens. Nil with the gate closed.
-    private let remoteServers: [RemoteServerRef]?
-    /// This Mac's own Belfry key hashes: a Project whose server is this Mac
-    /// opens here, so its card names no server.
-    private let localServerKeyHashes: Set<String>
     /// Open on Server's gate is open: ⌃Return opens on a server.
     let offersOnServer: Bool
     /// Presented by Open Project on Remote…: Return opens on a server.
@@ -122,9 +106,6 @@ struct ProjectPickerModel: Equatable {
         openProjectIDs: Set<UUID>,
         homeDirectory: String,
         flags: FeatureFlags = FeatureFlags(sharedProjectImages: false),
-        missingRoots: Set<String> = [],
-        remoteServers: [RemoteServerRef]? = nil,
-        localServerKeyHashes: Set<String> = [],
         offersOnServer: Bool = false,
         onServerMode: Bool = false,
         servers: [ProjectPickerServer] = []
@@ -132,14 +113,11 @@ struct ProjectPickerModel: Equatable {
         self.servers = offersOnServer && onServerMode ? [] : servers
         self.offersOnServer = offersOnServer
         self.onServerMode = offersOnServer && onServerMode
-        self.remoteServers = remoteServers
-        self.localServerKeyHashes = localServerKeyHashes
         let ranked = ProjectRecency.ranked(projects, openProjectIDs: openProjectIDs)
         self.projects = ranked
         self.openProjectIDs = openProjectIDs
         self.homeDirectory = homeDirectory
         self.flags = flags
-        self.missingRoots = missingRoots
         chosen = defaultSelection
     }
 
@@ -149,9 +127,7 @@ struct ProjectPickerModel: Equatable {
         switch chosen {
         case nil: return defaultSelection
         case .project(let id):
-            guard filtered.contains(where: { $0.id == id }) else { return defaultSelection }
-            // Its card can be in the section of its server now.
-            return home(of: id).map { .run($0) } ?? chosen
+            return filtered.contains { $0.id == id } ? chosen : defaultSelection
         case .run(let key):
             // One that is gone leaves nothing selected. With another choice
             // Return would open, and could start, what the user didn't pick.
@@ -164,7 +140,7 @@ struct ProjectPickerModel: Equatable {
     private var defaultSelection: ProjectPickerSelection? {
         let (project, run) = (scoredProjects.first, bestRun)
         if let project, project.score >= run?.score ?? 0 {
-            return home(of: project.project.id).map { .run($0) } ?? .project(project.project.id)
+            return .project(project.project.id)
         }
         return run.map { .run($0.run.id) }
     }
@@ -181,13 +157,8 @@ struct ProjectPickerModel: Equatable {
 
     /// What Return and ⌘E act on: nothing while the selection moved by itself,
     /// for example because its Project was deleted elsewhere, and that may not
-    /// be drawn yet. A card that is in the section of its server now is the
-    /// same Project.
-    private var seen: ProjectPickerSelection? {
-        guard let selection else { return nil }
-        if case .run(let key) = selection, chosen == .project(key.projectID) { return selection }
-        return chosen == selection ? selection : nil
-    }
+    /// be drawn yet.
+    private var seen: ProjectPickerSelection? { chosen == selection ? selection : nil }
 
     var isSettled: Bool { selection == nil || chosen == selection }
 
@@ -202,15 +173,6 @@ struct ProjectPickerModel: Equatable {
     }
 
     // MARK: - Running on a server
-
-    /// The server on which an Open of this Project would find it running, with
-    /// its key there. Its card is in that section, unless it is open.
-    private func home(of id: UUID) -> ProjectRunKey? {
-        guard !servers.isEmpty, !openProjectIDs.contains(id), let project = projects.first(where: { $0.id == id }), opensOnServer(project)?.paired == true,
-              let server = servers.first(where: { $0.pin == project.remote?.serverKeyHash }) else { return nil }
-        let key = ProjectRunKey(projectID: id, pin: server.pin)
-        return server.rows.contains { $0.id == key } ? key : nil
-    }
 
     /// By the names that are shown, so that no answer changes the order.
     private func runs(on server: ProjectPickerServer) -> [(run: ProjectPickerRun, score: Int)] {
@@ -248,7 +210,7 @@ struct ProjectPickerModel: Equatable {
         servers.compactMap { server in
             ProjectPickerRunSection(
                 server, runs: runs(on: server).map(\.run),
-                mayMissSome: !isFiltering && server.rows.isEmpty && (server.hadRuns || projects.contains { opensOnServer($0)?.paired == true && $0.remote?.serverKeyHash == server.pin }))
+                mayMissSome: !isFiltering && server.rows.isEmpty && (server.hadRuns || projects.contains { $0.hosts[server.pin] != nil }))
         }
     }
 
@@ -272,10 +234,9 @@ struct ProjectPickerModel: Equatable {
     /// Projects and open Sessions live. The selection stays on its Project by
     /// id; if that Project is gone or filtered out, the best match is selected,
     /// and nothing acts on it before `settled()`.
-    func refreshed(projects: [Project], openProjectIDs: Set<UUID>, syncError: String? = nil, unreadableFilePath: String? = nil, missingRoots: Set<String>? = nil, servers: [ProjectPickerServer] = []) -> ProjectPickerModel {
+    func refreshed(projects: [Project], openProjectIDs: Set<UUID>, syncError: String? = nil, unreadableFilePath: String? = nil, servers: [ProjectPickerServer] = []) -> ProjectPickerModel {
         var copy = self
         copy.servers = onServerMode ? [] : servers
-        if let missingRoots { copy.missingRoots = missingRoots }
         copy.syncError = syncError
         copy.unreadableFilePath = unreadableFilePath
         copy.projects = ProjectRecency.ranked(projects, openProjectIDs: openProjectIDs)
@@ -284,7 +245,7 @@ struct ProjectPickerModel: Equatable {
     }
 
     var cards: [ProjectPickerCard] {
-        filtered.filter { home(of: $0.id) == nil }.map(card(for:))
+        filtered.map(card(for:))
     }
 
     var isFiltering: Bool {
@@ -406,8 +367,6 @@ struct ProjectPickerModel: Equatable {
     mutating func select(_ id: UUID) {
         guard filtered.contains(where: { $0.id == id }) else { return }
         chosen = .project(id)
-        // Seen as a card, but it runs by now.
-        chosen = selection
     }
 
     /// A double click on a card or an Open now chip: that Project, or nothing
@@ -572,82 +531,7 @@ struct ProjectPickerModel: Equatable {
             isOpen: openProjectIDs.contains(project.id),
             slots: zip(frames, panes).map { ProjectPickerCard.Slot(frame: $0, kind: ProjectEditorViewModel.editorKind($1.kind, flags: flags)) },
             lastOpenedAt: project.lastOpenedAt,
-            isShared: project.isShared,
-            rootIsMissing: project.hasLocalFolder && missingRoots.contains(project.rootPath),
-            opensOnServer: opensOnServer(project)?.name,
-            serverIsPaired: opensOnServer(project)?.paired ?? false,
-            isNotRunning: isNotRunning(project)
+            isShared: project.isShared
         )
-    }
-
-    private func isNotRunning(_ project: Project) -> Bool {
-        guard !servers.isEmpty, !openProjectIDs.contains(project.id), opensOnServer(project)?.paired == true,
-              let server = servers.first(where: { $0.pin == project.remote?.serverKeyHash }) else { return false }
-        return server.status == .answered && !server.rows.isEmpty && !server.rows.contains { $0.id.projectID == project.id }
-    }
-
-    /// The roots of the Projects that open on this Mac.
-    var rootsOnThisMac: Set<String> {
-        Self.rootsOnThisMac(projects, remoteServers: remoteServers, localServerKeyHashes: localServerKeyHashes)
-    }
-
-    static func rootsOnThisMac(_ projects: [Project], remoteServers: [RemoteServerRef]?, localServerKeyHashes: Set<String>) -> Set<String> {
-        Set(projects.filter {
-            $0.hasLocalFolder && opensOnServer($0, remoteServers: remoteServers, localServerKeyHashes: localServerKeyHashes) == nil
-        }.map(\.rootPath))
-    }
-
-    private func opensOnServer(_ project: Project) -> (name: String, paired: Bool)? {
-        Self.opensOnServer(project, remoteServers: remoteServers, localServerKeyHashes: localServerKeyHashes)
-    }
-
-    private static func opensOnServer(_ project: Project, remoteServers: [RemoteServerRef]?, localServerKeyHashes: Set<String>) -> (name: String, paired: Bool)? {
-        guard let remoteServers, project.opensRemotely, let remote = project.remote,
-              !localServerKeyHashes.contains(remote.serverKeyHash) else { return nil }
-        if let paired = remoteServers.first(where: { $0.pin == remote.serverKeyHash }) { return (paired.name, true) }
-        return (remote.serverName, false)
-    }
-}
-
-/// Which roots are missing, for the picker's cards. Asks for each root on its
-/// own, so one that doesn't answer delays no other card, and for each once
-/// while the sheet is up.
-@MainActor
-@Observable
-final class ProjectPickerRoots {
-    private(set) var missing: Set<String> = []
-    @ObservationIgnored private var answered: Set<String> = []
-    @ObservationIgnored private let folders: LocalFolders
-
-    /// Starts from what is known about `roots`, without a look at any disk.
-    init(_ roots: Set<String>, folders: LocalFolders) {
-        self.folders = folders
-        missing = roots.filter { Self.isMissing(folders.keptPresence(of: $0)) }
-    }
-
-    /// Returns when every root has answered or its time is up. Cancelling it
-    /// leaves the unanswered ones to the next call.
-    func ask(for roots: Set<String>) async {
-        await withTaskGroup(of: Void.self) { group in
-            for root in roots.subtracting(answered) {
-                group.addTask { await self.ask(for: root) }
-            }
-        }
-    }
-
-    private func ask(for root: String) async {
-        let presence = await folders.presence(of: root)
-        guard !Task.isCancelled else { return }
-        answered.insert(root)
-        guard presence != .noAnswer else { return }
-        if Self.isMissing(presence) {
-            if !missing.contains(root) { missing.insert(root) }
-        } else if missing.contains(root) {
-            missing.remove(root)
-        }
-    }
-
-    private static func isMissing(_ presence: FolderPresence?) -> Bool {
-        presence == .missing || presence == .notAFolder
     }
 }

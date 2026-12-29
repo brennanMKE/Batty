@@ -137,9 +137,6 @@ public struct SessionDetailView: View {
                 projects: { store.projectStore.projects },
                 openProjectIDs: { store.openProjectIDs },
                 flags: store.featureFlags,
-                folders: store.localFolders,
-                remoteServers: store.remoteTerminalsEnabled ? store.remoteServerDirectory.servers : nil,
-                localServerKeyHashes: store.remoteServerDirectory.localServerKeyHashes,
                 offersOnServer: store.remoteMenuState().offersProjectOnServer,
                 onServerMode: windowRuntime.projectPickerOnServer,
                 onAction: { action in

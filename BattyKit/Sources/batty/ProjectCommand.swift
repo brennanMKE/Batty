@@ -67,7 +67,7 @@ struct ProjectListCommand: ParsableCommand {
         """
     )
 
-    @Flag(name: .long, help: "Emit JSON instead of a plain-text table. Root paths stay absolute; one is empty for a Project with no folder on this Mac.")
+    @Flag(name: .long, help: "Emit JSON instead of a plain-text table. Root paths stay absolute; one needn't be on this Mac.")
     var json = false
 
     @Option(name: .long, help: ArgumentHelp(RemoteTargetOption.help, visibility: ProjectWriteOptions.remoteOptionVisibility))
@@ -94,7 +94,7 @@ struct ProjectListCommand: ParsableCommand {
         return path
     }
 
-    /// The folder on this Mac, or for a Project that names none the server's.
+    /// An app before 1.6.11 can have a Project with a folder on a server only.
     static func folder(of entry: ProjectListEntry, home: String) -> String {
         if entry.rootPath.isEmpty, let remote = entry.remote { return "\(remote.server):\(remote.rootPath)" }
         return abbreviatingHome(entry.rootPath, home: home)
@@ -121,7 +121,7 @@ extension ProjectListCommand: RemoteTargetCommand {}
 extension ProjectListCommand: CapabilitiesDescribable {
     nonisolated static var capabilitiesInputSchema: CapabilitiesInputSchemaPayload {
         CapabilitiesInputSchemaPayload(properties: [
-            "json": CapabilitiesPropertyPayload(cliKind: .flag, names: ["--json"], type: "boolean", description: "Emit JSON instead of a plain-text table. Root paths stay absolute; one is empty for a Project with no folder on this Mac.", required: false, defaultValue: "false"),
+            "json": CapabilitiesPropertyPayload(cliKind: .flag, names: ["--json"], type: "boolean", description: "Emit JSON instead of a plain-text table. Root paths stay absolute; one needn't be on this Mac.", required: false, defaultValue: "false"),
         ])
     }
 
@@ -168,8 +168,8 @@ struct ProjectOpenCommand: ParsableCommand {
     /// Only where `FeatureFlags.projectRuns` is on: `--help` of the released
     /// `batty` must not describe it.
     nonisolated static let runningProjectsText = """
-        A Project that opens on a server with Belfry 0.4.0 or later can \
-        already run there. Then Batty shows what runs, runs no startup \
+        With --server, on a server with Belfry 0.4.0 or later, the Project \
+        can already run there. Then Batty shows what runs, runs no startup \
         command and asks about none; the reply says that it was already \
         running ("attached": true with --json), and --new focuses the \
         Project's open Session, since two would show the same terminals. If \
@@ -206,7 +206,7 @@ struct ProjectOpenCommand: ParsableCommand {
     @Option(name: .long, help: ArgumentHelp(RemoteTargetOption.help, visibility: ProjectWriteOptions.remoteOptionVisibility))
     var on: RemoteTargetOption?
 
-    nonisolated static let serverDescription = "Open on this paired server (short name) this time only; the Project isn't changed."
+    nonisolated static let serverDescription = "Open on this paired server (short name); without it, on this Mac."
 
     nonisolated func validate() throws {
         if name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {

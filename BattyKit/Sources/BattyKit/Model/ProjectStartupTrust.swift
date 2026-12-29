@@ -29,16 +29,16 @@ public enum ProjectStartupChoice: Sendable, Equatable {
 
 /// Where a Project's startup commands run, as far as their approval goes.
 public enum ProjectStartupPlace: Sendable, Equatable {
-    /// Where the Project says it opens: this Mac, or its server.
+    /// Where the user opens it: this Mac, or the host they chose.
     case asNamed
-    /// In this folder on this Mac, though the Project opens on a server.
+    /// In this folder on this Mac, though the user chose a host.
     case here(root: String)
 }
 
-/// An approval to remember. Neither kind ever counts for the other.
+/// An approval to remember, for one computer. None ever counts for another.
 public enum ProjectStartupApproval: Sendable, Equatable {
-    case asNamed(String)
-    case here(String)
+    case thisMac(String)
+    case host(pin: String, String)
 }
 
 public struct ProjectStartupOutcome: Sendable, Equatable {
@@ -58,14 +58,19 @@ public enum ProjectStartupTrust {
             return .skip
         }
         let isApproved = switch place {
-        case .asNamed: project.approvedCommandsHash == project.startupCommandsHash
-        case .here(let root): project.approvedHereHash == project.startupCommandsHash(here: root)
+        case .asNamed: approvedHash(of: project) == project.startupCommandsHash
+        case .here: false
         }
         return isApproved && !ignoringApproval ? .runWithoutPrompt : .prompt
     }
 
-    /// `canRemember` is false for an Open on Server and for a separate copy: a
-    /// one-off approval never replaces the one stored for the Project's usual target.
+    /// What the user approved on the computer `project` opens on.
+    private static func approvedHash(of project: Project) -> String? {
+        guard project.opensRemotely, let remote = project.remote else { return project.approvedCommandsHash }
+        return project.hosts[remote.serverKeyHash]?.approvedHash
+    }
+
+    /// `canRemember` is false for a separate copy, which always asks.
     public static func outcome(
         for choice: ProjectStartupChoice, project: Project, place: ProjectStartupPlace = .asNamed, canRemember: Bool = true
     ) -> ProjectStartupOutcome {
@@ -74,9 +79,14 @@ public enum ProjectStartupTrust {
             return ProjectStartupOutcome(runCommands: false, approval: nil)
         case .run(let remember):
             guard remember, canRemember else { return ProjectStartupOutcome(runCommands: true, approval: nil) }
-            let approval: ProjectStartupApproval = switch place {
-            case .asNamed: .asNamed(project.startupCommandsHash)
-            case .here(let root): .here(project.startupCommandsHash(here: root))
+            let approval: ProjectStartupApproval? = switch place {
+            case .asNamed:
+                if project.opensRemotely, let remote = project.remote {
+                    .host(pin: remote.serverKeyHash, project.startupCommandsHash)
+                } else {
+                    .thisMac(project.startupCommandsHash)
+                }
+            case .here: nil
             }
             return ProjectStartupOutcome(runCommands: true, approval: approval)
         }
@@ -160,8 +170,8 @@ extension Project {
         return Self.hexDigest(of: bytes)
     }
 
-    /// The approval of the same commands in `root` on this Mac, for a Project
-    /// that opens here in place of its server.
+    /// What Batty 1.6.10 and older stored for a Project of a server that
+    /// opened in `root` on this Mac instead.
     func startupCommandsHash(here root: String) -> String {
         var bytes = Data()
         for field in ["batty.startup.here.1", startupCommandsHash, root] { Self.append(field, to: &bytes) }

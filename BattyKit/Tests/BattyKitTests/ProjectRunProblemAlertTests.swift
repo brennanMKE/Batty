@@ -40,7 +40,7 @@ struct ProjectRunProblemAlertTests {
         var shown: [ProjectRunProblem] = [], edited: [UUID] = [], errors = 0
         var answers: [ProjectOpenPresenter.ProblemAnswer] = [.tryAgain, .editProject]
         ProjectOpenPresenter.open(
-            id: w.id, mode: .focusExistingOrOpen, in: w.store,
+            id: w.id, mode: .focusExistingOrOpen, onServer: w.remote, in: w.store,
             showProblem: { problem, answer in
                 shown.append(problem)
                 answer(answers.removeFirst())
@@ -71,7 +71,7 @@ struct ProjectRunProblemAlertTests {
         defer { w.tearDown() }
         var shown: [ProjectRunProblem] = []
         for _ in 0..<2 {
-            ProjectOpenPresenter.open(id: w.id, mode: .focusExistingOrOpen, in: w.store, showProblem: { problem, _ in shown.append(problem) }, showError: { _ in })
+            ProjectOpenPresenter.open(id: w.id, mode: .focusExistingOrOpen, onServer: w.remote, in: w.store, showProblem: { problem, _ in shown.append(problem) }, showError: { _ in })
             await w.finish(\.projectOpenTask)
             try w.close(try #require(w.sessions.first))
         }

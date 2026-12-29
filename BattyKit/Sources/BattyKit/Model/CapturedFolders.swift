@@ -3,7 +3,7 @@
 import Foundation
 
 /// Where the captured Session's Tabs and Git Status Panes really were, so that
-/// they can be measured again when the root or the Remote folder changes.
+/// they can be measured again when the root changes.
 /// Measuring always starts from the full folder, never from an earlier result.
 /// Not part of the Project, and never shown: the folders can be anywhere.
 struct CapturedFolders: Equatable {
@@ -32,8 +32,8 @@ struct CapturedFolders: Equatable {
     }
 
     private struct Server: Equatable {
-        /// Empty while it isn't known.
-        var folder: String
+        /// What a folder there is measured from: the first that contains it. Empty while none is known.
+        var folders: [String]
         var home: String?
     }
 
@@ -68,13 +68,13 @@ struct CapturedFolders: Equatable {
     }
 
     var isEmpty: Bool { folders.isEmpty }
-    var hasServerFolder: Bool { servers.values.contains { !$0.folder.isEmpty } }
+    var hasServerFolder: Bool { servers.values.contains { !$0.folders.isEmpty } }
 
     // MARK: - Capturing
 
-    /// The first folder given for a server counts.
-    mutating func addServer(_ pin: String, folder: String, home: String?) {
-        if servers[pin] == nil { servers[pin] = Server(folder: folder, home: home) }
+    /// The folders given first for a server count, best first.
+    mutating func addServer(_ pin: String, folders: [String], home: String?) {
+        if servers[pin] == nil { servers[pin] = Server(folders: folders, home: home) }
     }
 
     /// Records the folder and returns where it is, seen from the Project's.
@@ -136,7 +136,8 @@ struct CapturedFolders: Equatable {
             }
             return result
         case .server(let pin, _):
-            return servers[pin].flatMap { SessionProjectCapture.remoteRelativePath(of: path, in: $0.folder, home: $0.home) }.map(RelativeFolder.inside) ?? .outside
+            guard let server = servers[pin] else { return .outside }
+            return server.folders.lazy.compactMap { SessionProjectCapture.remoteRelativePath(of: path, in: $0, home: server.home) }.first.map(RelativeFolder.inside) ?? .outside
         }
     }
 
@@ -147,30 +148,29 @@ struct CapturedFolders: Equatable {
         let before: String
     }
 
-    /// Measures what is on this Mac from another root. `localRoots` nil keeps
+    /// Measures everything from another root, what is on a server from the
+    /// folder with that path there. `localRoots` nil keeps
     /// the ones there are, with `root` in the place of the old one.
     mutating func measure(fromRoot newRoot: String, localRoots newRoots: [String]? = nil) -> [Change] {
         var roots: [String] = []
         for folder in newRoots ?? localRoots.map({ $0 == root ? newRoot : $0 }) where !roots.contains(folder) { roots.append(folder) }
         if roots.isEmpty { roots = [newRoot] }
+        let isMoved = root != newRoot
+        let isNewHere = roots != localRoots
         root = newRoot
-        guard roots != localRoots else { return [] }
         localRoots = roots
-        return measureAgain { $0.place == .thisMac }
+        if isMoved {
+            let folder = RemoteFolderPrefill.folder(forLocalPath: newRoot)
+            for pin in servers.keys { servers[pin]?.folders = [folder] }
+        }
+        guard isMoved || isNewHere else { return [] }
+        return measureAgain { $0.place == .thisMac ? isNewHere : isMoved }
     }
 
     /// Measures what waited for the disk again, with what it said.
     mutating func measure(with answers: FolderLinks) -> [Change] {
         links.merge(answers)
         return measureAgain { $0.state == .notAsked }
-    }
-
-    /// Measures what is on the server with this pin from another folder there.
-    /// What is on any other server keeps the folder it was measured from.
-    mutating func measure(fromFolder folder: String, onServer pin: String) -> [Change] {
-        guard servers[pin]?.folder != folder else { return [] }
-        servers[pin] = Server(folder: folder, home: servers[pin]?.home)
-        return measureAgain { if case .server(pin, _) = $0.place { true } else { false } }
     }
 
     private mutating func measureAgain(where isMeasured: (Folder) -> Bool) -> [Change] {

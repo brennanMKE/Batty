@@ -6,7 +6,7 @@ import XCTest
 /// and without the Project Editor, and the Sidebar shows the Project's name.
 nonisolated final class RemoteRequestProjectTests: RemoteRequestUITestCase {
     private static let project: [String: any Sendable] = [
-        "from-session": true, "name": "Remote Site", "color": "teal", "remote": server, "remote-root": "/srv/uitest", "opens-on": "remote",
+        "from-session": true, "name": "Remote Site", "color": "teal", "remote-root": "/srv/uitest",
     ]
 
     @MainActor
@@ -20,11 +20,12 @@ nonisolated final class RemoteRequestProjectTests: RemoteRequestUITestCase {
         XCTAssertEqual(result["created"] as? Bool, true, "\(result)")
         XCTAssertEqual(result["name"] as? String, "Remote Site", "\(result)")
         XCTAssertEqual(result["color"] as? String, "teal", "\(result)")
-        XCTAssertEqual(result["remote"] as? String, Self.server, "\(result)")
 
         let stored = try XCTUnwrap(ProjectFixture.read(storeFile)?.first)
         XCTAssertEqual(ProjectFixture.names(in: storeFile), ["Remote Site"])
-        XCTAssertEqual((stored["remote"] as? [String: Any])?["rootPath"] as? String, "/srv/uitest", "\(stored)")
+        XCTAssertEqual(stored["rootPath"] as? String, "/srv/uitest", "\(stored)")
+        XCTAssertNil(stored["remote"], "\(stored)")
+        XCTAssertEqual((stored["hosts"] as? [String: Any])?.count, 1, "\(stored)")
         XCTAssertTrue(BattyUITestHarness.sessionRow(named: "Remote Site", in: app).waitForExistence(timeout: 10), "the Sidebar doesn't show the Project's name")
         XCTAssertFalse(editorWindow(in: app).exists, "a save opened the Project Editor")
         keepScreenshot("project")

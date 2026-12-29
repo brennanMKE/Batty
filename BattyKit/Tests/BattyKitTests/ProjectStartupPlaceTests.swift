@@ -43,7 +43,7 @@ private func stored(_ f: RemoteProjectFixture) throws -> Project {
 @MainActor
 private func approveOnTheServer(_ f: RemoteProjectFixture) throws {
     var project = try stored(f)
-    project.approvedCommandsHash = project.startupCommandsHash
+    project.hosts["aa11"] = ProjectHostUse(approvedHash: project.opening(on: f.remote).startupCommandsHash)
     try f.store.projectStore.upsert(project)
 }
 
@@ -65,7 +65,7 @@ struct ProjectStartupPlaceTests {
         let f = try RemoteProjectFixture(optIn: false, localRootExists: true, startupCommand: "make")
         defer { f.tearDown() }
         try approveOnTheServer(f)
-        f.store.requestOpenProject(id: f.project.id)
+        f.store.requestOpenProject(id: f.project.id, onServer: f.remote)
         await settle(f.store)
         #expect(sheets(f).map { $0.rows.map(\.folder) } == [[folderHere(f)]])
         #expect(openSessions(f).isEmpty)
@@ -75,7 +75,7 @@ struct ProjectStartupPlaceTests {
         let f = try RemoteProjectFixture(localRootExists: true, startupCommand: "make", remoteRootIsTheLocalRoot: true, servers: [])
         defer { f.tearDown() }
         try approveOnTheServer(f)
-        f.store.requestOpenProject(id: f.project.id)
+        f.store.requestOpenProject(id: f.project.id, onServer: f.remote)
         await settle(f.store)
         #expect(sheets(f).map { $0.rows.map(\.folder) } == [[folderHere(f)]])
         #expect(openSessions(f).isEmpty)
@@ -85,7 +85,7 @@ struct ProjectStartupPlaceTests {
         let f = try RemoteProjectFixture(flag: false, localRootExists: true, startupCommand: "make")
         defer { f.tearDown() }
         try approveOnTheServer(f)
-        f.store.requestOpenProject(id: f.project.id)
+        f.store.requestOpenProject(id: f.project.id, onServer: f.remote)
         await settle(f.store)
         #expect(sheets(f).map { $0.rows.map(\.folder) } == [[folderHere(f)]])
         #expect(openSessions(f).isEmpty)
@@ -97,7 +97,7 @@ struct ProjectStartupPlaceTests {
         let clock = TestClock()
         f.store.remoteListWaitClock = clock
         try approveOnTheServer(f)
-        f.store.requestOpenProject(id: f.project.id)
+        f.store.requestOpenProject(id: f.project.id, onServer: f.remote)
         #expect(await clock.waitForSleepers(1))
         #expect(sheets(f).isEmpty, "approved for the server, where it opens as far as is known")
         f.directory.replace(with: [])
@@ -109,24 +109,24 @@ struct ProjectStartupPlaceTests {
     @Test func dontAskAgainHereLeavesTheServersApprovalAlone() async throws {
         let f = try RemoteProjectFixture(optIn: false, localRootExists: true, startupCommand: "make")
         defer { f.tearDown() }
-        f.store.requestOpenProject(id: f.project.id)
+        f.store.requestOpenProject(id: f.project.id, onServer: f.remote)
         await settle(f.store)
         f.store.resolveStartupTrust(requestID: try #require(sheets(f).first).id, choice: .run(rememberApproval: true))
         await settle(f.store)
         #expect(openSessions(f).count == 1)
-        #expect(try stored(f).approvedCommandsHash == nil)
+        #expect(try stored(f).hosts["aa11"]?.approvedHash == nil)
     }
 
     @Test func anApprovalHereDoesNotCountOnTheServer() async throws {
         let f = try RemoteProjectFixture(optIn: false, localRootExists: true, startupCommand: "make")
         defer { f.tearDown() }
-        f.store.requestOpenProject(id: f.project.id)
+        f.store.requestOpenProject(id: f.project.id, onServer: f.remote)
         await settle(f.store)
         f.store.resolveStartupTrust(requestID: try #require(sheets(f).first).id, choice: .run(rememberApproval: true))
         await settle(f.store)
         #expect(openSessions(f).count == 1)
         f.defaults.set(true, forKey: SettingsPreference.remoteTerminalsEnabledKey)
-        f.store.requestOpenProject(id: f.project.id, mode: .openNew)
+        f.store.requestOpenProject(id: f.project.id, mode: .openNew, onServer: f.remote)
         await settle(f.store)
         #expect(sheets(f).map { $0.rows.map(\.folder) } == [["gordon:\(RemoteProjectFixture.remoteRoot)"]])
         #expect(openSessions(f).count == 1)
@@ -137,7 +137,7 @@ struct ProjectStartupPlaceTests {
         defer { f.tearDown() }
         let clock = TestClock()
         f.store.remoteListWaitClock = clock
-        f.store.requestOpenProject(id: f.project.id)
+        f.store.requestOpenProject(id: f.project.id, onServer: f.remote)
         try #require(sheets(f).isEmpty)
         #expect(await clock.waitForSleepers(1))
         #expect(sheets(f).isEmpty)
@@ -150,16 +150,15 @@ struct ProjectStartupPlaceTests {
         let f = try RemoteProjectFixture(optIn: false, startupCommand: "make")
         defer { f.tearDown() }
         var results: [OpenResult] = []
-        f.store.requestOpenProject(id: f.project.id, completion: { results.append($0) })
+        f.store.requestOpenProject(id: f.project.id, onServer: f.remote, completion: { results.append($0) })
         await settle(f.store)
         #expect(sheets(f).isEmpty)
         #expect(throws: ProjectOpenError.remoteOff("gordon.local")) { _ = try #require(results.first).get() }
         #expect(results.count == 1)
     }
 
-    /// The new terminal runs on the Tab's server, which the Project no longer
-    /// names; the approval is for the one it names now.
-    @Test func startMyOwnOnAnotherServerThanTheProjectsRunsNothing() async throws {
+    /// The new terminal runs on the Tab's server; the approval is for another one.
+    @Test func startMyOwnOnAnotherServerThanTheApprovedRunsNothing() async throws {
         let f = try RemoteProjectFixture(startupCommand: "make")
         defer { f.tearDown() }
         let channel = FakeRemoteChannel()
@@ -189,8 +188,8 @@ struct ProjectStartupPlaceTests {
         await awaitTerminalStatePublish { tab.remote?.observedSlot != nil }
 
         var moved = try stored(f)
-        moved.remote = ProjectRemote(serverKeyHash: "bb22", serverName: "rimu", rootPath: RemoteProjectFixture.remoteRoot)
-        moved.approvedCommandsHash = moved.startupCommandsHash
+        let rimu = ProjectRemote(serverKeyHash: "bb22", serverName: "rimu", rootPath: RemoteProjectFixture.remoteRoot)
+        moved.hosts["bb22"] = ProjectHostUse(approvedHash: moved.opening(on: rimu).startupCommandsHash)
         try f.store.projectStore.upsert(moved)
 
         let result = await withCheckedContinuation { continuation in
@@ -207,15 +206,13 @@ struct ProjectStartupPlaceTests {
 /// suite above, these build and fail on the code before the change.
 @MainActor
 struct ProjectOpenLimitTests {
-    enum Change: CaseIterable { case commands, place }
-
     private static let limit = ProjectOpenRequest.confirmationBoundSeconds
 
     /// Sends `batty project open Batty` and returns the reply once it comes.
-    private func openFromTheCLI(_ f: RemoteProjectFixture, clock: TestClock) -> Task<XPCResponse, Error> {
+    private func openFromTheCLI(_ f: RemoteProjectFixture, clock: TestClock, server: String? = "gordon") -> Task<XPCResponse, Error> {
         let service = AppXPCService(store: { f.store }, clock: clock)
         return Task { @MainActor in
-            let payload = try JSONEncoder().encode(ProjectOpenRequest(name: "Batty", openNew: false))
+            let payload = try JSONEncoder().encode(ProjectOpenRequest(name: "Batty", openNew: false, server: server))
             let request = try JSONEncoder().encode(XPCRequest(verb: XPCVerb.projectOpen, payload: payload))
             let trace = XPCRequestTrace()
             let data: Data? = await withCheckedContinuation { (continuation: CheckedContinuation<Data?, Never>) in
@@ -236,22 +233,15 @@ struct ProjectOpenLimitTests {
         try JSONDecoder().decode(ProjectOpenReply.self, from: try #require(response.payload)).status
     }
 
-    @Test(arguments: Change.allCases)
-    func aSecondSheetIsWithdrawnAtTheSameLimit(change: Change) async throws {
-        let held = HeldFolders()
-        let f = try RemoteProjectFixture(
-            startupCommand: "make", remoteRootIsTheLocalRoot: true, servers: change == .place ? [] : [RemoteProjectFixture.gordon],
-            localFolders: held.folders)
+    @Test func aSecondSheetIsWithdrawnAtTheSameLimit() async throws {
+        let f = try RemoteProjectFixture(startupCommand: "make")
         defer { f.tearDown() }
         let clock = TestClock()
         let reply = openFromTheCLI(f, clock: clock)
         #expect(await clock.waitForSleepers(1))
         await settle(f.store)
         let first = try #require(sheets(f).first)
-        switch change {
-        case .commands: try changeCommand(f, to: "make install")
-        case .place: held.disk.makeEveryFolderExist()
-        }
+        try changeCommand(f, to: "make install")
         f.store.resolveStartupTrust(requestID: first.id, choice: .run(rememberApproval: false))
         await settle(f.store)
         let second = try #require(sheets(f).first)
@@ -263,20 +253,24 @@ struct ProjectOpenLimitTests {
         f.store.resolveStartupTrust(requestID: second.id, choice: .run(rememberApproval: true))
         await settle(f.store)
         #expect(openSessions(f).isEmpty)
-        #expect(try stored(f).approvedCommandsHash == nil)
+        #expect(try stored(f).approvedCommandsHash == nil && stored(f).hosts["aa11"]?.approvedHash == nil)
     }
 
     @Test func aSheetAfterAnOpenWithoutAQuestionHasTheLimitToo() async throws {
-        let f = try RemoteProjectFixture(localRootExists: true, startupCommand: "make", remoteRootIsTheLocalRoot: true, servers: nil)
+        let held = HeldFolders()
+        defer { held.disk.releaseAll() }
+        let f = try RemoteProjectFixture(localRootExists: true, startupCommand: "make", localFolders: held.folders)
         defer { f.tearDown() }
-        let listClock = TestClock(), clock = TestClock()
-        f.store.remoteListWaitClock = listClock
-        try approveOnTheServer(f)
-        let reply = openFromTheCLI(f, clock: clock)
-        #expect(await listClock.waitForSleepers(1))
+        let clock = TestClock()
+        var project = try stored(f)
+        project.approvedCommandsHash = project.startupCommandsHash
+        try f.store.projectStore.upsert(project)
+        held.disk.hold(f.localRoot.path)
+        let reply = openFromTheCLI(f, clock: clock, server: nil)
+        #expect(await held.disk.started.next() != nil)
         #expect(sheets(f).isEmpty)
         try changeCommand(f, to: "make install")
-        f.directory.replace(with: [RemoteProjectFixture.gordon])
+        held.disk.releaseAll()
         await settle(f.store)
         let sheet = try #require(sheets(f).first)
         guard clock.pendingCount == 1 else {

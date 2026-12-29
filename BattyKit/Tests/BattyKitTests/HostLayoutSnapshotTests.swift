@@ -523,7 +523,7 @@ extension HostLayoutSnapshotTests {
         let session = windows[0].sessions[0]
         let project = Project(
             name: "Site", rootPath: "/tmp", color: .orange, layout: ProjectLayout(root: .pane(.terminal(tabs: [ProjectTab(title: "build", startupCommand: Self.command)]))),
-            approvedCommandsHash: "approved", approvedHereHash: "approved here", lastOpenedAt: Date(timeIntervalSince1970: 1_700_000_000), notificationsMuted: true)
+            approvedCommandsHash: "approved", hosts: ["aa11": ProjectHostUse(approvedHash: "approved there")], lastOpenedAt: Date(timeIntervalSince1970: 1_700_000_000), notificationsMuted: true)
         session.linkProject(id: project.id, symbol: nil, symbolName: nil)
         session.setProjectBase(project)
         return (windows, session)

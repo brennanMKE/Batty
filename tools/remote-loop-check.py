@@ -771,8 +771,7 @@ def project_save(s):
     folder = str(ids.get("folder")).removeprefix("/private")
 
     def place(project):
-        remote = project.get("remote") or {}
-        return [project.get("opensOn"), str(remote.get("rootPath")).removeprefix("/private"), project.get("rootPath")]
+        return [project.get("opensOn"), project.get("remote"), str(project.get("rootPath")).removeprefix("/private")]
     # The Tab of this Mac is left out, and nothing is told of it but the count.
     mixed = inside(s, "mixed")
     s.check("mixed-says", [mixed.get(key) for key in ("created", "changed", "name")], [True, True, ids.get("mixed")], needed=True)
@@ -783,7 +782,7 @@ def project_save(s):
     old = [one.get("id") for one in projects_in("projects-before")]
     first = [p for p in projects_in("projects-mixed") if p.get("id") not in old]
     s.check("one-mixed-project", [p.get("name") for p in first], [ids.get("mixed")], needed=True)
-    s.check("mixed-opens-on-the-server", place(first[0]), ["remote", folder, ""])
+    s.check("mixed-folder", place(first[0]), [None, None, folder])
     s.check("mixed-has-one-tab", [first[0].get("paneCount"), (first[0].get("look") or {}).get("tabCount")], [1, 1])
     s.check("mixed-is-not-open", first[0].get("isOpen"), False)
     s.check("session-unchanged", [inside_session(s.reply("mixed-list"), session), tab_ids(s.reply("mixed-list"))], [inside_session(before, session), tab_ids(before)])
@@ -793,7 +792,8 @@ def project_save(s):
     known = projects_in("projects-mixed")
     new = [p for p in projects_in("projects-created") if p.get("id") not in [one.get("id") for one in known]]
     s.check("one-new-project", [p.get("name") for p in new], [name], needed=True)
-    s.check("opens-on-the-server", place(new[0]), ["remote", folder, ""])
+    s.check("folder", place(new[0]), [None, None, folder])
+    s.check("known-on-the-server", sorted(p.get("name") for p in rows(inside(s, "known").get("projects")) if p.get("name") in (name, ids.get("mixed"))), sorted([name, ids.get("mixed")]))
     s.check("not-shared", new[0].get("shared") or False, False)
     refused("taken", "failed", "a Project with that name exists; nothing was saved")
     edited = inside(s, "edited")
@@ -805,7 +805,7 @@ def project_save(s):
     s.check("still-one-project", [p.get("id") for p in after if p.get("id") not in [one.get("id") for one in known]], [new[0].get("id")])
     s.check("other-projects", [p for p in after if p.get("id") != new[0].get("id")], known)
     s.check("saved-look", next(((p.get("look") or {}).get("color") for p in after if p.get("id") == new[0].get("id")), MISSING), "teal")
-    s.check("server-saw", [outcome(r) for r in rows(requests_on_server(s, "server").get("requests"))], [["answered", "done", None]] * 6)
+    s.check("server-saw", [outcome(r) for r in rows(requests_on_server(s, "server").get("requests"))], [["answered", "done", None]] * 7)
     end = s.reply("after")
     s.check("session-has-its-name", [one.get("name") for one in inside_session(end, session)], [name])
     s.check("other-sessions", session_states(end, session), session_states(before, session))
@@ -1528,8 +1528,8 @@ def project_open(s):
     found = rows(inside(s, "listed").get("projects"))
     s.check("listed", [[one.get("name"), str(one.get("folder")).removeprefix("/private"), one.get("isOpen"), one.get("opens")] for one in found if ids.get("project") == one.get("name")],
             [[ids.get("project"), str(ids.get("folder")).removeprefix("/private"), False, True]])
-    # The user's Batty Beta has Projects of its own, but none on a server of the run. The run's earlier
-    # scenarios saved some that open there.
+    # The user's Batty Beta has Projects of its own, but none was opened on a server of the run. The run's
+    # earlier scenarios opened some there.
     s.check("only-this-servers", [one.get("name") for one in found if one.get("name") == ids.get("private") or not str(one.get("name")).startswith("Remote Loop ")], [])
 
     def told(answer):
@@ -1558,7 +1558,11 @@ def project_open(s):
         front = now
     run = p.run("server")
     s.check("server-runs", [run.get("state"), [slot.get("state") for slot in rows(run.get("slots"))]], ["running", ["running"] * 3])
-    s.check("server-terminals", [len(p.on_server("server")), p.on_server("server") == p.members("server")], [3, True])
+    # The server still lists the ended terminals of the first Open.
+    p.opened("known", attached=False)
+    s.reply("known-closed")
+    made = sorted(set(p.on_server("server")) - set(p.on_server("known")))
+    s.check("server-terminals", [len(made), made == p.members("server")], [3, True])
     p.same_run("server", "server-again")
     app = str(ids.get("app"))
     s.check("came-forward", app in s.text("front-after.txt") and app not in s.text("front-before.txt"), False)

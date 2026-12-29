@@ -91,7 +91,7 @@ struct ICloudKeyValueProjectSyncBackendTests {
         encoder.dateEncodingStrategy = ProjectsFile.encoder.dateEncodingStrategy
         #expect(data == (try encoder.encode(r)))
         #expect(text.contains("2023-11-14T22:13:20.250Z"))
-        #expect(try ProjectsFile.decoder.decode(ProjectSyncRecord.self, from: data) == r)
+        #expect(try ProjectsFile.decoder().decode(ProjectSyncRecord.self, from: data) == r)
         #expect(f.store.writes == ["project.\(r.id.uuidString)"])
     }
 

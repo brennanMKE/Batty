@@ -174,7 +174,7 @@ struct ProjectEditorFollowsStoreTests {
     @Test func openingTheProjectDoesNotMarkTheDraftEdited() throws {
         let w = try World()
         try w.projects.recordOpen(id: w.project.id, at: Date(timeIntervalSince1970: 1_000))
-        try w.projects.recordApproval(id: w.project.id, .asNamed("approved"))
+        try w.projects.recordApproval(id: w.project.id, .thisMac("approved"))
         #expect(!w.model.isDirty)
         w.model.setName("Mine")
         try w.projects.recordOpen(id: w.project.id, at: Date(timeIntervalSince1970: 2_000))
@@ -182,14 +182,14 @@ struct ProjectEditorFollowsStoreTests {
         #expect(try #require(w.model.save()).approvedCommandsHash == "approved")
     }
 
-    @Test(arguments: [ProjectStartupApproval.asNamed("one"), .here("two")])
+    @Test(arguments: [ProjectStartupApproval.thisMac("one"), .host(pin: "aa11", "two")])
     func anApprovalIsNoChangeFromElsewhere(_ approval: ProjectStartupApproval) throws {
         let w = try World()
         w.model.setName("Mine")
         try w.projects.recordApproval(id: w.project.id, approval)
         #expect(w.model.notice == nil)
         let saved = try #require(w.model.save())
-        #expect([saved.approvedCommandsHash, saved.approvedHereHash].compactMap { $0 }.count == 1, "it is kept")
+        #expect([saved.approvedCommandsHash, saved.hosts["aa11"]?.approvedHash].compactMap { $0 }.count == 1, "it is kept")
     }
 
     @Test func anArrivingImageDoesNotMarkTheDraftEdited() throws {

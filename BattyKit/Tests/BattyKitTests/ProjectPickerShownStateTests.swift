@@ -17,12 +17,12 @@ struct ProjectPickerShownStateTests {
     }
 
     private func show(
-        _ projects: [Project], open: Set<UUID> = [], folders: LocalFolders = .allPresent(), syncError: String? = nil,
+        _ projects: [Project], open: Set<UUID> = [], syncError: String? = nil,
         _ read: (HeaderSnapshot) async throws -> Void
     ) async rethrows {
         let snapshot = HeaderSnapshot(ProjectPickerView(
             projects: { projects }, openProjectIDs: { open }, homeDirectory: "/Users/test", flags: FeatureFlags(sharedProjectImages: false),
-            folders: folders, onAction: { _ in }, onSetShared: { _, _ in }, syncError: { syncError }, onCancel: {}), size: Self.size)
+            onAction: { _ in }, onSetShared: { _, _ in }, syncError: { syncError }, onCancel: {}), size: Self.size)
         defer { snapshot.probe.tearDown() }
         await snapshot.probe.settleConverged()
         try await read(snapshot)
@@ -94,18 +94,12 @@ struct ProjectPickerShownStateTests {
         }
     }
 
-    @Test func everyCardHasTheSharedCheckboxAndOnlyAMissingFolderIsNamed() async throws {
-        let held = HeldFolders()
-        held.disk.addFolder("/here")
+    @Test func everyCardHasTheSharedCheckbox() async throws {
         let projects = [
             project(26, opened: 400, root: "/here"), project(27, opened: 300, root: "/here", shared: true),
             project(28, opened: 200, root: "/gone"), project(29, opened: 100, root: "/here"),
         ]
-        try await show(projects, folders: held.folders) { snapshot in
-            let missing = "Folder not found"
-            await snapshot.probe.pump { !texts(missing, in: snapshot).isEmpty }
-            let caption = try #require(texts(missing, in: snapshot).first), name = try #require(texts(28, in: snapshot).first)
-            #expect(texts(missing, in: snapshot).count == 1 && abs(caption.midX - name.midX) < 100 && caption.minY > name.minY, "\(caption) \(name)")
+        await show(projects) { snapshot in
             // Each checkbox lies over the hidden one that keeps its place.
             let boxes = Dictionary(grouping: texts("Shared", in: snapshot).filter { $0.minX > 20 }, by: { [$0.minX, $0.minY] })
             #expect(boxes.count == 4 && boxes.values.allSatisfy { $0.count == 2 }, "\(boxes)")

@@ -196,6 +196,7 @@ extension AppStateStore {
             sessionTitle: session.title,
             projectID: session.projectID,
             sessionID: session.id,
+            hostPin: session.remoteHome?.server.pin,
             playSound: SettingsPreference.resolvedBellSound(defaults: preferences)
         ))
     }
@@ -267,6 +268,12 @@ extension AppStateStore {
         return .activateOnly
     }
 
+    /// Where the closed Session of a notification was, so that its Project
+    /// opens there again. Nil for this Mac.
+    func hostOfReminder(_ payload: NotificationTapPayload) -> RemoteServerRef? {
+        payload.hostPin.map { pin in remoteServerDirectory.servers.first { $0.pin == pin } ?? RemoteServerRef(pin: pin, savedName: nil) }
+    }
+
     /// For a banner scheduled by a Batty that didn't put the Session's id in
     /// it: the Session of the pending or fired Reminder with this id.
     private func sessionID(ofReminder id: UUID) -> UUID? {
@@ -294,7 +301,8 @@ extension AppStateStore {
             window.noteUserSelection()
             activateWindow(window)
         case .openProject(let id):
-            ProjectOpenPresenter.open(id: id, mode: .focusExistingOrOpen, in: self)
+            guard let project = projectStore.project(id: id) else { return }
+            ProjectOpenPresenter.open(id: id, mode: .focusExistingOrOpen, onServer: hostOfReminder(payload).map { ProjectServerChoice.remote(for: project, on: $0) }, in: self)
         case .activateOnly:
             if let reminderID = payload.reminderID {
                 let why = payload.projectID == nil ? "no project" : "project gone"
@@ -415,7 +423,8 @@ extension AppStateStore {
             dueAt: dueAt,
             firedAt: reminderScheduler.now,
             seen: false,
-            requestedBy: reminder.requestedBy
+            requestedBy: reminder.requestedBy,
+            hostPin: session.remoteHome?.server.pin
         )
         firedReminders.record(fired)
         return fired

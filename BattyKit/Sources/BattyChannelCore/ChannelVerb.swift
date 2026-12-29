@@ -217,7 +217,8 @@ public nonisolated enum ChannelVerb: String, CaseIterable, Sendable {
     }
 
     /// Named as the options of `batty project create`. None names anything on the Mac that answers:
-    /// `remote` can only be the asking server, and `remote-root` is a folder there.
+    /// `remote-root` is a folder on the asking server. `remote`, which can only be that server, and
+    /// `opens-on` save nothing.
     /// `refusesBlank`: for the fields where creating takes a blank one as absent.
     private static func projectFields(refusesBlank: Bool) -> [ChannelField] {
         [

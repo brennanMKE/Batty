@@ -271,13 +271,12 @@ struct RemoteProgramRequestTests {
         expectHidden(["HIDDEN", view.tabs[0].id.uuidString], in: try bytes(.list, store, tab))
     }
 
-    /// A Project that opens on `server`, or on this Mac.
+    /// A Project that was opened on `server`, or only on this Mac.
     private func project(in store: AppStateStore, linkedTo session: SessionRuntime, on server: RemoteServerRef? = Self.server) throws -> Project {
         var project = Project(name: "Family Help Desk", rootPath: "/Users/me/HIDDEN-ROOT", color: .teal,
                               layout: ProjectLayout(root: .pane(.terminal(tabs: [ProjectTab()]))))
         project.symbol = .hammer
-        project.remote = server.map { ProjectRemote(serverKeyHash: $0.pin, serverName: $0.name, rootPath: "~/HIDDEN-REMOTE-ROOT") }
-        project.opensOn = server == nil ? .thisMac : .remote
+        if let server { project.hosts[server.pin] = ProjectHostUse() }
         try store.projectStore.upsert(project)
         store.windows[0].applyProjectIdentity(project, to: session)
         return project
@@ -337,17 +336,6 @@ struct RemoteProgramRequestTests {
         #expect(try listed(store, theirs).name == "Family Help Desk")
     }
 
-    /// The server is saved, but the Project is set to open on this Mac.
-    @Test func aProjectThatOnlyRemembersTheServerIsWithheld() throws {
-        let tab = remoteTab()
-        let mine = session([PaneRuntime(tabs: [localTab(), tab])])
-        let store = makeStore([mine])
-        var project = try project(in: store, linkedTo: mine)
-        project.opensOn = .thisMac
-        try store.projectStore.upsert(project)
-        try expectWithheld(store, tab)
-    }
-
     @Test func aOneOffServerIsNamed() throws {
         let tab = remoteTab()
         let mine = session([PaneRuntime(tabs: [tab])])
@@ -391,8 +379,7 @@ struct RemoteProgramRequestTests {
 
         // The Project's own server knows the name.
         let server = ProgramChangeFixture.server
-        project.remote = ProjectRemote(serverKeyHash: server.pin, serverName: server.name, rootPath: "~")
-        project.opensOn = .remote
+        project.hosts[server.pin] = ProjectHostUse()
         try store.projectStore.upsert(project)
         #expect(try fixture.answer(.sessionRename, ["name": .string("Another")], from: tab, to: store)
             .result(as: ChannelSessionEdit.self)?.changed == false)

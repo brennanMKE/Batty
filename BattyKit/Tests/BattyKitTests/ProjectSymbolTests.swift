@@ -59,7 +59,7 @@ struct ProjectSymbolCodingTests {
     private func decodeProject(symbolJSON: String?) throws -> Project {
         let symbolField = symbolJSON.map { #","symbol":\#($0)"# } ?? ""
         let json = #"{"id":"\#(UUID().uuidString)","name":"P","rootPath":"/tmp/p","color":2\#(symbolField),"layout":\#(layoutJSON)}"#
-        return try ProjectsFile.decoder.decode(Project.self, from: Data(json.utf8))
+        return try ProjectsFile.decoder().decode(Project.self, from: Data(json.utf8))
     }
 
     private var layoutJSON: String {
@@ -70,7 +70,7 @@ struct ProjectSymbolCodingTests {
     @Test func aNonDefaultSymbolRoundTrips() throws {
         let project = Project(name: "Board", rootPath: "/tmp/board", color: .teal, symbol: .chip)
         let data = try ProjectsFile.encoder.encode(project)
-        let decoded = try ProjectsFile.decoder.decode(Project.self, from: data)
+        let decoded = try ProjectsFile.decoder().decode(Project.self, from: data)
         #expect(decoded == project)
         #expect(decoded.symbol == .chip)
         let object = try JSONSerialization.jsonObject(with: data) as? [String: Any]

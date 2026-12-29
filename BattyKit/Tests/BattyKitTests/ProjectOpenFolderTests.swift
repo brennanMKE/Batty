@@ -147,7 +147,7 @@ final class ProjectOpenFolderTests {
         #expect(outcome == .ran, "the main queue is held while the alert is up")
     }
 
-    @Test func noRealAlertOrPanelInATestProcess() async throws {
+    @Test func noRealAlertInATestProcess() async throws {
         let gone = try seed(root: "/Users/test/gone")
         await withKnownIssue("the default alert") {
             ProjectOpenPresenter.open(id: gone.id, mode: .focusExistingOrOpen, in: store)
@@ -156,11 +156,6 @@ final class ProjectOpenFolderTests {
         withKnownIssue("Open Quickly's default alert") {
             OpenQuicklyAction.openProject(UUID(), .focusExistingOrOpen).perform(in: store)
         }
-        var chosen: [URL?] = []
-        withKnownIssue("the default folder panel") {
-            ProjectOpenPresenter.folderPanel("App") { chosen.append($0) }
-        }
-        #expect(chosen == [nil])
     }
 
     @Test func theTrustSheetAppearsBeforeTheFoldersAnswer() throws {
@@ -226,7 +221,7 @@ final class ProjectOpenFolderTests {
         let f = try RemoteProjectFixture(localFolders: held.folders)
         defer { f.tearDown() }
         held.disk.hold(f.localRoot.path)
-        f.store.requestOpenProject(id: f.project.id, completion: { [weak self] in self?.results.append($0) })
+        f.store.requestOpenProject(id: f.project.id, onServer: f.remote, completion: { [weak self] in self?.results.append($0) })
         // Its folder and the Git Status folder in it, 250 ms each.
         #expect(await held.disk.started.next() != nil)
         #expect(await held.disk.started.next() != nil)
@@ -246,7 +241,7 @@ final class ProjectOpenFolderTests {
         let local = f.localRoot.path
         held.disk.addFolder(local)
         held.disk.hold(local)
-        f.store.requestOpenProject(id: f.project.id, completion: { [weak self] in self?.results.append($0) })
+        f.store.requestOpenProject(id: f.project.id, onServer: f.remote, completion: { [weak self] in self?.results.append($0) })
         #expect(await held.disk.started.next() != nil)
         #expect(await held.disk.started.next() != nil)
         #expect(await held.clock.waitForSleepers(4))
@@ -264,10 +259,10 @@ final class ProjectOpenFolderTests {
         let f = try RemoteProjectFixture(localRootExists: true, localFolders: held.folders)
         defer { f.tearDown() }
         let other = Project(
-            name: "Other", rootPath: f.localRoot.path + "/repo", layout: .preset(.singlePane), remote: f.project.remote, opensOn: .remote)
+            name: "Other", rootPath: f.localRoot.path + "/repo", layout: .preset(.singlePane))
         try f.store.projectStore.upsert(other)
-        let first = try f.store.openProject(id: f.project.id).session
-        let second = try f.store.openProject(id: other.id).session
+        let first = try f.store.openProject(id: f.project.id, onServer: f.remote).session
+        let second = try f.store.openProject(id: other.id, onServer: f.remote).session
         f.store.refreshRemoteHomes()
         #expect(first.remoteHome?.localRoot == f.localRoot.path)
         for index in 0...LocalFolders.keptLimit { held.folders.keep(.missing, for: "/typed/\(index)") }
@@ -283,10 +278,10 @@ final class ProjectOpenFolderTests {
         let f = try RemoteProjectFixture(localRootExists: true, localFolders: held.folders)
         defer { f.tearDown() }
         let other = Project(
-            name: "Other", rootPath: f.localRoot.path + "/repo", layout: .preset(.singlePane), remote: f.project.remote, opensOn: .remote)
+            name: "Other", rootPath: f.localRoot.path + "/repo", layout: .preset(.singlePane))
         try f.store.projectStore.upsert(other)
-        let first = try f.store.openProject(id: f.project.id).session
-        _ = try f.store.openProject(id: other.id)
+        let first = try f.store.openProject(id: f.project.id, onServer: f.remote).session
+        _ = try f.store.openProject(id: other.id, onServer: f.remote)
         #expect(first.remoteHome?.localRoot == f.localRoot.path)
         let moved = "/Users/test/moved"
         held.disk.addFolder(moved)
@@ -307,7 +302,7 @@ final class ProjectOpenFolderTests {
     @Test func aSavedChangeToAKnownFolderAppliesAtOnce() throws {
         let f = try RemoteProjectFixture(localRootExists: true, localFolders: held.folders)
         defer { f.tearDown() }
-        let session = try f.store.openProject(id: f.project.id).session
+        let session = try f.store.openProject(id: f.project.id, onServer: f.remote).session
         let moved = "/Users/test/moved"
         held.folders.keep(.folder, for: moved)
         #expect(session.remoteHome?.localRoot == f.localRoot.path)
@@ -325,10 +320,10 @@ final class ProjectOpenFolderTests {
         let f = try RemoteProjectFixture(localRootExists: true, localFolders: held.folders)
         defer { f.tearDown() }
         let other = Project(
-            name: "Other", rootPath: f.localRoot.path + "/repo", layout: .preset(.singlePane), remote: f.project.remote, opensOn: .remote)
+            name: "Other", rootPath: f.localRoot.path + "/repo", layout: .preset(.singlePane))
         try f.store.projectStore.upsert(other)
-        let first = try f.store.openProject(id: f.project.id).session
-        _ = try f.store.openProject(id: other.id)
+        let first = try f.store.openProject(id: f.project.id, onServer: f.remote).session
+        _ = try f.store.openProject(id: other.id, onServer: f.remote)
         held.disk.addFolder("/Users/test/moved")
         var edited = try #require(f.store.projectStore.project(id: f.project.id))
         edited.rootPath = "/Users/test/moved"
@@ -345,7 +340,7 @@ final class ProjectOpenFolderTests {
         f.store.remoteListWaitClock = serverClock
         held.disk.makeEveryFolderExist()
         held.disk.hold(f.localRoot.path)
-        f.store.requestOpenProject(id: f.project.id, completion: { [weak self] in self?.results.append($0) })
+        f.store.requestOpenProject(id: f.project.id, onServer: f.remote, completion: { [weak self] in self?.results.append($0) })
         #expect(await held.disk.started.next() != nil)
         #expect(await serverClock.waitForSleepers(1), "the servers are asked for while the folders are")
         f.directory.replace(with: [RemoteProjectFixture.gordon])

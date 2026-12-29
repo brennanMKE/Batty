@@ -81,7 +81,7 @@ public nonisolated struct ChannelProject: Codable, Sendable, Equatable {
     }
 }
 
-/// `project.list`: the saved Projects that open on the asking server. Nothing in it tells whether
+/// `project.list`: the saved Projects that the user has opened on the asking server or saved from it. Nothing in it tells whether
 /// there are others.
 public nonisolated struct ChannelProjectList: Codable, Sendable, Equatable {
     public struct Project: Codable, Sendable, Equatable {

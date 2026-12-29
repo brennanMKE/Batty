@@ -10,18 +10,13 @@ nonisolated final class ProjectRunOpenUITests: ProjectsUITestCase {
     static let isOnInBeta = true
 
     private static let server = "UITest Server"
-    /// `UITestGatewayFixture.pin(for: .empty)`.
-    private static let pin = String(repeating: "3", count: 64)
 
     @MainActor
     private func launch(_ answer: String, projects: [String: [[String: Any]]]) throws -> XCUIApplication {
         try XCTSkipUnless(Self.isOnInBeta, "running Projects are off in this build")
         let seeded = try projects.sorted { $0.key < $1.key }.map { name, tabs in
-            var project = ProjectFixture.project(
+            ProjectFixture.project(
                 name: name, root: try makeDirectory(name), layout: ProjectFixture.terminal(tabs), preset: "singlePane", runStartupCommands: true)
-            project["remote"] = ["serverKeyHash": Self.pin, "serverName": Self.server, "rootPath": "/srv/uitest"]
-            project["opensOn"] = "remote"
-            return project
         }
         return try launchApp(
             projects: seeded, extraArguments: BattyUITestHarness.remoteTerminalsOptInArguments,
@@ -57,7 +52,7 @@ nonisolated final class ProjectRunOpenUITests: ProjectsUITestCase {
         defer { app.terminate() }
         let opening = element("project-opening", in: app), question = element("project-startup-trust", in: app)
         for answer in ["project-startup-trust.cancel", "project-startup-trust.run"] {
-            openThroughPicker("Site", in: app)
+            openOnRemoteThroughPicker("Site", in: app)
             XCTAssertTrue(opening.waitForExistence(timeout: 10), "no sheet says that the Project is opening")
             XCTAssertTrue(question.waitForExistence(timeout: 10), "the question about commands didn't come")
             XCTAssertTrue(waitFor({ !opening.exists }, timeout: 5), "the first sheet stayed up")
@@ -70,13 +65,13 @@ nonisolated final class ProjectRunOpenUITests: ProjectsUITestCase {
         alertButton("OK", in: app).click()
         assertNothingOpened(in: app)
         // Cancel in the first sheet.
-        openThroughPicker("Site", in: app)
+        openOnRemoteThroughPicker("Site", in: app)
         XCTAssertTrue(opening.waitForExistence(timeout: 10), "no sheet says that the Project is opening")
         element("project-opening.cancel", in: app).click()
         XCTAssertTrue(waitFor({ !opening.exists }, timeout: 5), "Cancel left the sheet up")
         assertNothingOpened(in: app)
 
-        openThroughPicker("Long", in: app)
+        openOnRemoteThroughPicker("Long", in: app)
         waitForAlert(containing: "The startup command of \u{201C}Tests\u{201D} is too long to run on \(Self.server).", in: app)
         assertNothingOpened("Long", in: app)
         alertButton("Edit Project\u{2026}", in: app).click()
@@ -90,7 +85,7 @@ nonisolated final class ProjectRunOpenUITests: ProjectsUITestCase {
         // Saved with one Tab; three run.
         let app = try launch("running", projects: ["Site": [ProjectFixture.tab("Server", command: "make serve")]])
         defer { app.terminate() }
-        openThroughPicker("Site", in: app)
+        openOnRemoteThroughPicker("Site", in: app)
         let session = try XCTUnwrap(waitForSessions(named: "Site").first)
         XCTAssertFalse(element("project-startup-trust", in: app).exists, "Batty asked about commands that it doesn't run")
         XCTAssertFalse(alertButton("Try Again", in: app).exists || alertButton("OK", in: app).exists, "an alert is up")
@@ -99,7 +94,7 @@ nonisolated final class ProjectRunOpenUITests: ProjectsUITestCase {
             XCTAssertTrue(BattyUITestHarness.tabChip(named: name, in: app).waitForExistence(timeout: 10), "no Tab called \(name)")
         }
         // Again: the same Session.
-        openThroughPicker("Site", option: true, in: app)
+        openOnRemoteThroughPicker("Site", in: app)
         XCTAssertEqual(waitForSessions(named: "Site").map(\.id), [session.id])
     }
 }

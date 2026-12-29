@@ -87,7 +87,7 @@ struct ProjectAppearanceCodingTests {
     }
 
     @Test func aLegacyFileLoadsUnchangedAndSavesWithoutNewKeys() throws {
-        let project = try ProjectsFile.decoder.decode(Project.self, from: json(extra: ""))
+        let project = try ProjectsFile.decoder().decode(Project.self, from: json(extra: ""))
         #expect(project.color == .green && project.symbol == .ai)
         #expect(project.customColorHex == nil && project.customSymbolName == nil)
         let written = try object(project)
@@ -104,7 +104,7 @@ struct ProjectAppearanceCodingTests {
         #expect(written["symbolName"] as? String == "flame.fill")
         #expect(written["color"] as? Int == SessionColor.red.rawValue)
         #expect(written["symbol"] as? String == "folder")
-        let decoded = try ProjectsFile.decoder.decode(Project.self, from: ProjectsFile.encoder.encode(original))
+        let decoded = try ProjectsFile.decoder().decode(Project.self, from: ProjectsFile.encoder.encode(original))
         #expect(decoded == original)
         #expect(decoded.displayColor == ProjectAppearance.color(palette: .red, customHex: "#FE0102"))
         #expect(decoded.displaySystemName == "flame.fill")
@@ -116,20 +116,20 @@ struct ProjectAppearanceCodingTests {
             var symbol: ProjectSymbol
         }
         let original = Project(name: "P", rootPath: "/tmp/p", customColorHex: "#00FF01", customSymbolName: "flame.fill")
-        let legacy = try ProjectsFile.decoder.decode(Legacy.self, from: ProjectsFile.encoder.encode(original))
+        let legacy = try ProjectsFile.decoder().decode(Legacy.self, from: ProjectsFile.encoder.encode(original))
         #expect(legacy.color == .green)
         #expect(legacy.symbol == .folder)
     }
 
     @Test func aMalformedCustomColorFallsBackToTheLegacyColorAndKeepsTheProject() throws {
-        let project = try ProjectsFile.decoder.decode(Project.self, from: json(extra: #","customColor":"not-a-color""#))
+        let project = try ProjectsFile.decoder().decode(Project.self, from: json(extra: #","customColor":"not-a-color""#))
         #expect(project.color == .green && project.customColorHex == nil)
-        let wrongType = try ProjectsFile.decoder.decode(Project.self, from: json(extra: #","customColor":12,"symbolName":7"#))
+        let wrongType = try ProjectsFile.decoder().decode(Project.self, from: json(extra: #","customColor":12,"symbolName":7"#))
         #expect(wrongType.color == .green && wrongType.customColorHex == nil && wrongType.customSymbolName == nil && wrongType.symbol == .ai)
     }
 
     @Test func anUnshippedSymbolNameIsKeptButDrawsTheLegacyGlyph() throws {
-        let project = try ProjectsFile.decoder.decode(Project.self, from: json(extra: #","symbolName":"not.a.real.symbol.name""#, symbol: "\"folder\""))
+        let project = try ProjectsFile.decoder().decode(Project.self, from: json(extra: #","symbolName":"not.a.real.symbol.name""#, symbol: "\"folder\""))
         #expect(project.customSymbolName == "not.a.real.symbol.name")
         #expect(project.displaySystemName == "folder.fill")
     }
@@ -144,8 +144,8 @@ struct ProjectAppearanceCodingTests {
         let record = project.syncRecord(home: "/Users/x")
         #expect(record.customColor == "#FE0102" && record.symbolName == "flame.fill")
         let data = try ProjectsFile.encoder.encode(record)
-        #expect(try ProjectsFile.decoder.decode(ProjectSyncRecord.self, from: data) == record)
-        let legacy = try ProjectsFile.decoder.decode(LegacyRecord.self, from: data)
+        #expect(try ProjectsFile.decoder().decode(ProjectSyncRecord.self, from: data) == record)
+        let legacy = try ProjectsFile.decoder().decode(LegacyRecord.self, from: data)
         #expect(legacy.color == .red && legacy.symbol == .folder)
         let restored = Project(syncRecord: record, home: "/Users/x")
         #expect(restored.customColorHex == "#FE0102" && restored.customSymbolName == "flame.fill")
@@ -155,7 +155,7 @@ struct ProjectAppearanceCodingTests {
         let record = Project(name: "P", rootPath: "/tmp/p", color: .pink, symbol: .ai, isShared: true).syncRecord(home: "/Users/x")
         let object = try #require(JSONSerialization.jsonObject(with: ProjectsFile.encoder.encode(record)) as? [String: Any])
         #expect(object["customColor"] == nil && object["symbolName"] == nil)
-        let decoded = try ProjectsFile.decoder.decode(ProjectSyncRecord.self, from: ProjectsFile.encoder.encode(record))
+        let decoded = try ProjectsFile.decoder().decode(ProjectSyncRecord.self, from: ProjectsFile.encoder.encode(record))
         #expect(decoded.customColor == nil && decoded.symbolName == nil && decoded.color == .pink && decoded.symbol == .ai)
     }
 }

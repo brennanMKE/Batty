@@ -20,9 +20,6 @@ enum ProjectEditorField: Hashable {
     case tabBackground(slot: Int, tab: Int)
     case paneBackground(slot: Int)
     case theme
-    case remoteServer
-    case remoteFolder
-    case opensOn
     case startupCommands
 }
 
@@ -195,7 +192,7 @@ final class ProjectEditorViewModel {
     @ObservationIgnored var onServerOffered: @MainActor () -> Bool = { false }
     /// A Session for the given draft with what the disk said so far: the one
     /// with the id, else the content window's selected one. Nil without one.
-    typealias CopySession = @MainActor (ProjectDraft, FolderLinks, UUID?) -> SessionCopy?
+    typealias CopySession = @MainActor (ProjectDraft, FolderLinks, UUID?) -> SessionProjectCapture?
     /// Called only from a button action, and again when its folders answered.
     @ObservationIgnored private let copySession: CopySession
     /// Copy from current Session waits for a folder.
@@ -248,16 +245,6 @@ final class ProjectEditorViewModel {
     /// A stored Project was loaded for editing: the user action that may fetch
     /// its Tabs' images.
     @ObservationIgnored var projectLoaded: @MainActor (Project) -> Void
-    /// The paired Belfry servers, for the Server popup.
-    @ObservationIgnored private let remoteServers: @MainActor () -> [RemoteServerRef]
-    /// The Remote Terminals gate: the flag and the user's opt-in.
-    @ObservationIgnored private let remoteGateOpen: @MainActor () -> Bool
-    /// Whether views read the server a Project opens on (`AppStateStore.projectViewsReadServers`).
-    @ObservationIgnored private let viewsReadServers: @MainActor () -> Bool
-    /// Whether the server with this pin is certainly not this Mac (`AppStateStore.isAnotherServer(pin:)`).
-    @ObservationIgnored private let isAnotherServer: @MainActor (String) -> Bool
-    /// Folders used recently on a server (by pin), newest first.
-    @ObservationIgnored private let recentRemoteFolders: @MainActor (String) -> [String]
 
     private(set) var draft: ProjectDraft? {
         didSet { draftChanged() }
@@ -328,7 +315,7 @@ final class ProjectEditorViewModel {
     private var isHandedInDraft = false
     @ObservationIgnored private var nameIsAutoSuggested = false
 
-    /// `captureSession` stands in for `copySession`, with nothing to fill in.
+    /// `captureSession` stands in for `copySession`.
     init(
         store: ProjectStore,
         initialSelection: UUID? = nil,
@@ -346,19 +333,9 @@ final class ProjectEditorViewModel {
         sharedImagesAvailable: Bool = false,
         tabImageIdentity: TabImageIdentity? = nil,
         featureFlags: FeatureFlags = FeatureFlags(sharedProjectImages: false),
-        projectLoaded: @escaping @MainActor (Project) -> Void = { _ in },
-        remoteServers: @escaping @MainActor () -> [RemoteServerRef] = { [] },
-        remoteGateOpen: @escaping @MainActor () -> Bool = { false },
-        viewsReadServers: @escaping @MainActor () -> Bool = { false },
-        isAnotherServer: @escaping @MainActor (String) -> Bool = { _ in true },
-        recentRemoteFolders: @escaping @MainActor (String) -> [String] = { _ in [] }
+        projectLoaded: @escaping @MainActor (Project) -> Void = { _ in }
     ) {
         self.featureFlags = featureFlags
-        self.remoteServers = remoteServers
-        self.remoteGateOpen = remoteGateOpen
-        self.viewsReadServers = viewsReadServers
-        self.isAnotherServer = isAnotherServer
-        self.recentRemoteFolders = recentRemoteFolders
         self.tabImageIdentity = tabImageIdentity
         self.projectLoaded = projectLoaded
         self.sharedImagesMessage = sharedImagesMessage
@@ -373,7 +350,7 @@ final class ProjectEditorViewModel {
         self.openProject = openProject
         self.copySession = copySession ?? { draft, _, _ in
             let root = ProjectDraft.normalizedRoot(draft.rootPath)
-            return captureSession(root.hasPrefix("/") ? root : nil).map { SessionCopy(capture: $0) }
+            return captureSession(root.hasPrefix("/") ? root : nil)
         }
         self.closeWindow = closeWindow
         store.addObserver(self)
@@ -571,117 +548,12 @@ final class ProjectEditorViewModel {
         draft?.theme = value
     }
 
-    // MARK: - Remote
-
-    /// One entry of the Server popup.
-    struct RemoteServerChoice: Identifiable, Equatable {
-        let pin: String
-        let title: String
-        let isPaired: Bool
-        var id: String { pin }
-    }
-
-    /// Shown with the gate open and a paired server, or when the Project
-    /// already names a server, so a remote is never hidden from its owner.
-    var showsRemoteRows: Bool {
-        (remoteGateOpen() && !remoteServers().isEmpty) || (featureFlags.remoteTerminals && draft?.remote != nil)
-    }
-
-    /// Each paired server, then the draft's server when this Mac isn't
-    /// paired with it. None is the view's own first item.
-    var remoteServerChoices: [RemoteServerChoice] {
-        var choices = remoteServers().map { RemoteServerChoice(pin: $0.pin, title: $0.name, isPaired: true) }
-        if let remote = draft?.remote, !choices.contains(where: { $0.pin == remote.serverKeyHash }) {
-            let name = remote.serverName.isEmpty ? String(remote.serverKeyHash.prefix(8)) : remote.serverName
-            choices.append(RemoteServerChoice(
-                pin: remote.serverKeyHash,
-                title: String(localized: "\(name) (not paired on this Mac)", comment: "Project Editor: Server popup entry for a server this Mac isn't paired with; the argument is its name"),
-                isPaired: false))
-        }
-        return choices
-    }
-
-    /// The draft's server as this Mac names it: the paired short name, else
-    /// the name the Project stored.
-    var remoteServerName: String? {
-        guard let remote = draft?.remote else { return nil }
-        return remoteServers().first { $0.pin == remote.serverKeyHash }?.name ?? remote.serverName
-    }
-
-    var remoteServerIsPaired: Bool {
-        guard let remote = draft?.remote else { return false }
-        return remoteServers().contains { $0.pin == remote.serverKeyHash }
-    }
-
+    /// Without a folder there is none to choose a Tab's folder in.
     var hasLocalFolder: Bool { draft.map { !ProjectDraft.normalizedRoot($0.rootPath).isEmpty } ?? false }
-
-    var recentRemoteFolderChoices: [String] {
-        guard let pin = draft?.remote?.serverKeyHash else { return [] }
-        return recentRemoteFolders(pin)
-    }
-
-    /// Nil clears the remote. Choosing a server for a Shared Project
-    /// suggests opening it there; a local Project keeps opening on this Mac.
-    func setRemoteServer(pin: String?) {
-        guard var current = draft else { return }
-        guard let pin, !pin.isEmpty else {
-            guard current.remote != nil || current.opensOn != .thisMac else { return }
-            current.remote = nil
-            current.opensOn = .thisMac
-            current.captureNotes[.remoteServer] = nil
-            measureFromRoot(&current)
-            draft = current
-            return
-        }
-        guard current.remote?.serverKeyHash != pin else { return }
-        let name = remoteServers().first { $0.pin == pin }?.name ?? current.remote?.serverName ?? ""
-        current.dropPlaceholderRoot()
-        if var remote = current.remote {
-            remote.serverKeyHash = pin
-            remote.serverName = name
-            current.remote = remote
-        } else {
-            let root = ProjectDraft.normalizedRoot(current.rootPath)
-            let prefill = RemoteFolderPrefill.folder(forLocalPath: root.isEmpty ? nil : root)
-            let folder = prefill.isEmpty ? recentRemoteFolders(pin).first ?? "" : prefill
-            current.remote = ProjectRemote(serverKeyHash: pin, serverName: name, rootPath: folder)
-            if current.isShared { current.opensOn = .remote }
-        }
-        current.captureNotes[.remoteServer] = nil
-        current.measureFoldersFromRemote()
-        measureFromRoot(&current)
-        draft = current
-    }
-
-    func setRemoteRoot(_ path: String) {
-        guard var edited = draft, edited.remote != nil, edited.remote?.rootPath != path else { return }
-        edited.remote?.rootPath = path
-        edited.measureFoldersFromRemote()
-        measureFromRoot(&edited)
-        draft = edited
-    }
 
     private func measureFromRoot(_ edited: inout ProjectDraft) {
         guard !edited.capturedFolders.isEmpty else { return }
         edited.measureFoldersFromRoot(localRoots: capturedRoots(edited))
-    }
-
-    /// A folder from the recent folders menu. Without a folder on this Mac it
-    /// also names a Project that has no name of its own yet.
-    func chooseRecentRemoteFolder(_ path: String) {
-        setRemoteRoot(path)
-        guard let current = draft, current.remote != nil, ProjectDraft.normalizedRoot(current.rootPath).isEmpty,
-              nameIsAutoSuggested || Self.isUntitled(current.name),
-              let name = SessionProjectCapture.nameForRemoteFolder(path, serverHome: nil) else { return }
-        draft?.name = name
-        nameIsAutoSuggested = true
-    }
-
-    func setOpensOn(_ value: ProjectOpensOn) {
-        guard var edited = draft, edited.remote != nil, edited.opensOn != value else { return }
-        edited.opensOn = value
-        measureFromRoot(&edited)
-        draft = edited
     }
 
     /// Set only while a Shared Project's image hasn't arrived on this Mac.
@@ -707,8 +579,7 @@ final class ProjectEditorViewModel {
 
     /// The folder each field of `draft` names on this Mac.
     private func folderPaths(of draft: ProjectDraft) -> [ProjectEditorField: String] {
-        let project = draft.makeProject()
-        return ProjectValidator.folders(of: project, opensRemotely: remoteGateOpen() && project.opensRemotely, viewsReadServers: viewsReadServers())
+        ProjectValidator.folders(of: draft.makeProject())
     }
 
     /// Follows the links of captured folders that aren't inside the new root by
@@ -820,11 +691,7 @@ final class ProjectEditorViewModel {
                 path == projectPath ? backgroundImageState : tabImageStates[path] ?? .none
             },
             captureNotes: draft.captureNotes,
-            origins: draft.captureOrigins,
-            flags: featureFlags,
-            remoteGateOpen: remoteGateOpen(),
-            viewsReadServers: viewsReadServers(),
-            isAnotherServer: isAnotherServer)
+            flags: featureFlags)
         result.warnings[.startupCommands] = missingCommandsWarning(project)
         return result
     }
@@ -923,7 +790,7 @@ final class ProjectEditorViewModel {
         var rebased = current
         var all = conflicts
         rebased.rebase(onto: stored, conflicts: &all)
-        if rebased.rootPath != current.rootPath || rebased.remote != current.remote || rebased.opensOn != current.opensOn { measureFromRoot(&rebased) }
+        if rebased.rootPath != current.rootPath { measureFromRoot(&rebased) }
         if all != conflicts { conflicts = all }
         baseline = baseline.map { current.rebasingBaseline($0, onto: stored) }
         return show(rebased, insteadOf: current)
@@ -1439,13 +1306,12 @@ final class ProjectEditorViewModel {
 
     /// "Copy from current Session": replaces the draft's layout, Pane kinds
     /// and Tabs with a capture of the content window's selected Session,
-    /// made relative to the draft's root and Remote folder. A draft with no
-    /// Remote takes the Session's server when all its terminals are on one
+    /// made relative to the draft's root
     /// (`SaveSessionAsProject.copy(of:into:store:)`). Name, color, the run
     /// toggle and the background stay.
     /// Asks first (`.needsConfirmation`) when that would discard configured
-    /// Tabs, commands or views. A relative root takes the Session's folder, and
-    /// so does an empty one unless the result has a Remote.
+    /// Tabs, commands or views. A relative or empty root takes the
+    /// Session's folder.
     @discardableResult
     func copyFromCurrentSession(confirmDiscard: Bool = false) -> ProjectCopyOutcome {
         guard let current = draft else { return .noSession }
@@ -1458,16 +1324,16 @@ final class ProjectEditorViewModel {
             return .needsConfirmation
         }
         saveError = nil
-        guard !copy.capture.folders.questions.isEmpty else {
+        guard !copy.folders.questions.isEmpty else {
             take(copy, into: current)
             return .applied
         }
-        let sessionID = copy.capture.folders.sessionID
+        let sessionID = copy.folders.sessionID
         isCopyingSession = true
         copyTask = Task { [weak self, folders] in
             let links = await folders.links { [weak self] links in
                 guard let self, let draft = self.draft else { return FolderQuestions() }
-                return self.copySession(draft, links, sessionID)?.capture.folders.questions ?? FolderQuestions()
+                return self.copySession(draft, links, sessionID)?.folders.questions ?? FolderQuestions()
             }
             guard !Task.isCancelled, let self else { return }
             self.stopCopying()
@@ -1479,26 +1345,17 @@ final class ProjectEditorViewModel {
         return .waiting
     }
 
-    private func take(_ copy: SessionCopy, into current: ProjectDraft) {
+    private func take(_ copy: SessionProjectCapture, into current: ProjectDraft) {
         var edited = current
-        edited.layout = copy.capture.layout
-        edited.captureNotes = copy.capture.notes
-        edited.captureNotes[.remoteServer] = copy.remoteNote
-        edited.captureOrigins = copy.capture.origins
-        edited.capturedFolders = copy.capture.folders
+        edited.layout = copy.layout
+        edited.captureNotes = copy.notes
+        edited.captureOrigins = copy.origins
+        edited.capturedFolders = copy.folders
         edited.sessionSource = nil
-        let root = ProjectDraft.normalizedRoot(current.rootPath)
-        if root.isEmpty, (copy.remote ?? current.remote) != nil {
-            edited.rootNeedsChoosing = false
-        } else if !root.hasPrefix("/") {
-            edited.rootPath = copy.capture.rootPath
-            edited.rootNeedsChoosing = copy.capture.rootIsFallback
+        if !ProjectDraft.normalizedRoot(current.rootPath).hasPrefix("/") {
+            edited.rootPath = copy.rootPath
+            edited.rootNeedsChoosing = copy.rootIsFallback
         }
-        if let remote = copy.remote {
-            if current.remote == nil { edited.opensOn = .remote }
-            edited.remote = remote
-        }
-        if edited.remote != nil { edited.dropPlaceholderRoot() }
         draft = edited
         layoutReplaced()
     }
@@ -1975,14 +1832,13 @@ extension ProjectEditorViewModel {
             case .root: 1
             case .color: 2
             case .symbol: 3
-            case .remote: 4
-            case .theme: 5
-            case .background: 6
-            case .layout, .paneHidden, .repository, .logs, .unrecognizedPane: 7
-            case .tabTitle: 8
-            case .tabFolderAndCommand: 9
-            case .paneBackground, .tabBackground: 10
-            case .shared, .runStartupCommandsOnOpen, .notificationsMuted, .paneListExpanded: 11
+            case .theme: 4
+            case .background: 5
+            case .layout, .paneHidden, .repository, .logs, .unrecognizedPane: 6
+            case .tabTitle: 7
+            case .tabFolderAndCommand: 8
+            case .paneBackground, .tabBackground: 9
+            case .shared, .runStartupCommandsOnOpen, .notificationsMuted, .paneListExpanded: 10
             }
             parts.insert(part)
         }
@@ -1991,7 +1847,6 @@ extension ProjectEditorViewModel {
             String(localized: "the folder", comment: "Project Editor: a part of a Project that was changed in two places, in a list"),
             String(localized: "the color", comment: "Project Editor: a part of a Project that was changed in two places, in a list"),
             String(localized: "the symbol", comment: "Project Editor: a part of a Project that was changed in two places, in a list"),
-            String(localized: "the server", comment: "Project Editor: a part of a Project that was changed in two places, in a list"),
             String(localized: "the Theme", comment: "Project Editor: a part of a Project that was changed in two places, in a list"),
             String(localized: "the background", comment: "Project Editor: a part of a Project that was changed in two places, in a list"),
             String(localized: "the layout with its Tabs", comment: "Project Editor: a part of a Project that was changed in two places, in a list"),

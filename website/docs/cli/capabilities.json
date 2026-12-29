@@ -1977,7 +1977,7 @@
             "cliKind" : "flag",
             "cliRequired" : false,
             "default" : "false",
-            "description" : "Emit JSON instead of a plain-text table. Root paths stay absolute; one is empty for a Project with no folder on this Mac.",
+            "description" : "Emit JSON instead of a plain-text table. Root paths stay absolute; one needn't be on this Mac.",
             "names" : [
               "--json"
             ],
@@ -2067,7 +2067,7 @@
           "server" : {
             "cliKind" : "option",
             "cliRequired" : false,
-            "description" : "Open on this paired server (short name) this time only; the Project isn't changed.",
+            "description" : "Open on this paired server (short name); without it, on this Mac.",
             "names" : [
               "--server"
             ],
@@ -2187,20 +2187,6 @@
             "kind" : "requires",
             "parameter" : "session",
             "requiresParameter" : "from-session"
-          },
-          {
-            "allowsOmission" : false,
-            "description" : "--remote-root and --opens-on need --remote",
-            "kind" : "requires",
-            "parameter" : "remote-root",
-            "requiresParameter" : "remote"
-          },
-          {
-            "allowsOmission" : false,
-            "description" : "--remote-root and --opens-on need --remote",
-            "kind" : "requires",
-            "parameter" : "opens-on",
-            "requiresParameter" : "remote"
           }
         ],
         "properties" : {
@@ -2373,7 +2359,7 @@
           "opens-on" : {
             "cliKind" : "option",
             "cliRequired" : false,
-            "description" : "Where the Project's terminals open: this-mac or remote (needs a remote). On create, defaults to this-mac or, from a Session whose terminals are all on one paired server, remote.",
+            "description" : "Ignored with a warning: a Project doesn't store where it opens.",
             "enum" : [
               "this-mac",
               "remote"
@@ -2386,7 +2372,7 @@
           "path" : {
             "cliKind" : "option",
             "cliRequired" : false,
-            "description" : "The Project's root folder on this Mac: an absolute path (a relative one is resolved against the CLI's current folder). It doesn't have to exist yet. Required on create unless from-session, or a remote with a remote-root.",
+            "description" : "The Project's folder: an absolute path (a relative one is resolved against the CLI's current folder). It doesn't have to be on this Mac: a remote open uses the same path there, from ~ when it is in the home folder. Required on create unless from-session.",
             "names" : [
               "--path"
             ],
@@ -2416,7 +2402,7 @@
           "remote" : {
             "cliKind" : "option",
             "cliRequired" : false,
-            "description" : "A paired server the Project can open on: its short name, else its full hostname, else 8+ hex characters of its pin.",
+            "description" : "Ignored with a warning: a Project doesn't store where it opens. Use `project open --server`.",
             "names" : [
               "--remote"
             ],
@@ -2425,7 +2411,7 @@
           "remote-root" : {
             "cliKind" : "option",
             "cliRequired" : false,
-            "description" : "The Project's folder on that server, sent as typed: ~, ~/… (the server's home; quote it) or an absolute path. Defaults to --path written ~-relative or, on create from a Session whose terminals are all on one paired server, its folder there.",
+            "description" : "On create, the Project's folder as a server has it, instead of --path: ~, ~/… (quote it) or an absolute path. Otherwise ignored with a warning.",
             "names" : [
               "--remote-root"
             ],
@@ -2847,7 +2833,7 @@
             "cliKind" : "flag",
             "cliRequired" : false,
             "default" : "false",
-            "description" : "Remove the Project's root folder on this Mac; the Project needs a remote.",
+            "description" : "Refused: a Project needs a folder.",
             "names" : [
               "--no-path"
             ],
@@ -2857,7 +2843,7 @@
             "cliKind" : "flag",
             "cliRequired" : false,
             "default" : "false",
-            "description" : "Remove the Project's remote; it opens on this Mac.",
+            "description" : "Ignored with a warning: a Project has no remote.",
             "names" : [
               "--no-remote"
             ],
@@ -2910,7 +2896,7 @@
           "opens-on" : {
             "cliKind" : "option",
             "cliRequired" : false,
-            "description" : "Where the Project's terminals open: this-mac or remote (needs a remote). On create, defaults to this-mac or, from a Session whose terminals are all on one paired server, remote.",
+            "description" : "Ignored with a warning: a Project doesn't store where it opens.",
             "enum" : [
               "this-mac",
               "remote"
@@ -2923,7 +2909,7 @@
           "path" : {
             "cliKind" : "option",
             "cliRequired" : false,
-            "description" : "The Project's root folder on this Mac: an absolute path (a relative one is resolved against the CLI's current folder). It doesn't have to exist yet. Required on create unless from-session, or a remote with a remote-root.",
+            "description" : "The Project's folder: an absolute path (a relative one is resolved against the CLI's current folder). It doesn't have to be on this Mac: a remote open uses the same path there, from ~ when it is in the home folder. Required on create unless from-session.",
             "names" : [
               "--path"
             ],
@@ -2953,7 +2939,7 @@
           "remote" : {
             "cliKind" : "option",
             "cliRequired" : false,
-            "description" : "A paired server the Project can open on: its short name, else its full hostname, else 8+ hex characters of its pin.",
+            "description" : "Ignored with a warning: a Project doesn't store where it opens. Use `project open --server`.",
             "names" : [
               "--remote"
             ],
@@ -2962,7 +2948,7 @@
           "remote-root" : {
             "cliKind" : "option",
             "cliRequired" : false,
-            "description" : "The Project's folder on that server, sent as typed: ~, ~/… (the server's home; quote it) or an absolute path. Defaults to --path written ~-relative or, on create from a Session whose terminals are all on one paired server, its folder there.",
+            "description" : "On create, the Project's folder as a server has it, instead of --path: ~, ~/… (quote it) or an absolute path. Otherwise ignored with a warning.",
             "names" : [
               "--remote-root"
             ],

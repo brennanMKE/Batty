@@ -127,7 +127,7 @@ struct SessionProjectCaptureTopologyTests {
         #expect(!captured.notes.keys.contains(.tabDirectory(slot: 1, tab: 0)))
     }
 
-    @Test func originsFollowTheGridOrder() {
+    @Test func notesFollowTheGridOrderBesideAServersView() {
         func serverPane(_ kind: PaneContentKind) -> SplitTreeNode {
             .leaf(PaneRuntime(kind: kind, source: .server(RemoteServerRef(pin: "aa11", name: "gordon")), isSessionSelected: false, contentFactory: { _ in nil }))
         }
@@ -135,11 +135,9 @@ struct SessionProjectCaptureTopologyTests {
         let right = split(.vertical, .leaf(pane(tabs: [tab("/elsewhere"), tab(root)])), .leaf(pane(.gitStatus)))
         let remote = ProjectRemote(serverKeyHash: "aa11", serverName: "gordon", rootPath: "/srv")
         let captured = SessionProjectCapture.capture(
-            session: session(split(.horizontal, left, right)), root: root, homeDirectory: home, remote: remote, gitDirectory: { _ in "/elsewhere" })
+            session: session(split(.horizontal, left, right)), root: root, homeDirectory: home, sessionRemote: remote, gitDirectory: { _ in "/elsewhere" })
         #expect(captured.layout.preset == .twoByTwoGrid)
         #expect(captured.layout.panes.map(\.kind) == [.terminal, .terminal, .systemMetrics, .gitStatus])
-        #expect(captured.origins == CaptureOrigins(
-            tabs: [0: [.thisMac], 1: [.thisMac, .thisMac]], views: [2: .server(pin: "aa11", name: "gordon"), 3: .thisMac], measuredFor: remote))
         #expect(Set(captured.notes.keys) == [.tabDirectory(slot: 1, tab: 0), .repository(slot: 3)])
     }
 
@@ -247,7 +245,7 @@ struct SessionProjectCaptureTopologyTests {
             split(.vertical, terminals(1)[0], split(.horizontal, serverPane(.gitStatus, "gordon"), serverPane(.processStatus, "bass")))))
         let captured = SessionProjectCapture.capture(
             session: live, root: root, homeDirectory: home,
-            remote: ProjectRemote(serverKeyHash: "gordon", serverName: "gordon", rootPath: "/srv"), gitDirectory: { _ in "/srv" })
+            sessionRemote: ProjectRemote(serverKeyHash: "gordon", serverName: "gordon", rootPath: "/srv"), gitDirectory: { _ in "/srv" })
         #expect(captured.leftOutViews == [
             SessionProjectCapture.LeftOutView(kind: .systemMetrics, serverName: "rimu"),
             SessionProjectCapture.LeftOutView(kind: .processStatus, serverName: "bass"),
@@ -359,7 +357,7 @@ struct SessionProjectCaptureRootTests {
         let captured = capture(split(.horizontal, .leaf(pane(tabs: [tab(nil)])), .leaf(pane(.gitStatus))), git: { _ in home + "/dev/app" })
         #expect(captured.rootIsFallback)
         #expect(captured.layout.panes[1].repositoryPath == nil)
-        #expect(captured.notes[.repository(slot: 1)] == CaptureTextTests.viewHere)
+        #expect(captured.notes[.repository(slot: 1)] == CaptureTextTests.view)
     }
 
     @Test func aSessionWithOnlyNonTerminalPanesUsesHome() {
@@ -541,7 +539,7 @@ struct SessionProjectCaptureUnavailableTests {
         let expected = UnknownPaneKindFixture.paneObject.mutableCopy() as! NSMutableDictionary
         expected.removeObject(forKey: "isHidden")
         #expect(UnknownPaneKindFixture.object(data) == expected)
-        #expect(!(try ProjectsFile.decoder.decode(ProjectPane.self, from: data)).isHidden)
+        #expect(!(try ProjectsFile.decoder().decode(ProjectPane.self, from: data)).isHidden)
     }
 
     @Test func aContentlessUnavailablePaneCapturesAsUnknownAndStillDecodes() throws {
@@ -551,7 +549,7 @@ struct SessionProjectCaptureUnavailableTests {
         #expect(slot.kind == .unavailable)
         #expect(slot.unrecognized == nil)
         #expect(slot.isHidden)
-        let reread = try ProjectsFile.decoder.decode(ProjectPane.self, from: try ProjectsFile.encoder.encode(slot))
+        let reread = try ProjectsFile.decoder().decode(ProjectPane.self, from: try ProjectsFile.encoder.encode(slot))
         #expect(reread.kind == .unavailable)
         #expect(reread.unrecognized?.kind == "unavailable")
         #expect(reread.isHidden)

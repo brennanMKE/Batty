@@ -618,7 +618,7 @@ struct GatewayBelfryRequestEndToEndTests {
         #expect(run.exitCode == 0 && run.reports.isEmpty)
         let saved = try #require(p.projects.first)
         #expect(p.projects.count == 1)
-        #expect(saved.name == "FamilyHelpDesk" && saved.isShared && saved.opensOn == .remote && saved.remote?.serverKeyHash == world.harness.target.pin)
+        #expect(saved.name == "FamilyHelpDesk" && saved.isShared && Set(saved.hosts.keys) == [world.harness.target.pin])
         #expect(p.mine.projectID == saved.id && p.other.projectID == nil)
         #expect(try withoutAnswerer(run.json) == .object([
             "created": .bool(true), "changed": .bool(true), "storedOn": .string("this-mac"), "name": .string("FamilyHelpDesk"),

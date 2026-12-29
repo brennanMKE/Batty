@@ -34,25 +34,24 @@ struct ProjectRunningInOwnBelfryTests {
     // MARK: - Fixtures
 
     private func fixture(
-        _ belfry: OwnBelfry, command: String? = "make", approved: Bool = false, keys: Set<String> = ["aa11"], optIn: Bool = true,
+        _ belfry: OwnBelfry, command: String? = "make", approved: Bool = false, wasOpenedThere: Bool = true, keys: Set<String> = ["aa11"], optIn: Bool = true,
         localFolders: LocalFolders = .unhurried()
     ) async throws -> RemoteProjectFixture {
-        try await fixture(command: command, approved: approved, keys: keys, optIn: optIn, localFolders: localFolders) { belfry.answer($0, $1) }
+        try await fixture(command: command, approved: approved, wasOpenedThere: wasOpenedThere, keys: keys, optIn: optIn, localFolders: localFolders) { belfry.answer($0, $1) }
     }
 
     private func fixture(
-        command: String? = "make", approved: Bool = false, keys: Set<String> = ["aa11"], optIn: Bool = true,
+        command: String? = "make", approved: Bool = false, wasOpenedThere: Bool = true, keys: Set<String> = ["aa11"], optIn: Bool = true,
         localFolders: LocalFolders = .unhurried(), running: @escaping @Sendable (String, UUID) async -> Int?
     ) async throws -> RemoteProjectFixture {
         let f = try RemoteProjectFixture(
             optIn: optIn, localRootExists: true, startupCommand: command, remoteRootIsTheLocalRoot: true,
             localKeyHashes: { keys }, runningInOwnBelfry: running, localFolders: localFolders)
         await f.directory.refreshLocalServerKeys()
-        if approved {
-            var project = try stored(f)
-            project.approvedCommandsHash = project.startupCommandsHash
-            try f.store.projectStore.upsert(project)
-        }
+        var project = try stored(f)
+        if wasOpenedThere { project.hosts["aa11"] = ProjectHostUse() }
+        if approved { project.approvedCommandsHash = project.startupCommandsHash }
+        try f.store.projectStore.upsert(project)
         return f
     }
 
@@ -314,10 +313,10 @@ struct ProjectRunningInOwnBelfryTests {
         await f.directory.refreshLocalServerKeys()
         #expect(f.directory.localServerKeyHashes.isEmpty)
         keys.withLock { $0 = ["aa11"] }
-        f.store.requestOpenProject(id: f.project.id)
+        f.store.requestOpenProject(id: f.project.id, onServer: f.remote)
         await settle(f.store)
         #expect(belfry.asked.count == 1 && dialogs(f).count == 1 && sessions(f).isEmpty)
-        f.store.requestOpenProject(id: f.project.id)
+        f.store.requestOpenProject(id: f.project.id, onServer: f.remote)
         await settle(f.store)
         #expect(dialogs(f).count == 1, "a second click joins it")
     }
@@ -340,7 +339,7 @@ struct ProjectRunningInOwnBelfryTests {
         hangs.withLock { $0 = true }
         let clock = TestClock()
         f.store.remoteListWaitClock = clock
-        f.store.requestOpenProject(id: f.project.id)
+        f.store.requestOpenProject(id: f.project.id, onServer: f.remote)
         #expect(await clock.waitForSleepers(1))
         #expect(await clock.advance(by: .milliseconds(1999)) == 0)
         #expect(sessions(f).isEmpty)
@@ -349,23 +348,31 @@ struct ProjectRunningInOwnBelfryTests {
         #expect(sessions(f).count == 1)
     }
 
-    @Test func aProjectOfThisMacAsksNothing() async throws {
+    /// Opened only here: Batty 1.6.10 asked nothing either.
+    @Test func withoutABelfryNothingIsAsked() async throws {
         let belfry = OwnBelfry(1)
-        let f = try await fixture(belfry, command: nil)
+        let f = try await fixture(belfry, command: nil, wasOpenedThere: false)
         defer { f.tearDown() }
-        var project = try stored(f)
-        project.opensOn = .thisMac
-        try f.store.projectStore.upsert(project)
         f.store.requestOpenProject(id: f.project.id)
         await settle(f.store)
         #expect(belfry.asked.isEmpty && sessions(f).count == 1)
+    }
+
+    /// The user chose the host that is this Mac.
+    @Test func choosingThisMacsOwnServerAsksToo() async throws {
+        let belfry = OwnBelfry(1)
+        let f = try await fixture(belfry, command: nil)
+        defer { f.tearDown() }
+        f.store.requestOpenProject(id: f.project.id, onServer: f.remote)
+        await settle(f.store)
+        #expect(belfry.asked == ["aa11 \(f.project.id)"] && dialogs(f).count == 1 && sessions(f).isEmpty)
     }
 
     @Test func aProjectOnAnotherServerAsksNothing() async throws {
         let belfry = OwnBelfry(1)
         let f = try await fixture(belfry, command: nil, keys: ["cc33"])
         defer { f.tearDown() }
-        f.store.requestOpenProject(id: f.project.id)
+        f.store.requestOpenProject(id: f.project.id, onServer: f.remote)
         await settle(f.store)
         #expect(belfry.asked.isEmpty && sessions(f).allSatisfy { $0.remoteHome != nil } && sessions(f).count == 1)
     }

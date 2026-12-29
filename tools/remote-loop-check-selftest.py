@@ -277,8 +277,8 @@ def saving():
     name, other = "Remote Loop save 1", {"id": "J1", "name": "Batty", "look": {"color": "blue"}}
 
     def project(color, ident="J2", name=name):
-        return {"id": ident, "name": name, "opensOn": "remote", "shared": False, "isOpen": ident == "J2", "paneCount": 1, "rootPath": "",
-                "look": {"color": color, "tabCount": 1}, "remote": {"rootPath": "/x/save/work"}}
+        return {"id": ident, "name": name, "shared": False, "isOpen": ident == "J2", "paneCount": 1, "rootPath": "/x/save/work",
+                "look": {"color": color, "tabCount": 1}}
     mixed = project("blue", "J3", "Remote Loop mixed 1")
     left_out = "1 Tab of this Session isn't on test-loop-loop, so it was left out, and the Session doesn't belong to the new Project"
     end = looked()
@@ -292,9 +292,10 @@ def saving():
         "projects-after.json": {"projects": [other, mixed, project("teal")]}, "projects-mixed.json": {"projects": [other, mixed]}, "mixed-list.json": looked(),
         "mixed.json": ran({"created": True, "changed": True, "name": mixed["name"], "storedOn": "this-mac", "warnings": [left_out]}),
         "close-front.json": {"tabID": "T0"}, "created.json": ran({"created": True, "changed": True, "name": name, **said}),
+        "known.json": ran({"projects": [{"id": "J3", "name": mixed["name"]}, {"id": "J2", "name": name}], "server": "test-loop-loop"}),
         "taken.json": no("failed", 4, message="Batty on studio couldn't do it: a Project with that name exists; nothing was saved"),
         "edited.json": ran({"created": False, "changed": True, "color": "teal"}), "edited-again.json": ran({"created": False, "changed": False}),
-        "stranger.json": no("invalid", 4, field="name"), "server.json": on_belfry(*[DONE] * 6), "bells-before.json": bells, "bells.json": bells,
+        "stranger.json": no("invalid", 4, field="name"), "server.json": on_belfry(*[DONE] * 7), "bells-before.json": bells, "bells.json": bells,
         "close.json": {"tabID": "T1"}, "terminated.json": {"closedTabID": None}}
 
 
@@ -717,7 +718,7 @@ def running():
             "remote-after.json": in_batty(three), **seen("server-after", three), "froze.json": {"seconds": 55.2, "terminal": "t1"}, "waiting.json": held("mine"),
             "remote-back.json": in_batty(three), "back.json": held("mine", 0), **seen("server-again", three)},
         "project-open": {
-            **saved("open"), "saved-private.json": {"id": "J9", "created": True},
+            **saved("open"), "known.json": opened("K"), "known-closed.json": {"sessionID": "K"}, **seen("known", terms(SHELLS, 7)), "saved-private.json": {"id": "J9", "created": True},
             "ids.json": {"terminal": "r1", "tab": "T1", "project": "Remote Loop open 1", "folder": "/private/x/open", "private": "Remote Loop private 1", "path": "/Users/me/Public", "app": "co.sstools.Batty.beta"},
             "listed.json": ran({"projects": [{"id": "P", "name": "Remote Loop open 1", "folder": "/x/open", "isOpen": False, "opens": True}], "server": "test-loop-loop"}),
             "first.json": inside_opened(True), "second.json": inside_opened(False), "private.json": no("invalid", 4, field="name"), "invented.json": no("invalid", 4, field="name"),
@@ -1210,8 +1211,8 @@ def with_mixed(**fields):
 
 expect("nothing saved of a mixed Session", change(f"{P}/projects-mixed.json", good()[f"{P}/projects-before.json"]), 1, f"{P}/one-mixed-project")
 expect("the Tab of this Mac saved too", with_mixed(look={"tabCount": 2}), 1, f"{P}/mixed-has-one-tab")
-expect("a folder of this Mac saved", with_mixed(rootPath="/x/loop-front-1"), 1, f"{P}/mixed-opens-on-the-server")
-expect("the root saved as the folder", with_mixed(remote={"rootPath": "/"}), 1, f"{P}/mixed-opens-on-the-server")
+expect("a folder of this Mac saved", with_mixed(rootPath="/x/loop-front-1"), 1, f"{P}/mixed-folder")
+expect("the root saved as the folder", with_mixed(rootPath="/"), 1, f"{P}/mixed-folder")
 expect("a mixed Session that is the Project's", with_mixed(isOpen=True), 1, f"{P}/mixed-is-not-open")
 expect("a folder of this Mac told", change(f"{P}/taken.json", no("failed", 4, message="a Project with that name exists; nothing was saved. It is in /Users/me/x")), 1, f"{P}/taken-names-no-place")
 expect("a second Project of the name", change(f"{P}/taken.json", good()[f"{P}/created.json"]), 1, f"{P}/taken-exit-code: expected 4, got 0")
@@ -1228,14 +1229,15 @@ def with_project(stem, **fields):
 
 
 expect("nothing saved", change(f"{P}/projects-created.json", good()[f"{P}/projects-mixed.json"]), 1, f"{P}/one-new-project")
-expect("a Project that opens here", with_project("projects-created", opensOn="this-mac"), 1, f"{P}/opens-on-the-server")
-expect("a Project in another folder", with_project("projects-created", remote={"rootPath": "/x"}), 1, f"{P}/opens-on-the-server")
+expect("a Project with a server", with_project("projects-created", remote={"rootPath": "/x/save/work"}), 1, f"{P}/folder")
+expect("a Project that the server can't see", change(f"{P}/known.json", ran({"projects": [], "server": "test-loop-loop"})), 1, f"{P}/known-on-the-server")
+expect("a Project in another folder", with_project("projects-created", rootPath="/x"), 1, f"{P}/folder")
 expect("a Project that syncs unasked", with_project("projects-created", shared=True), 1, f"{P}/not-shared")
 expect("an edit that isn't stored", with_project("projects-after", look={"color": "amber"}), 1, f"{P}/saved-look")
 both = good()[f"{P}/projects-after.json"]["projects"]
 expect("two Projects", change(f"{P}/projects-after.json", {"projects": [*both, {**both[-1], "id": "J4"}]}), 1, f"{P}/still-one-project")
 expect("another Project changed", change(f"{P}/projects-after.json", {"projects": [{**both[0], "look": {"color": "red"}}, *both[1:]]}), 1, f"{P}/other-projects")
-expect("a save that Belfry doesn't know as done", change(f"{P}/server.json", on_belfry(*[DONE] * 5, DETACHED)), 1, f"{P}/server-saw")
+expect("a save that Belfry doesn't know as done", change(f"{P}/server.json", on_belfry(*[DONE] * 6, DETACHED)), 1, f"{P}/server-saw")
 expect("a Session that isn't the Project's", change(f"{P}/after.json", looked()), 1, f"{P}/session-has-its-name")
 end = good()[f"{P}/after.json"]
 end["windows"][0]["sessions"][1]["name"] = "Remote Loop save 1"
