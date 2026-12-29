@@ -325,14 +325,17 @@ nonisolated class ProjectsUITestCase: XCTestCase {
         XCTAssertTrue(waitFor({ !self.element("project-picker.root", in: app).exists }, timeout: 10), "the picker did not close after Control-Return")
     }
 
-    /// As `openThroughPicker`, for a Project that a server lists as running: it has a row
-    /// under "Running on …" and no card. Return attaches.
+    /// Attaches to a Project that a server lists as running, with the Attach button of its row
+    /// under "Running on …". Return isn't enough: a saved Project also has its card, which is
+    /// selected first and opens it on this Mac.
     @MainActor
     func attachThroughPicker(_ name: String, in app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) {
         presentPicker(in: app)
         XCTAssertTrue(element("project-picker.running-row.\(name)", in: app).waitForExistence(timeout: 10), "no row for the running Project \(name)", file: file, line: line)
-        pressReturn(in: app)
-        XCTAssertTrue(waitFor({ !self.element("project-picker.root", in: app).exists }, timeout: 10), "the picker did not close after Return", file: file, line: line)
+        let attach = element("project-picker.attach.\(name)", in: app)
+        XCTAssertTrue(attach.waitForExistence(timeout: 5), "the row of the running Project \(name) has no Attach button", file: file, line: line)
+        attach.click()
+        XCTAssertTrue(waitFor({ !self.element("project-picker.root", in: app).exists }, timeout: 10), "the picker did not close after Attach", file: file, line: line)
     }
 
     @MainActor
