@@ -40,7 +40,8 @@ struct BattyCLI: ParsableCommand {
             try dispatch(
                 arguments, environment: environment, channel: RemoteChannel.live(environment: environment),
                 terminal: { RemoteNotify.live(context: $0, environment: $1) },
-                panes: RemotePaneTools.live(environment: environment))
+                panes: RemotePaneTools.live(environment: environment),
+                callerFolder: CallerFolder.current(environment: environment))
         } catch {
             exit(withError: error)
         }
@@ -56,6 +57,7 @@ struct BattyCLI: ParsableCommand {
         channel: (any RemoteChannelTransport)?,
         terminal: (BelfryTerminalContext, [String: String]) -> RemoteNotify,
         panes: RemotePaneTools? = nil,
+        callerFolder: @autoclosure () -> String? = nil,
         wait: RemoteChannelWaitNotice = .live,
         output: (String) -> Void = {
             print($0)
@@ -79,7 +81,7 @@ struct BattyCLI: ParsableCommand {
         case let .send(sendable, context, without):
             guard let channel else { throw ExitCode.failure }
             try RemoteChannelClient.run(
-                sendable, without: without, context: context, transport: channel, wait: wait,
+                sendable, without: without, context: context, transport: channel, wait: wait, callerFolder: callerFolder(),
                 otherRoute: { failure in
                     guard let notify = sendable as? NotifyCommand else { return false }
                     try notify.sendThroughTerminal(terminal(context, environment), after: failure, printOutput: output, printError: report)

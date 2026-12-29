@@ -279,13 +279,12 @@ extension AppStateStore {
     func stampingRemoteControl(_ spec: RemoteTabSpec) -> RemoteTabSpec {
         var spec = spec
         if spec.controls == nil { spec.controls = remoteControl }
-        if spec.knownDescription == nil {
-            switch spec.request {
-            case .attach(let id, _), .restore(let id, _), .runMember(let id):
-                spec.knownDescription = remoteTerminalRegistry.knownDescription(pin: spec.server.pin, terminalID: id)
-            case .create, .projectSlot, .runSlot:
-                break
-            }
+        switch spec.request {
+        case .attach(let id, _), .restore(let id, _), .runMember(let id):
+            spec.knownDescription = spec.knownDescription ?? remoteTerminalRegistry.knownDescription(pin: spec.server.pin, terminalID: id)
+            spec.knownFolder = spec.knownFolder ?? remoteTerminalRegistry.knownFolder(pin: spec.server.pin, terminalID: id)
+        case .create, .projectSlot, .runSlot:
+            break
         }
         return spec
     }

@@ -468,7 +468,9 @@ gets only those that are, `warnings` says how many Tabs and views were left out,
 isn't connected to it; `project edit --from-session` is refused then. After an
 unclear answer (exit `5` or `12`), `project list` shows whether the Project was
 saved. If the Tabs share no folder but `/`, the Project gets the asking
-terminal's folder. `project edit` works only for the Project of the terminal's own
+terminal's folder. A terminal that runs a program without a shell may report no
+folder; Batty then takes the one it was opened in, else the one `batty` runs in.
+`project edit` works only for the Project of the terminal's own
 Session. Options that name a command, a layout, a file or a folder on the
 user's Mac are refused, and so is moving the Project to that Mac. A Project that
 doesn't open on this server keeps its server, folder and layout. Name a

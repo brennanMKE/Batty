@@ -258,7 +258,7 @@ extension AppStateStore {
         of request: ValidatedChannelRequest, requestID: UUID, at location: WindowRuntime.BellLocation, pin: String
     ) -> ProgramChangePreparation {
         if let field = Self.foreignField(of: request, at: location, pin: pin) { return .invalid(field) }
-        return prepareProgramChange(request.action, requestID: requestID, at: location)
+        return prepareProgramChange(request.action, requestID: requestID, callerFolder: request.callerFolder, at: location)
     }
 
     private static func foreignField(
@@ -312,7 +312,7 @@ extension AppStateStore {
             result = try? ChannelJSON(encoding: ChannelIdentity(
                 sessionID: session.id, paneID: location.pane.id, tabID: location.tab.id, server: server.name))
         case .list, .sessionInfo:
-            result = try? ChannelJSON(encoding: channelSession(session, pin: server.pin)
+            result = try? ChannelJSON(encoding: channelSession(session, pin: server.pin, asking: validated.callerFolder.map { AskingFolder(tabID: location.tab.id, folder: $0) })
                 .fitted(keeping: location.tab.id))
         case .projectList:
             switch programProjectList(for: server) {
@@ -365,7 +365,7 @@ extension AppStateStore {
         return pane.tabs.filter { $0.remote?.server.pin == pin }
     }
 
-    private func channelSession(_ session: SessionRuntime, pin: String) -> ChannelSession {
+    private func channelSession(_ session: SessionRuntime, pin: String, asking: AskingFolder?) -> ChannelSession {
         let panes = session.tree.allPanes.map { pane in
             let tabs = Self.visibleTabs(in: pane, pin: pin)
             return ChannelSession.Pane(
@@ -373,7 +373,7 @@ extension AppStateStore {
                 kind: pane.kind.rawValue,
                 isHidden: pane.isHidden,
                 tabs: tabs.map { tab in
-                    ChannelSession.Tab(id: tab.id, title: Self.channelTitle(of: tab), workingDirectory: Self.serverFolder(of: tab),
+                    ChannelSession.Tab(id: tab.id, title: Self.channelTitle(of: tab), workingDirectory: Self.serverFolder(of: tab, asking: asking),
                                        isActive: tab.id == pane.activeTabID)
                 },
                 otherTabs: pane.kind == .terminal ? pane.tabs.count - tabs.count : 0
@@ -425,7 +425,8 @@ extension AppStateStore {
         TabTitleFormatter.chipTitle(for: tab, usesSuggestedName: false)
     }
 
-    static func serverFolder(of tab: TabRuntime) -> String? {
+    static func serverFolder(of tab: TabRuntime, asking: AskingFolder? = nil) -> String? {
         [tab.workingDirectory, tab.remote?.metadata?.workingDirectory].lazy.compactMap(\.self).first { !$0.isEmpty }
+            ?? SessionTerminalHome.remoteFolder(of: tab, asking: asking)
     }
 }

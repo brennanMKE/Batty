@@ -87,6 +87,7 @@ Answer:
 ```
 
 - `verb` is the CLI verb path with dots (`session.rename`, `pane.split`, `notify`, `id`). `args` uses the verb's MCP parameter names, which are kebab-case (`from-session`, `background-set`).
+- `cwd`, beside `cli` and not in `args`, is the folder that `batty` runs in on the host (#1350): `$PWD` when it names that folder, so that a link stays a link. Only `list`, `session.info`, `project.create` and `project.edit` send it. It stands for the asking Tab's folder when neither the terminal nor Belfry reported one and Batty doesn't know where it was created, for that request only. One that isn't absolute or `~/…`, that cleaning would change, or that is `/` counts as not sent, and it is never in `ignored`. From an agent's `batty mcp` it is the folder that server was started in, usually the agent's own.
 - `status` is one of:
   - `ok`, `failed`;
   - `declined`: the user said no (Batty before 1.6.11), or chose Never while a picture was downloading;

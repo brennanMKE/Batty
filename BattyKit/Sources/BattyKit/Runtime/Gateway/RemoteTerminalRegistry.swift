@@ -1134,6 +1134,11 @@ final class RemoteTerminalRegistry {
         snapshots[pin]?.shown.first { $0.id == terminalID }?.description
     }
 
+    /// The same for the folder on the server.
+    func knownFolder(pin: String, terminalID: String) -> String? {
+        snapshots[pin]?.shown.first { $0.id == terminalID }?.workingDirectory
+    }
+
     // MARK: - Device state
 
     private func loadOwnIfNeeded() {

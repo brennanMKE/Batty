@@ -227,6 +227,17 @@ struct ProgramProjectEditTests {
         #expect(answer.answer.result == .object(["created": .bool(false), "changed": .bool(true), "storedOn": .string("this-mac")]))
     }
 
+    /// Without it, the Tab would open in the Project's folder.
+    @Test func fromSessionTakesTheCallersFolderForATabWithoutOne() async throws {
+        for (caller, folder) in [("/Users/me/Desk/api", "api"), (nil, ".")] {
+            let p = try ProgramProjectFixture(folder: "")
+            _ = try p.link([p.mine], opensOnServer: true)
+            #expect(try await p.answer(.projectEdit, args("Help Desk", ["from-session": .bool(true)]), callerFolder: caller).status == .ok)
+            #expect(p.projects.first?.layout.panes.flatMap(\.tabs).map(\.workingDirectory) == [folder])
+            #expect(p.projects.first?.remote?.rootPath == "~/Desk")
+        }
+    }
+
     @Test func fromSessionSaysThatAViewOfAnotherServerIsLeftOut() async throws {
         let p = try ProgramProjectFixture()
         _ = try p.link([p.mine], opensOnServer: true)

@@ -68,7 +68,7 @@ extension AppStateStore {
 
     // MARK: - Create
 
-    func prepareProjectCreate(_ fields: ChannelProjectFields, at location: WindowRuntime.BellLocation) -> ProgramChangePreparation {
+    func prepareProjectCreate(_ fields: ChannelProjectFields, callerFolder: String?, at location: WindowRuntime.BellLocation) -> ProgramChangePreparation {
         guard let server = location.tab.remote?.server else { return .unsupported }
         guard isNamed(server, by: fields.server) else { return .invalid("remote") }
         let picture: Picture?
@@ -82,7 +82,7 @@ extension AppStateStore {
         if picture != nil, wanted.request.imageOpacityPercent == nil {
             wanted.request.imageOpacityPercent = TerminalBackgroundSettings.percent(TerminalBackgroundSettings.cliFirstImageOpacity)
         }
-        return .perform(saving(wanted, picture, askedFrom: location) { written, picture in
+        return .perform(saving(wanted, picture, callerFolder: callerFolder, askedFrom: location) { written, picture in
             Self.answer(wanted.adding(Self.leftOutWarnings(written, server: server)), picture, saved: written.saved, created: true, changed: true)
         })
     }
@@ -107,7 +107,7 @@ extension AppStateStore {
 
     // MARK: - Edit
 
-    func prepareProjectEdit(_ edit: ChannelProjectEdit, at location: WindowRuntime.BellLocation) -> ProgramChangePreparation {
+    func prepareProjectEdit(_ edit: ChannelProjectEdit, callerFolder: String?, at location: WindowRuntime.BellLocation) -> ProgramChangePreparation {
         guard let server = location.tab.remote?.server else { return .unsupported }
         // One answer for another Project, a missing one and none, so that names can't be tried out.
         guard let stored = location.session.projectID.flatMap({ projectStore.project(id: $0) }), Self.isNamed(stored, by: edit.target) else {
@@ -144,7 +144,7 @@ extension AppStateStore {
             return .unchanged(Self.answer(wanted, picture, saved: stored, created: false, changed: false))
         }
 
-        return .perform(saving(wanted, newPicture, editing: stored.id, askedFrom: location) { written, copied in
+        return .perform(saving(wanted, newPicture, editing: stored.id, callerFolder: callerFolder, askedFrom: location) { written, copied in
             var before = written.previous
             before?.modifiedAt = written.saved.modifiedAt
             return Self.answer(wanted.adding(Self.leftOutWarnings(written, server: server)), copied ?? picture, saved: written.saved, created: false, changed: asksWithheld || before != written.saved)
@@ -163,14 +163,14 @@ extension AppStateStore {
     /// after the last wait: the setting isn't Never, and the asking Tab controls its terminal, in
     /// the Session that is saved, which is still one of the Project that is edited.
     private func saving(
-        _ wanted: Wanted, _ picture: Picture?, editing projectID: UUID? = nil, askedFrom location: WindowRuntime.BellLocation,
+        _ wanted: Wanted, _ picture: Picture?, editing projectID: UUID? = nil, callerFolder: String?, askedFrom location: WindowRuntime.BellLocation,
         answer: @escaping @MainActor (WrittenProject, Picture?) -> ChannelJSON?
     ) -> ProgramChangePerformer {
         let (sessionID, askingTab, server) = (location.session.id, location.tab.id, wanted.server)
         return { [weak self] finish in
             guard let self else { return finish(.failed(nil)) }
             Task {
-                var program = ProgramProjectWrite(server: server, askingTabID: askingTab, refusal: { [self] in
+                var program = ProgramProjectWrite(server: server, askingTabID: askingTab, callerFolder: callerFolder, refusal: { [self] in
                     guard RemoteHostRequestPolicyStore.programPolicy(pin: server.pin, defaults: preferences) != .never else { return .turnedOff }
                     guard let session = controllingLocation(ofTab: askingTab)?.session, session.id == sessionID else { return .controlLost }
                     return projectID == nil || session.projectID == projectID ? nil : .changedMeanwhile

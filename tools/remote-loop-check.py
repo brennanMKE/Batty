@@ -762,9 +762,13 @@ def project_save(s):
 
     def projects_in(stem):
         return rows(s.reply(stem).get("projects"))
+    before = s.reply("before")
+    # What this is a test of: a program without a shell, whose terminal reported no folder (#1350).
+    asking = [p for one in panes(before) for p in rows(one.get("tabs")) if p.get("id") == tab]
+    s.check("no-folder-reported", [p.get("workingDirectory") for p in asking], [None], needed=True)
     # An app that still asks answers `waiting`, and the scenario stopped there.
     s.check("mixed-at-once", s.load("mixed.json").get("exit", MISSING) != 12, True, needed=True)
-    before, folder = s.reply("before"), str(ids.get("folder")).removeprefix("/private")
+    folder = str(ids.get("folder")).removeprefix("/private")
 
     def place(project):
         remote = project.get("remote") or {}

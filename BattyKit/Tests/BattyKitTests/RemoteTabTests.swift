@@ -473,7 +473,7 @@ struct RemoteTabTests {
         #expect(!second.readOnlyHintVisible)
     }
 
-    @Test func requestedWorkingDirectoryComesFromTheCreateRequest() throws {
+    @Test func requestedWorkingDirectoryComesFromTheCreateRequestOrWhatIsKnown() throws {
         defer { testDefaults.tearDown() }
         let pane = PaneRuntime(tabs: [TabRuntime(hostBridgeFactory: .disabled)])
         let created = try #require(pane.addRemoteTab(spec(.create(workingDirectory: "/srv/created", command: nil, labels: [:]))))
@@ -481,6 +481,9 @@ struct RemoteTabTests {
         let attached = try #require(pane.addRemoteTab(spec()))
         #expect(attached.remote != nil)
         #expect(attached.remote?.requestedWorkingDirectory == nil)
+        var known = spec()
+        known.knownFolder = "/srv/known"
+        #expect(try #require(pane.addRemoteTab(known)).remote?.requestedWorkingDirectory == "/srv/known")
     }
 }
 

@@ -70,7 +70,7 @@ enum SaveSessionAsProject {
         let name = if case .server(let remote, _) = home {
             SessionProjectCapture.suggestedName(
                 session: session, remoteFolder: remote.rootPath,
-                serverHome: SessionTerminalHome.serverHome(of: SessionTerminalHome.terminalTabs(of: session.tree, on: place.part?.pin)))
+                serverHome: SessionTerminalHome.serverHome(of: SessionTerminalHome.terminalTabs(of: session.tree, on: place.part?.pin), asking: place.part?.asking))
         } else {
             SessionProjectCapture.suggestedName(session: session, capture: captured, nameForRoot: nameForRoot ?? {
                 ProjectEditorViewModel.suggestedName(forRoot: $0, projectName: store.localFolders.keptNames(of: $0)?.projectName)
@@ -134,7 +134,7 @@ enum SaveSessionAsProject {
         let localRoots = (root ?? SessionProjectCapture.derivedRoot(of: session.tree)).map { root in
             store.localRoots(forNew: Project(name: "", rootPath: root, remote: opening, opensOn: opening == nil ? .thisMac : .remote), from: session)
         } ?? []
-        let captured = capture(session, root: root, localRoots: localRoots, remote: opening, sessionRemote: sessionRemote, part: place.part, store: store, links: links, gitDirectory: gitDirectory)
+        let captured = capture(session, root: root, localRoots: localRoots, remote: opening, sessionRemote: sessionRemote, part: place.part, asking: place.part?.asking, store: store, links: links, gitDirectory: gitDirectory)
         return (captured, home)
     }
 
@@ -155,15 +155,15 @@ enum SaveSessionAsProject {
     }
 
     /// The same for `draft(for:onto:sessionRemote:store:links:)`.
-    static func questions(for session: SessionRuntime, onto project: Project, sessionRemote: ProjectRemote?, store: AppStateStore, links: FolderLinks) -> FolderQuestions {
-        updateCapture(of: session, onto: project, sessionRemote: sessionRemote, store: store, links: links, gitDirectory: nil).folders.questions
+    static func questions(for session: SessionRuntime, onto project: Project, sessionRemote: ProjectRemote?, asking: AskingFolder? = nil, store: AppStateStore, links: FolderLinks) -> FolderQuestions {
+        updateCapture(of: session, onto: project, sessionRemote: sessionRemote, asking: asking, store: store, links: links, gitDirectory: nil).folders.questions
     }
 
     private static func updateCapture(
-        of session: SessionRuntime, onto project: Project, sessionRemote: ProjectRemote?, store: AppStateStore, links: FolderLinks,
+        of session: SessionRuntime, onto project: Project, sessionRemote: ProjectRemote?, asking: AskingFolder?, store: AppStateStore, links: FolderLinks,
         gitDirectory: (@MainActor (PaneRuntime) -> String?)?
     ) -> SessionProjectCapture {
-        capture(session, root: project.storedRootPath, localRoots: store.localRoots(of: session, for: project), remote: project.opensRemotely ? project.remote : nil, sessionRemote: sessionRemote, base: session.projectBase(for: project.id), store: store, links: links, gitDirectory: gitDirectory)
+        capture(session, root: project.storedRootPath, localRoots: store.localRoots(of: session, for: project), remote: project.opensRemotely ? project.remote : nil, sessionRemote: sessionRemote, asking: asking, base: session.projectBase(for: project.id), store: store, links: links, gitDirectory: gitDirectory)
             .keepingUnansweredFolders(of: session, base: session.projectBase(for: project.id))
     }
 
@@ -180,11 +180,12 @@ enum SaveSessionAsProject {
         for session: SessionRuntime,
         onto project: Project,
         sessionRemote: ProjectRemote?,
+        asking: AskingFolder? = nil,
         store: AppStateStore,
         links: FolderLinks,
         gitDirectory: (@MainActor (PaneRuntime) -> String?)? = nil
     ) -> ProjectDraft {
-        var draft = capturedDraft(for: session, onto: project, sessionRemote: sessionRemote, store: store, links: links, gitDirectory: gitDirectory)
+        var draft = capturedDraft(for: session, onto: project, sessionRemote: sessionRemote, asking: asking, store: store, links: links, gitDirectory: gitDirectory)
         finish(&draft, of: session, stored: project, store: store)
         return draft
     }
@@ -221,11 +222,12 @@ enum SaveSessionAsProject {
         for session: SessionRuntime,
         onto project: Project,
         sessionRemote: ProjectRemote?,
+        asking: AskingFolder? = nil,
         store: AppStateStore,
         links: FolderLinks,
         gitDirectory: (@MainActor (PaneRuntime) -> String?)?
     ) -> ProjectDraft {
-        let captured = updateCapture(of: session, onto: project, sessionRemote: sessionRemote, store: store, links: links, gitDirectory: gitDirectory)
+        let captured = updateCapture(of: session, onto: project, sessionRemote: sessionRemote, asking: asking, store: store, links: links, gitDirectory: gitDirectory)
         var draft = captured.updateDraft(of: project)
         captureState(of: session, capture: captured, into: &draft, stored: project, store: store)
         draft.sessionSource = ProjectSessionSource(sessionID: session.id, paneIDs: captured.paneIDs, tabIDs: captured.tabIDs)
@@ -307,13 +309,13 @@ enum SaveSessionAsProject {
 
     private static func capture(
         _ session: SessionRuntime, root: String?, localRoots: [String] = [], remote: ProjectRemote?, sessionRemote: ProjectRemote?,
-        part: SessionServerPart? = nil, base: Project? = nil, store: AppStateStore, links: FolderLinks, gitDirectory: (@MainActor (PaneRuntime) -> String?)?
+        part: SessionServerPart? = nil, asking: AskingFolder? = nil, base: Project? = nil, store: AppStateStore, links: FolderLinks, gitDirectory: (@MainActor (PaneRuntime) -> String?)?
     ) -> SessionProjectCapture {
         let project = session.projectID.flatMap { store.projectStore.project(id: $0) }
         let captured = if let gitDirectory {
-            SessionProjectCapture.capture(session: session, root: root, localRoots: localRoots, remote: remote, sessionRemote: sessionRemote, part: part, links: links, savedIn: project, base: base, gitDirectory: gitDirectory)
+            SessionProjectCapture.capture(session: session, root: root, localRoots: localRoots, remote: remote, sessionRemote: sessionRemote, part: part, asking: asking, links: links, savedIn: project, base: base, gitDirectory: gitDirectory)
         } else {
-            SessionProjectCapture.capture(session: session, root: root, localRoots: localRoots, remote: remote, sessionRemote: sessionRemote, part: part, links: links, savedIn: project, base: base)
+            SessionProjectCapture.capture(session: session, root: root, localRoots: localRoots, remote: remote, sessionRemote: sessionRemote, part: part, asking: asking, links: links, savedIn: project, base: base)
         }
         return store.droppingStaleStartupCommands(captured, of: session)
     }

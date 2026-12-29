@@ -193,6 +193,7 @@ extension AppStateStore {
             var spec = remoteTabSpecFactory(server, .attach(terminalID: entry.terminalID, role: access.role))
             spec.isAgreedToControl = access.leavesTakeControl
             spec.knownDescription = found.terminal.description
+            spec.knownFolder = found.terminal.workingDirectory
             spec.openedFor = Self.opener(of: found.terminal, asking: location.tab)
             specs.append((index, spec))
         }

@@ -19,9 +19,10 @@ public struct RemoteTabSpec {
     /// The description the Remote Terminals list knows for an attach or
     /// restore, so the Tab is titled before any frame arrives.
     var knownDescription: String? = nil
-    /// The folder on the server that the list knows for a running Project's
-    /// terminal, or the one it was started in. Without it the folder isn't
-    /// known until the Tab connects.
+    /// The folder on the server that the list knows for a terminal, or the one
+    /// it was started in. Without it the folder may stay unknown: a first attach
+    /// as controller doesn't ask the server for it, and the terminal's program
+    /// may never report one.
     var knownFolder: String? = nil
     /// The modes a restored Tab's terminal had when Batty last saw it.
     var savedModes: SavedTerminalModes? = nil

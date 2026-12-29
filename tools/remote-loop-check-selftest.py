@@ -1176,6 +1176,9 @@ P = "project-save"
 stopped = {name: content for name, content in good().items() if not name.startswith(f"{P}/") or name.split("/")[1].split(".")[0] in ("meta", "ids", "before", "projects-before", "bells-before")}
 expect("an older Batty that asks for the first", {**stopped, f"{P}/mixed.json": no("waiting", 12, 100)}, 1, f"{P}/mixed-at-once: expected true, got false")
 expect("an older Batty that asks", change(f"{P}/created.json", no("waiting", 12, 100)), 1, f"{P}/created-exit-code: expected 0, got 12")
+reported = looked()
+reported["windows"][0]["sessions"][0]["root"]["leaf"]["pane"]["tabs"][1]["workingDirectory"] = "/x/save/work"
+expect("a terminal that reported its folder", change(f"{P}/before.json", reported), 1, f"{P}/no-folder-reported")
 expect("a mixed Session that is refused", change(f"{P}/mixed.json", no("failed", 4)), 1, f"{P}/mixed-exit-code: expected 0, got 4")
 said = json.loads(good()[f"{P}/mixed.json"]["stdout"])
 expect("a Tab left out without a word", change(f"{P}/mixed.json", ran({**said, "warnings": []})), 1, f"{P}/mixed-warns")

@@ -222,6 +222,19 @@ struct RemoteProgramRequestTests {
         }
     }
 
+    @Test(arguments: [ChannelVerb.list, .sessionInfo])
+    func theCallersFolderIsShownForItsOwnTabWithoutOne(_ verb: ChannelVerb) throws {
+        func folders(_ folder: String?) throws -> [String?] {
+            let (tab, other) = (remoteTab(folder: folder), remoteTab(folder: nil))
+            let store = makeStore([session([PaneRuntime(tabs: [tab, other])])])
+            let body = try ChannelRequest(verb: verb.rawValue, callerFolder: "/srv/caller").encoded()
+            let answer = try ChannelAnswer.decode(try #require(answerData(body, store, tab)))
+            return try #require(answer.result(as: ChannelSession.self)).panes[0].tabs.map(\.workingDirectory)
+        }
+        #expect(try folders(nil) == ["/srv/caller", nil])
+        #expect(try folders("/srv/app") == ["/srv/app", nil])
+    }
+
     @Test func aServerWithTheSameNameButAnotherPinIsHidden() throws {
         let tab = remoteTab()
         let twin = remoteTab(RemoteServerRef(pin: "PIN-TWIN", name: Self.server.name), title: "HIDDEN-TWIN")

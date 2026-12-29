@@ -64,6 +64,14 @@ public nonisolated enum ChannelVerb: String, CaseIterable, Sendable {
         }
     }
 
+    /// The verbs that need or show the asking terminal's folder.
+    public var usesCallerFolder: Bool {
+        switch self {
+        case .list, .sessionInfo, .projectCreate, .projectEdit: true
+        default: false
+        }
+    }
+
     public var savesProject: Bool { self == .projectCreate || self == .projectEdit }
 
     public var movesFocus: Bool {

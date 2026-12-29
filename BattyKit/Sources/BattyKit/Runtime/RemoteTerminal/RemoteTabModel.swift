@@ -49,8 +49,7 @@ public final class RemoteTabModel {
     static let notificationRateWindow: TimeInterval = 10
 
     public private(set) var server: RemoteServerRef
-    /// The create request's folder on the server, or `RemoteTabSpec.knownFolder`;
-    /// nil for an attach.
+    /// The create request's folder on the server, or `RemoteTabSpec.knownFolder`.
     public let requestedWorkingDirectory: String?
     public private(set) var terminalID: String?
     public private(set) var connection: RemoteConnectionState = .connecting

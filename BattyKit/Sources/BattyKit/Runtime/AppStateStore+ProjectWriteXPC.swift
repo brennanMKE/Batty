@@ -41,6 +41,8 @@ struct ProjectWriteFailure: Error, ExpressibleByStringInterpolation {
 struct ProgramProjectWrite {
     let server: RemoteServerRef
     let askingTabID: UUID
+    /// The folder the program runs in.
+    var callerFolder: String?
     /// Its picture, copied into the Projects folder already.
     var imagePath: String?
     /// Whether the request still holds. Asked after the last wait.
@@ -51,7 +53,9 @@ struct ProgramProjectWrite {
     }
 
     /// What it may save of its Session.
-    var part: SessionServerPart { SessionServerPart(pin: server.pin, askingTabID: askingTabID) }
+    var part: SessionServerPart { SessionServerPart(pin: server.pin, askingTabID: askingTabID, asking: asking) }
+
+    var asking: AskingFolder? { callerFolder.map { AskingFolder(tabID: askingTabID, folder: $0) } }
 
     /// How many terminal Tabs of `session` aren't on the server: the sum of `otherTabs` in
     /// `session.info`.
@@ -177,7 +181,7 @@ extension AppStateStore {
                 guard let stored = storedID.flatMap({ self.projectStore.project(id: $0) }) else { return FolderQuestions() }
                 let placed = Self.placed(stored, by: request, server: remoteServer)
                 let sessionRemote = Self.sessionRemote(of: session, stored: stored, placed: placed, request: request)
-                return SaveSessionAsProject.questions(for: session, onto: placed, sessionRemote: sessionRemote, store: self, links: links)
+                return SaveSessionAsProject.questions(for: session, onto: placed, sessionRemote: sessionRemote, asking: program?.asking, store: self, links: links)
             }
         }
 
@@ -217,7 +221,7 @@ extension AppStateStore {
             if var kept = stored {
                 let placed = Self.placed(kept, by: request, server: remoteServer)
                 let sessionRemote = Self.sessionRemote(of: session, stored: kept, placed: placed, request: request)
-                var draft = SaveSessionAsProject.draft(for: session, onto: placed, sessionRemote: sessionRemote, store: self, links: links)
+                var draft = SaveSessionAsProject.draft(for: session, onto: placed, sessionRemote: sessionRemote, asking: program?.asking, store: self, links: links)
                 let captured = draft.makeProject().layout
                 switch Self.settleSessionLayout(&draft, stored: kept, placed: placed) {
                 case .failure(let message): return .failure(ProjectWriteFailure(.layoutLoss, message))
@@ -262,7 +266,7 @@ extension AppStateStore {
                     }
                     // An automatic name may come from the files of a local Tab that has closed.
                     if !session.titleOverride || isWithheld(.name) {
-                        let home = SessionTerminalHome.serverHome(of: SessionTerminalHome.terminalTabs(of: session.tree, on: program.server.pin))
+                        let home = SessionTerminalHome.serverHome(of: SessionTerminalHome.terminalTabs(of: session.tree, on: program.server.pin), asking: program.asking)
                         let name = draft.remote.flatMap { SessionProjectCapture.nameForRemoteFolder($0.rootPath, serverHome: home) }
                         draft.name = SessionProjectCapture.uniqueName(name ?? ProjectEditorViewModel.untitledName, among: projectStore.projects.map(\.name))
                     }

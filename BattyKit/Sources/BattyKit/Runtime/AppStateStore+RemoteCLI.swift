@@ -351,7 +351,8 @@ extension AppStateStore {
         }
         logger.notice("remote open: created \(created.id, privacy: .public) on \(server.logLabel, privacy: .public) for an agent, agent terminal \(agentLabels != nil, privacy: .public)")
         remoteTerminalRegistry.noteCreated(pin: server.pin, terminalID: created.id, name: RemoteTerminalRegistry.name(of: created))
-        return remoteCLIOpenTab(server: server, terminalID: created.id, role: agentLabels == nil ? .controller : .observer, paneID: pane.id, split: request.split)
+        return remoteCLIOpenTab(server: server, terminalID: created.id, role: agentLabels == nil ? .controller : .observer, paneID: pane.id, split: request.split,
+                                folder: created.workingDirectory ?? request.workingDirectory)
             .map { reply in
                 var reply = reply
                 reply.usage = usage.map(RemoteUsagePayload.init)
@@ -445,7 +446,7 @@ extension AppStateStore {
         }
         let watches = isRunMember && isHeld
         return remoteCLIOpenTab(server: server, terminalID: info.id, role: request.observe ? .observer : .controller, paneID: pane.id, split: request.split,
-                                labels: info.placementLabels)
+                                labels: info.placementLabels, folder: info.workingDirectory)
             .map { reply in
                 var reply = reply
                 if watches { reply.role = TerminalRole.observer.rawValue }
@@ -649,8 +650,9 @@ extension AppStateStore {
         return RemoteAgentLabels.trimmed(value) == nil
     }
 
-    private func remoteCLIOpenTab(server: RemoteServerRef, terminalID: String, role: TerminalRole, paneID: UUID, split: RemoteSplit?, labels: [String: String] = [:]) -> Result<RemoteTabReply, RemoteErrorPayload> {
-        let spec = reopenSpec(server, .attach(terminalID: terminalID, role: role), isAgreed: false, isRunMember: isLabelledRunMember(labels))
+    private func remoteCLIOpenTab(server: RemoteServerRef, terminalID: String, role: TerminalRole, paneID: UUID, split: RemoteSplit?, labels: [String: String] = [:], folder: String?) -> Result<RemoteTabReply, RemoteErrorPayload> {
+        var spec = reopenSpec(server, .attach(terminalID: terminalID, role: role), isAgreed: false, isRunMember: isLabelledRunMember(labels))
+        spec.knownFolder = folder
         // Only in the Session of the Pane: in another one it isn't at a place of the running Project.
         let member = locate(paneID: paneID).flatMap { runMember(terminalID, pin: server.pin, labels: labels, among: [$0.1]) }
         let tab: TabRuntime? = switch split {

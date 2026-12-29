@@ -10,12 +10,16 @@ public nonisolated struct ChannelRequest: Sendable, Equatable {
     public var args: [String: ChannelJSON]
     /// The sending `batty`'s version, for messages to people.
     public var cli: String?
+    /// The sending `batty`'s working directory, for a verb with `usesCallerFolder`. Not an argument,
+    /// so that a Batty which doesn't know it neither refuses nor mentions it.
+    public var callerFolder: String?
 
-    public init(id: UUID = UUID(), verb: String, args: [String: ChannelJSON] = [:], cli: String? = nil) {
+    public init(id: UUID = UUID(), verb: String, args: [String: ChannelJSON] = [:], cli: String? = nil, callerFolder: String? = nil) {
         self.id = id
         self.verb = verb
         self.args = args
         self.cli = cli
+        self.callerFolder = callerFolder
     }
 
     /// The bytes to send. Runs the app's own checks first, so a mistake needs no round trip.
@@ -27,6 +31,7 @@ public nonisolated struct ChannelRequest: Sendable, Equatable {
         ]
         if !args.isEmpty { body["args"] = .object(args) }
         if let cli { body["cli"] = .string(cli) }
+        if let folder = callerFolder.flatMap(Self.usableCallerFolder) { body["cwd"] = .string(folder) }
         guard let data = try? ChannelJSON.compactData(ChannelJSON.object(body)) else {
             throw .invalid("body", id: id)
         }
@@ -74,8 +79,15 @@ public nonisolated struct ChannelRequest: Sendable, Equatable {
             cli: envelope["cli"]?.stringValue
                 .map { ChannelText.clip(ChannelText.clean($0), to: ChannelLimits.clientName) }
                 .flatMap { $0.isEmpty ? nil : $0 },
+            callerFolder: envelope["cwd"]?.stringValue.flatMap(usableCallerFolder),
             ignored: Array(unknown.filter(isPlainName).prefix(ChannelLimits.maxIgnoredNames))
         )
+    }
+
+    /// `path` if it can stand for the terminal's folder. Nobody typed it, so another one counts as
+    /// not sent. `/` is where programs run that were started without a folder.
+    private static func usableCallerFolder(_ path: String) -> String? {
+        isExact(path, limit: ChannelLimits.serverFolder) && isServerFolder(path) && path.contains { $0 != "/" } ? path : nil
     }
 
     /// Nil when the field is absent, or is text with nothing left once cleaned.
@@ -718,13 +730,16 @@ public nonisolated struct ValidatedChannelRequest: Sendable, Equatable {
     public let id: UUID
     public let action: ChannelAction
     public let cli: String?
+    /// The folder on the server that the asking program runs in, by its own word.
+    public let callerFolder: String?
     /// Names of arguments this Batty doesn't know and skipped.
     public let ignored: [String]
 
-    init(id: UUID, action: ChannelAction, cli: String?, ignored: [String]) {
+    init(id: UUID, action: ChannelAction, cli: String?, callerFolder: String? = nil, ignored: [String]) {
         self.id = id
         self.action = action
         self.cli = cli
+        self.callerFolder = callerFolder
         self.ignored = ignored
     }
 

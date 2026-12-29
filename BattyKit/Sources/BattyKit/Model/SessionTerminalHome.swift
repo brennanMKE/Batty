@@ -7,6 +7,14 @@ import Foundation
 struct SessionServerPart: Equatable {
     let pin: String
     let askingTabID: UUID
+    var asking: AskingFolder?
+}
+
+/// The folder on the server that a program in the Tab `tabID` runs in, by its own word. It belongs to
+/// one request and isn't kept, since another program in that terminal can be somewhere else.
+struct AskingFolder: Equatable {
+    let tabID: UUID
+    let folder: String
 }
 
 /// The computer a Session's terminals run on, as a new Project drafted from
@@ -33,9 +41,11 @@ enum SessionTerminalHome: Equatable {
         let paired = pairedServers?.first { $0.pin == server.pin }
         guard pairedServers == nil || paired != nil else { return .thisMac }
 
-        let home = serverHome(of: tabs)
+        let asking = part?.asking
+        func folderOf(_ tab: TabRuntime) -> String? { remoteFolder(of: tab, asking: asking) }
+        let home = serverHome(of: tabs, asking: asking)
         let folder = requestedFolder.flatMap { ProjectValidator.isRemoteFolderShape($0) ? SessionProjectCapture.standardizedServerPath($0) : nil }
-            ?? commonFolder(of: tabs.compactMap(remoteFolder(of:)), home: home, preferring: frontTab(of: tree, among: tabs, part: part).flatMap(remoteFolder(of:)))
+            ?? commonFolder(of: tabs.compactMap(folderOf), home: home, preferring: frontTab(of: tree, among: tabs, part: part).flatMap(folderOf))
         return .server(
             ProjectRemote(serverKeyHash: server.pin, serverName: (paired ?? server).name, rootPath: folder ?? ""),
             localRoot: folder.map { localFolder(for: $0, serverHome: home, localHome: localHome) } ?? localHome)
@@ -61,19 +71,20 @@ enum SessionTerminalHome: Equatable {
     }
 
     /// The folder a remote Tab is in on its server: the one its terminal
-    /// reported, else the one Belfry reports, else the one it was created in.
+    /// reported, else the one Belfry reports, else the one it was created in,
+    /// else the one that a program asking from it runs in.
     @MainActor
-    static func remoteFolder(of tab: TabRuntime) -> String? {
-        [tab.workingDirectory, tab.remote?.metadata?.workingDirectory, tab.remote?.requestedWorkingDirectory]
+    static func remoteFolder(of tab: TabRuntime, asking: AskingFolder? = nil) -> String? {
+        [tab.workingDirectory, tab.remote?.metadata?.workingDirectory, tab.remote?.requestedWorkingDirectory, asking?.tabID == tab.id ? asking?.folder : nil]
             .compactMap { $0 }
             .first(where: ProjectValidator.isRemoteFolderShape)
     }
 
     /// The home of the user on the server `tabs` run on, when one of them shows it.
     @MainActor
-    static func serverHome(of tabs: [TabRuntime]) -> String? {
+    static func serverHome(of tabs: [TabRuntime], asking: AskingFolder? = nil) -> String? {
         tabs.lazy.compactMap { $0.remote?.home }.first { $0.hasPrefix("/") }.map(Project.standardizedRoot)
-            ?? tabs.lazy.compactMap(remoteFolder(of:)).compactMap(homePrefix(of:)).first
+            ?? tabs.lazy.compactMap { remoteFolder(of: $0, asking: asking) }.compactMap(homePrefix(of:)).first
     }
 
     /// The `/Users/<name>` or `/home/<name>` start of an absolute folder.

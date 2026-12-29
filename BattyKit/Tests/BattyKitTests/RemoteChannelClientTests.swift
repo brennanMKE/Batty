@@ -68,13 +68,14 @@ struct ChannelDispatch {
 
     init(
         _ arguments: [String], channel: (any RemoteChannelTransport)?, environment: [String: String] = belfry,
-        terminal: (BelfryTerminalContext, [String: String]) -> RemoteNotify = noTerminal, wait: RemoteChannelWaitNotice = quiet
+        terminal: (BelfryTerminalContext, [String: String]) -> RemoteNotify = noTerminal, wait: RemoteChannelWaitNotice = quiet,
+        callerFolder: @autoclosure () -> String? = nil
     ) throws {
         var output: [String] = []
         var reports: [String] = []
         do {
             try BattyCLI.dispatch(
-                arguments, environment: environment, channel: channel, terminal: terminal, wait: wait,
+                arguments, environment: environment, channel: channel, terminal: terminal, callerFolder: callerFolder(), wait: wait,
                 output: { output.append($0) }, report: { reports.append($0) },
                 execute: { Issue.record("ran \(type(of: $0))") })
         } catch let code as ExitCode {
@@ -215,6 +216,39 @@ struct RemoteChannelClientTests {
         _ = try ChannelDispatch(["list"], channel: transport)
         #expect(transport.actions.map(\.verb) == [.list])
         #expect(transport.sent.map(\.context) == [Self.context])
+    }
+
+    @Test func onlyVerbsThatUseAFolderSendTheCallers() throws {
+        for (arguments, sends) in [
+            (["list"], true), (["session", "info"], true), (["project", "create", "--from-session", "--name", "X"], true),
+            (["project", "edit", "X", "--from-session"], true), (["id"], false), (["notify", "--title", "Hi"], false), (["session", "rename", "X"], false),
+        ] {
+            let transport = ScriptedChannelTransport(.pending)
+            var isRead = false
+            func folder() -> String {
+                isRead = true
+                return "/srv/app"
+            }
+            _ = try ChannelDispatch(arguments, channel: transport, callerFolder: folder())
+            #expect(isRead == sends, "\(arguments)")
+            let sent = try #require(transport.sent.first, "\(arguments)")
+            #expect(try ChannelRequest.validate(sent.body).callerFolder == (sends ? "/srv/app" : nil), "\(arguments)")
+        }
+    }
+
+    /// `$PWD` keeps the link that the user went through.
+    @Test func theCallersFolderKeepsALinkAndNoOldPath() throws {
+        let root = TestTemporaryDirectory.runRoot.appendingPathComponent("batty-caller-\(UUID().uuidString)", isDirectory: true)
+        let (real, other, link) = (root.appendingPathComponent("real"), root.appendingPathComponent("other"), root.appendingPathComponent("link"))
+        for folder in [real, other] { try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true) }
+        defer { try? FileManager.default.removeItem(at: root) }
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: real)
+        for (shown, expected) in [
+            (link.path, link.path), (real.path, real.path), (other.path, real.path), (root.path + "/gone", real.path), (".", real.path), ("", real.path), (nil, real.path),
+        ] {
+            #expect(CallerFolder.current(environment: shown.map { ["PWD": $0] } ?? [:], currentDirectory: real.path) == expected, "\(shown ?? "none")")
+        }
+        #expect(CallerFolder.current(environment: ["PWD": link.path], currentDirectory: "") == "")
     }
 
     @Test func nothingIsRetried() throws {

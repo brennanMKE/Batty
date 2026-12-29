@@ -89,7 +89,8 @@ struct SessionProjectCapture: Equatable {
     /// from its own server's folder; `sessionRemote`'s folder counts when both
     /// are one server.
     ///
-    /// With `part`, the capture is as if the Session had nothing else.
+    /// With `part`, the capture is as if the Session had nothing else. `asking`
+    /// is only for a Tab whose folder isn't known otherwise.
     ///
     /// `links` is what the disk said. A folder that isn't in the root by its
     /// path and has no answer is in `folders.questions`, or counts as one whose
@@ -112,6 +113,7 @@ struct SessionProjectCapture: Equatable {
         remote: ProjectRemote? = nil,
         sessionRemote: ProjectRemote? = nil,
         part: SessionServerPart? = nil,
+        asking: AskingFolder? = nil,
         links: FolderLinks,
         savedIn project: Project? = nil,
         base: Project? = nil,
@@ -140,7 +142,7 @@ struct SessionProjectCapture: Equatable {
         var folders = CapturedFolders(root: root, localRoots: rootIsFallback ? [] : localRoots.isEmpty ? [root] : localRoots, links: links)
         folders.sessionID = session.id
         func serverHome(_ pin: String) -> String? {
-            SessionTerminalHome.serverHome(of: SessionTerminalHome.terminalTabs(of: tree).filter { $0.remote?.server.pin == pin })
+            SessionTerminalHome.serverHome(of: SessionTerminalHome.terminalTabs(of: tree, on: pin), asking: asking)
         }
         let servers = [sessionRemote, remote].compactMap { $0 }
         for server in servers { folders.addServer(server.serverKeyHash, folder: server.rootPath, home: serverHome(server.serverKeyHash)) }
@@ -194,7 +196,7 @@ struct SessionProjectCapture: Equatable {
                     origins.tabs[slot, default: []].append(origin)
                     // A remote Tab's folder is only ever relative to a server folder.
                     if tab.isRemote {
-                        let cwd = SessionTerminalHome.remoteFolder(of: tab)
+                        let cwd = SessionTerminalHome.remoteFolder(of: tab, asking: asking)
                         if let relative = cwd.flatMap({ folders.add($0, at: field, on: origin).path }) {
                             directory = relative
                         } else if hasServerFolder || remote == nil {

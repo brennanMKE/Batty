@@ -91,8 +91,8 @@ final class ProgramChangeFixture {
         store.setSessionThemePair(ThemePair(dark: "Nord", light: "Nord Light"), for: session)
     }
 
-    func send(_ verb: ChannelVerb, _ args: [String: ChannelJSON], from tab: TabRuntime, to store: AppStateStore) throws {
-        try receive(ChannelRequest(verb: verb.rawValue, args: args).encoded(), from: tab, to: store)
+    func send(_ verb: ChannelVerb, _ args: [String: ChannelJSON], callerFolder: String? = nil, from tab: TabRuntime, to store: AppStateStore) throws {
+        try receive(ChannelRequest(verb: verb.rawValue, args: args, callerFolder: callerFolder).encoded(), from: tab, to: store)
     }
 
     /// The bytes of a request, as they arrive on `tab`'s stream.

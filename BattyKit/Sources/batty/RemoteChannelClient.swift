@@ -110,6 +110,7 @@ nonisolated enum RemoteChannelClient {
         context: BelfryTerminalContext,
         transport: any RemoteChannelTransport,
         wait: RemoteChannelWaitNotice,
+        callerFolder: @autoclosure () -> String? = nil,
         otherRoute: (Failure) throws -> Bool = { _ in false },
         output: (String) -> Void,
         report: (String) -> Void
@@ -121,7 +122,8 @@ nonisolated enum RemoteChannelClient {
         do {
             let args: [String: ChannelJSON]
             (verb, args) = try command.channelRequest()
-            request = ChannelRequest(verb: verb.rawValue, args: args, cli: resolveAppVersion())
+            request = ChannelRequest(
+                verb: verb.rawValue, args: args, cli: resolveAppVersion(), callerFolder: verb.usesCallerFolder ? callerFolder() : nil)
             body = try request.encoded()
         } catch let error as ChannelCommandError {
             report("batty: \(error.message)")

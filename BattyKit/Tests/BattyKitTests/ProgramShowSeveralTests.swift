@@ -50,6 +50,7 @@ struct ProgramShowSeveralTests {
         for tab in f.opened {
             #expect(tab.remoteBridge?.persistedRecord?.agreedToControl == true)
             #expect(tab.remote?.onProgramRequest != nil && !tab.openedByAgent)
+            #expect(tab.remote?.requestedWorkingDirectory == tab.remote?.terminalID.map { "/srv/\($0)" })
         }
         #expect(f.store.bellFeed.entries.isEmpty && f.tab.remote?.notice == nil)
     }

@@ -236,6 +236,33 @@ nonisolated struct ChannelRequestTests {
         return refusal?.field
     }
 
+    /// Beside the arguments, where a Batty that doesn't know it skips it without a word.
+    @Test func theCallersFolderIsNoArgument() throws {
+        let sent = try ChannelRequest(verb: "session.info", callerFolder: "/srv/my app").encoded()
+        guard case .object(let envelope) = try ChannelJSON.parse(sent, maxDepth: ChannelLimits.maxRequestDepth) else {
+            Issue.record("no object")
+            return
+        }
+        #expect(envelope["cwd"] == .string("/srv/my app") && envelope["args"] == nil)
+        let validated = try ChannelRequest.validate(sent)
+        #expect(validated.callerFolder == "/srv/my app" && validated.ignored.isEmpty)
+    }
+
+    /// Nobody typed it, so a bad one is as none and the request goes on.
+    @Test(arguments: [
+        ChannelJSON.string(""), .string("/"), .string("//"), .string("srv/app"), .string("../x"), .string("~me/x"), .string("/srv/a\nb"), .string("/srv/a\u{202E}b"),
+        .string("/" + String(repeating: "a", count: ChannelLimits.serverFolder)), .int(1), .array([.string("/srv")]), .null,
+    ])
+    func aCallersFolderThatCannotBeUsedCountsAsNotSent(_ folder: ChannelJSON) throws {
+        let body = try ChannelJSON.compactData(ChannelJSON.object([
+            "v": .int(1), "id": .string(ChannelFixture.id.uuidString), "verb": .string("session.info"), "cwd": folder,
+        ]))
+        #expect(try ChannelRequest.validate(body).callerFolder == nil)
+        if case .string(let path) = folder {
+            #expect(try !String(decoding: ChannelRequest(verb: "session.info", callerFolder: path).encoded(), as: UTF8.self).contains("cwd"))
+        }
+    }
+
     @Test func renameTakesANameOrAReset() {
         #expect(action(.sessionRename, #"{"name":" Help\nDesk "}"#) == .sessionRename(ChannelSessionRename(name: "Help Desk", session: nil)))
         #expect(action(.sessionRename, #"{"reset":true}"#) == .sessionRename(ChannelSessionRename(name: nil, session: nil)))

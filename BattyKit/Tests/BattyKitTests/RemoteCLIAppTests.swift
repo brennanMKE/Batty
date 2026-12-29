@@ -365,6 +365,21 @@ struct RemoteCLIAppTests {
         #expect(tab.openedByAgent)
     }
 
+    /// Its program may never report a folder, and the first attach as controller doesn't ask for it.
+    @Test func anOpenedTabKnowsTheFolderItsTerminalWasMadeIn() async throws {
+        for (answered, expected) in [("/Users/me/src", "/Users/me/src"), (nil, "~/src")] {
+            let f = RemoteCLIFixture(agentControl: true)
+            defer { f.tearDown() }
+            var made = RemoteCLIFixture.terminal("t5")
+            made.workingDirectory = answered
+            f.calls.answer("create", pin: RemoteCLIFixture.gordon.pin, with: .success(.created(made, usage: nil)))
+            let reply = try await f.store.remoteOpenForCLI(RemoteOpenRequest(server: "gordon", workingDirectory: "~/src", command: "make", paneID: f.pane.id)).get()
+            let tab = try #require(f.pane.tabs.first { $0.id == reply.tabID })
+            #expect(tab.workingDirectory == nil && tab.remote?.metadata?.workingDirectory == nil)
+            #expect(SessionTerminalHome.remoteFolder(of: tab) == expected)
+        }
+    }
+
     @Test func openSplitsWhenAsked() async throws {
         let f = RemoteCLIFixture(agentControl: true)
         defer { f.tearDown() }
@@ -567,7 +582,7 @@ struct RemoteCLIAppTests {
         #expect(json.components(separatedBy: "\"description\"").count == 2, "absent when nil")
     }
 
-    @Test func reconnectTabStartsWithListedDescription() async throws {
+    @Test func reconnectTabStartsWithListedDescriptionAndFolder() async throws {
         let f = RemoteCLIFixture()
         defer { f.tearDown() }
         var described = RemoteCLIFixture.terminal("t1")
@@ -577,11 +592,11 @@ struct RemoteCLIAppTests {
         await f.store.remoteTerminalRegistry.refresh(pins: [RemoteCLIFixture.gordon.pin])
         let server = RemoteServerRef(pin: RemoteCLIFixture.gordon.pin, name: "gordon")
         let attach = f.store.stampingRemoteControl(RemoteTabSpec(server: server, request: .attach(terminalID: "t1", role: .controller)))
-        #expect(attach.knownDescription == "deploy")
+        #expect(attach.knownDescription == "deploy" && attach.knownFolder == "/src")
         let restore = f.store.stampingRemoteControl(RemoteTabSpec(server: server, request: .restore(terminalID: "t1", savedRole: .controller)))
-        #expect(restore.knownDescription == "deploy")
+        #expect(restore.knownDescription == "deploy" && restore.knownFolder == "/src")
         let create = f.store.stampingRemoteControl(RemoteTabSpec(server: server, request: .create(workingDirectory: nil, command: nil, labels: [:])))
-        #expect(create.knownDescription == nil)
+        #expect(create.knownDescription == nil && create.knownFolder == nil)
     }
 
     @Test func openWithNameSendsClientAndAgentTags() async throws {

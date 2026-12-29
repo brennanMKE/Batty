@@ -2,6 +2,7 @@
 
 @testable import BattyChannelCore
 @testable import BattyKit
+import BelfryProtocol
 import Foundation
 import Testing
 
@@ -264,6 +265,49 @@ struct ProgramProjectCreateTests {
         #expect(p.projects.isEmpty)
         #expect(try await p.answer(.projectCreate, Self.look.merging(["remote": .string("cameron"), "remote-root": .string("~/Desk")]) { $1 }).status == .ok)
         #expect(p.projects.first?.remote?.rootPath == "~/Desk")
+    }
+
+    /// A program that runs without a shell: nothing else says where it is.
+    @Test func theCallersFolderIsUsedWhenNothingElseIsKnown() async throws {
+        for beside in [[], [ProgramChangeFixture.otherServer]] {
+            let p = try ProgramProjectFixture(folder: "", beside: { f in beside.map { f.remoteTab($0) } })
+            #expect(try await p.answer(.projectCreate, Self.look, callerFolder: "/Users/me/Developer/Widget").status == .ok)
+            let saved = try #require(p.projects.first)
+            #expect(saved.remote?.rootPath == "/Users/me/Developer/Widget" && saved.opensOn == .remote && !saved.hasLocalFolder)
+            #expect(saved.layout.panes.flatMap(\.tabs).map(\.workingDirectory) == ["."])
+        }
+    }
+
+    /// The caller can be in another folder than its terminal, so its own comes last.
+    @Test func theCallersFolderNeverReplacesAKnownOne() async throws {
+        let reported = try ProgramProjectFixture()
+        _ = try await reported.answer(.projectCreate, Self.look, callerFolder: "/tmp/elsewhere")
+        #expect(reported.projects.first?.remote?.rootPath == "/srv/HIDDEN-ROOT/app")
+        let listed = try ProgramProjectFixture(folder: "")
+        listed.tab.remote?.apply(RemoteTerminalSnapshot(terminalID: "t1", connection: .live(.controller), metadata: TerminalMetadata(workingDirectory: "/srv/listed")))
+        _ = try await listed.answer(.projectCreate, Self.look, callerFolder: "/tmp/elsewhere")
+        #expect(listed.projects.first?.remote?.rootPath == "/srv/listed")
+    }
+
+    /// Another Tab whose folder isn't known opens in the Project's folder, as before.
+    @Test func theCallersFolderIsOnlyTheAskingTabs() async throws {
+        let p = try ProgramProjectFixture(folder: "", beside: { f in
+            let known = f.remoteTab()
+            known.applyReportedWorkingDirectory("/srv/app/api")
+            return [known, f.remoteTab()]
+        })
+        #expect(try await p.answer(.projectCreate, Self.look, callerFolder: "/srv/app/web").status == .ok)
+        #expect(p.projects.first?.remote?.rootPath == "/srv/app")
+        #expect(p.projects.first?.layout.panes[0].tabs.map(\.workingDirectory) == ["web", "api", "."])
+    }
+
+    /// It is for one request: another program in the terminal can be elsewhere.
+    @Test func theCallersFolderIsNotKept() async throws {
+        let p = try ProgramProjectFixture(folder: "")
+        _ = try await p.answer(.projectCreate, Self.look, callerFolder: "/srv/app")
+        let again = try await p.answer(.projectCreate, ["name": .string("Second")])
+        #expect(again.answer.message == Self.unclear && p.projects.count == 1)
+        #expect(SessionTerminalHome.remoteFolder(of: p.tab) == nil)
     }
 
     /// The server reports the folder, so it would choose where the Project opens on this Mac.

@@ -67,15 +67,15 @@ final class ProgramProjectFixture {
         return project
     }
 
-    func send(_ verb: ChannelVerb, _ args: [String: ChannelJSON]) throws {
+    func send(_ verb: ChannelVerb, _ args: [String: ChannelJSON], callerFolder: String? = nil) throws {
         let args = verb == .projectCreate ? args.merging(["from-session": .bool(true)]) { $1 } : args
-        try f.send(verb, args, from: tab, to: store)
+        try f.send(verb, args, callerFolder: callerFolder, from: tab, to: store)
     }
 
     /// Sends a request and gives its answer, which comes without a click and without a notice.
     @discardableResult
-    func answer(_ verb: ChannelVerb, _ args: [String: ChannelJSON]) async throws -> (status: ChannelStatus, project: ChannelProject?, answer: ChannelAnswer) {
-        let answer = try await f.answer(after: { try send(verb, args) })
+    func answer(_ verb: ChannelVerb, _ args: [String: ChannelJSON], callerFolder: String? = nil) async throws -> (status: ChannelStatus, project: ChannelProject?, answer: ChannelAnswer) {
+        let answer = try await f.answer(after: { try send(verb, args, callerFolder: callerFolder) })
         #expect(tab.remote?.notice == nil && store.bellFeed.entries.isEmpty)
         return (answer.status, answer.result(as: ChannelProject.self), answer)
     }
