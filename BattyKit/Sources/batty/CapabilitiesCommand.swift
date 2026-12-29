@@ -55,6 +55,11 @@ extension CapabilitiesDescribable {
 /// command whose entire job is to work *before* anything else is known to.
 /// This must succeed with exit `0` even when Batty is not running at all —
 /// the opposite of `status`, whose job is reporting whether the app answers.
+///
+/// **A remote terminal differs.** There most verbs are done by the Batty of
+/// another Mac, with a version and a setting of its own, which this build can't
+/// know. So it is asked once, for 4 seconds at most. Without an answer the
+/// marks are this build's own, and the exit code is `0` all the same.
 struct CapabilitiesCommand: ParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "capabilities",
@@ -65,22 +70,30 @@ struct CapabilitiesCommand: ParsableCommand {
     var json = false
 
     nonisolated func run() throws {
-        // A terminal can lack what a request needs; there the verbs that send one are refused.
-        var channelIsBuilt = RemoteVerbTable.channelIsBuilt
         let environment = ProcessInfo.processInfo.environment
-        if case .remoteTerminal = AgentContextNote.resolve(environment: environment), !BelfryTerminalContext.hasChannel(in: environment) {
-            channelIsBuilt = false
-        }
-        let payload = Self.buildPayload(channelIsBuilt: channelIsBuilt)
+        try run(environment: environment, channel: RemoteChannel.live(environment: environment), output: { print($0) })
+    }
+
+    nonisolated func run(environment: [String: String], channel: (any RemoteChannelTransport)?, output: (String) -> Void) throws {
+        let client = RemoteClientStatus.report(environment: environment, channel: channel).map(RemoteClientTools.init)
+        let payload = Self.buildPayload(channelIsBuilt: Self.channelIsBuilt(in: environment), client: client)
         if json {
             guard let text = try? Self.jsonText(payload) else {
                 fputs("batty: failed to encode capabilities as JSON\n", stderr)
                 throw ExitCode.failure
             }
-            print(text)
+            output(text)
         } else {
-            Self.printPlainText(payload)
+            var remote: BelfryTerminalContext?
+            if case let .remoteTerminal(context) = AgentContextNote.resolve(environment: environment) { remote = context }
+            output(Self.plainTextSummary(payload, remote: remote))
         }
+    }
+
+    /// A terminal can lack what a request needs; there the verbs that send one are refused.
+    static func channelIsBuilt(in environment: [String: String]) -> Bool {
+        guard case .remoteTerminal = AgentContextNote.resolve(environment: environment) else { return RemoteVerbTable.channelIsBuilt }
+        return RemoteVerbTable.channelIsBuilt && BelfryTerminalContext.hasChannel(in: environment)
     }
 
     static func jsonText(_ payload: CapabilitiesPayload) throws -> String {
@@ -97,12 +110,20 @@ struct CapabilitiesCommand: ParsableCommand {
     /// matching MCP's own default.
     static let jsonSchemaDialect = "https://json-schema.org/draft/2020-12/schema"
 
-    static func buildPayload(flags: FeatureFlags = .current, channelIsBuilt: Bool = RemoteVerbTable.channelIsBuilt) -> CapabilitiesPayload {
-        CapabilitiesPayload(
+    static func buildPayload(flags: FeatureFlags = .current, channelIsBuilt: Bool = RemoteVerbTable.channelIsBuilt, client: RemoteClientTools? = nil) -> CapabilitiesPayload {
+        var verbs = Self.verbs(flags: flags, channelIsBuilt: channelIsBuilt)
+        var clientPayload: CapabilitiesClientPayload?
+        if let client {
+            let marked = verbs.map { $0.placed(client.place(of: $0, channelIsBuilt: channelIsBuilt)) }
+            clientPayload = client.payload(missing: zip(verbs, marked).filter { $0.remoteTerminal != $1.remoteTerminal }.map(\.0.name))
+            verbs = marked
+        }
+        return CapabilitiesPayload(
             cliVersion: resolveAppVersion(),
-            verbs: Self.verbs(flags: flags, channelIsBuilt: channelIsBuilt),
+            verbs: verbs,
             exitCodes: Self.exitCodes(flags: flags, channelIsBuilt: channelIsBuilt),
-            jsonSchemaDialect: Self.jsonSchemaDialect
+            jsonSchemaDialect: Self.jsonSchemaDialect,
+            client: clientPayload
         )
     }
 
@@ -324,12 +345,6 @@ struct CapabilitiesCommand: ParsableCommand {
         return annotationsByArchetype[archetype] ?? .worstCaseDefault
     }
 
-    private static func printPlainText(_ payload: CapabilitiesPayload) {
-        var remote: BelfryTerminalContext?
-        if case let .remoteTerminal(context) = AgentContextNote.resolve(environment: ProcessInfo.processInfo.environment) { remote = context }
-        print(Self.plainTextSummary(payload, remote: remote))
-    }
-
     /// The human-readable `capabilities` body, including the agent-skill
     /// install pointer (#0403). Split out from `run()` so it's a pure
     /// function of a payload — testable without capturing real stdout —
@@ -344,6 +359,7 @@ struct CapabilitiesCommand: ParsableCommand {
     static func plainTextSummary(_ payload: CapabilitiesPayload, remote: BelfryTerminalContext? = nil, own: ServiceNames.Variant = ServiceNames.current) -> String {
         var lines: [String] = []
         lines.append("batty \(payload.cliVersion) capabilities")
+        if let client = payload.client { lines.append(clientLine(client)) }
         lines.append("verbs:")
         for verb in payload.verbs {
             let aliasText = verb.aliases.isEmpty ? "" : " (alias: \(verb.aliases.joined(separator: ", ")))"
@@ -365,6 +381,11 @@ struct CapabilitiesCommand: ParsableCommand {
         lines.append("")
         lines.append(contentsOf: Self.skillInstallLines())
         return lines.joined(separator: "\n")
+    }
+
+    private static func clientLine(_ client: CapabilitiesClientPayload) -> String {
+        let answer = client.answers ? "Batty\(RemoteClientStatus.version(of: client.app)) on \(client.mac ?? "the Mac showing this terminal") answers." : nil
+        return "the user's Batty: " + [answer, client.reason].compactMap { $0 }.joined(separator: " ")
     }
 
     static let skillDownloadURL = "https://batty.sstools.co/docs/skill/batty-cli-skill-latest.zip"

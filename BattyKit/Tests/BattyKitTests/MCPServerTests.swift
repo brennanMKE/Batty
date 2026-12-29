@@ -91,7 +91,10 @@ nonisolated struct MCPHarness {
     let reader: PipeLineReader
     let serving: Task<Void, Never>
 
-    init(runner: MCPToolRunner, flags: FeatureFlags = MCPToolCatalogTests.flagOn, environment: [String: String] = [:], startupGroups: Set<MCPToolGroup> = []) {
+    /// Asks no Batty, and the file stays as it is.
+    static var nothingChanges: MCPUpdates { MCPUpdates(askClient: nil, limit: {}, identity: { nil }) }
+
+    init(runner: MCPToolRunner, flags: FeatureFlags = MCPToolCatalogTests.flagOn, environment: [String: String] = [:], startupGroups: Set<MCPToolGroup> = [], updates: MCPUpdates = Self.nothingChanges) {
         let catalog = MCPToolCatalog(payload: CapabilitiesCommand.buildPayload(flags: flags))
         let server = MCPServer(
             catalog: catalog,
@@ -101,7 +104,8 @@ nonisolated struct MCPHarness {
             startupGroups: startupGroups,
             remoteTerminal: AgentContextNote.resolve(environment: environment).isRemoteTerminal,
             hasChannel: BelfryTerminalContext.hasChannel(in: environment),
-            instructions: { MCPInstructions.text(environment: environment, listing: $0, cliName: "batty") }
+            updates: updates,
+            instructions: { MCPInstructions.text(environment: environment, listing: $0, client: $1, cliName: "batty") }
         )
         SIGPIPESuppression.apply(to: input.fileHandleForWriting.fileDescriptor)
         SIGPIPESuppression.apply(to: output.fileHandleForWriting.fileDescriptor)
@@ -151,9 +155,10 @@ nonisolated struct MCPHarness {
         flags: FeatureFlags = MCPToolCatalogTests.flagOn,
         environment: [String: String] = [:],
         startupGroups: Set<MCPToolGroup> = [],
+        updates: MCPUpdates = nothingChanges,
         _ body: (MCPHarness) async throws -> T
     ) async throws -> T {
-        let harness = MCPHarness(runner: runner, flags: flags, environment: environment, startupGroups: startupGroups)
+        let harness = MCPHarness(runner: runner, flags: flags, environment: environment, startupGroups: startupGroups, updates: updates)
         do {
             let value = try await body(harness)
             await harness.close()

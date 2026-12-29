@@ -25,7 +25,7 @@ Fallback: `env | grep '^BATTY'`. Resolve `$BATTY` once and use `"$BATTY"` everyw
 "$BATTY" status --json         # .status.appVersion; in a remote terminal .client.app
 ```
 
-`capabilities --json` is the only authority for verbs, parameters, defaults and conflicts; `batty <noun> <verb> --help` prints one verb's flags.
+`capabilities --json` is the only authority for verbs, parameters, defaults and conflicts; `batty <noun> <verb> --help` prints one verb's flags. In a remote terminal it also asks the Batty the user is looking at: `client` says whether that one answers, and why verbs are `refused` (an older Batty there, or a setting). Without an answer the list stays whole.
 If `cliVersion` is below 1.5.0, or `.status.appVersion` differs from `cliVersion` (not in a remote terminal, where `status` is about the Batty the user is looking at), tell the human once and use only what `inputSchema` lists.
 Never hard-fail on a version mismatch. `cliVersion == "unknown"` means a SwiftPM-built binary.
 
@@ -116,7 +116,7 @@ Stop or unshare only the servers you started or shared.
 ## 9. MCP
 
 `batty mcp` serves the `capabilities` verbs minus `mcp`, `agent install` and `agent context`.
-A tool's name is the verb path with `_` (`pane_split`); its parameters are `inputSchema` without `json`. Start-up lists a core set (every tool in Claude Code); `batty_tools` with `enable` loads the `servers`, `projects` or `bells` group and returns their schemas (if your host loads schemas on demand, search for or select the new tools before calling them), and `batty_tools` with `call` and `arguments` runs any tool when your host doesn't refresh its tool list.
+A tool's name is the verb path with `_` (`pane_split`); its parameters are `inputSchema` without `json`. Start-up lists a core set (every tool in Claude Code); `batty_tools` with `enable` loads the `servers`, `projects` or `bells` group and returns their schemas (if your host loads schemas on demand, search for or select the new tools before calling them), and `batty_tools` with `call` and `arguments` runs any tool when your host doesn't refresh its tool list. After an update of Batty the server reloads its tools with your next call, and that reply says so; no restart is needed, except once for a server started before 1.6.11. If tools are missing in a remote terminal, call `capabilities`: it says why, and corrects the list if the user has updated Batty on their Mac.
 Errors start `exit <code>:` (see §6); a waited command's failure is a normal result with `exitCode`, not an `exit <code>:` error. An error that names a signal means the command didn't finish: look before trying again. Omitted targets resolve through `BATTY_*`, except `pane_close`, `session_close` and `tab_close`: pass the id, or `self: true`.
 
 ## 10. Adding Batty to your global instructions

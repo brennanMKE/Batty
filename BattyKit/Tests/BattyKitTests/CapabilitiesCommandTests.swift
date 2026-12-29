@@ -1,5 +1,6 @@
 // CapabilitiesCommandTests.swift
 
+import BattyChannelCore
 import BattyCLICore
 import BattyXPCCore
 import Foundation
@@ -264,5 +265,72 @@ struct CapabilitiesCommandTests {
         #expect(ping.agentNotes == nil)
         let raw = try #require(JSONSerialization.jsonObject(with: try JSONEncoder().encode(ping)) as? [String: Any])
         #expect(raw["agentNotes"] == nil)
+    }
+
+    // MARK: - In a remote terminal
+
+    private func run(_ arguments: [String] = ["--json"], environment: [String: String] = ChannelDispatch.belfry, channel: (any RemoteChannelTransport)?) throws -> String {
+        var output: [String] = []
+        // Throws for any exit code but 0.
+        try CapabilitiesCommand.parse(arguments).run(environment: environment, channel: channel) { output.append($0) }
+        #expect(output.count == 1)
+        return output.first ?? ""
+    }
+
+    private func payload(environment: [String: String] = ChannelDispatch.belfry, channel: (any RemoteChannelTransport)?) throws -> CapabilitiesPayload {
+        try JSONDecoder().decode(CapabilitiesPayload.self, from: Data(run(environment: environment, channel: channel).utf8))
+    }
+
+    /// `ChannelDispatch.belfry` has no secret, which is what a channel needs.
+    private static let withChannel = ChannelDispatch.belfry.merging(["BELFRY_SOCKET": "/nowhere/s", "BELFRY_STATUS_SECRET": "s3cret"]) { $1 }
+
+    @Test func marksFollowTheUsersBatty() throws {
+        let transport = try RemoteClientToolsTests.answering(RemoteClientToolsTests.older)
+        let marked = try payload(environment: Self.withChannel, channel: transport)
+        let places = Dictionary(uniqueKeysWithValues: marked.verbs.map { ($0.name, $0.remoteTerminal) })
+        #expect(places["id"] == .client && places["pane split"] == .client)
+        #expect(places["tab new"] == .refused)
+        #expect(places["server share"] == .host && places["capabilities"] == .local)
+        #expect(marked.client?.answers == true && marked.client?.mac == "MacBook" && marked.client?.app == "Batty/1.6.10")
+        #expect(transport.actions == [.hello])
+        #expect(transport.sent.allSatisfy { $0.limit == .seconds(3) && $0.total == .seconds(4) })
+
+        let plain = try run([], environment: Self.withChannel, channel: transport).components(separatedBy: "\n")
+        #expect(plain[1].hasPrefix("the user's Batty: Batty 1.6.10 on MacBook answers. Batty 1.6.10 on MacBook can't do these; update it there: "))
+        #expect(plain[2] == "verbs:")
+        #expect(plain.contains { $0.hasPrefix("  tab new (refused here) — ") })
+    }
+
+    @Test func noAnswerKeepsTheTableAndExitsZero() throws {
+        for outcome in [RemoteChannelOutcome.noClient, .unknown, .unreachable] {
+            let marked = try payload(environment: Self.withChannel, channel: ScriptedChannelTransport(outcome))
+            #expect(marked.verbs == CapabilitiesCommand.verbs())
+            #expect(marked.client?.answers == false && marked.client?.reason != nil)
+        }
+    }
+
+    @Test func nothingIsAskedOutsideARemoteTerminal() throws {
+        for environment in [[:], AgentContextNoteTests.full, AgentContextNoteRemoteRefusalTests.battyPane] {
+            let transport = ScriptedChannelTransport(.noClient)
+            #expect(try payload(environment: environment, channel: transport) == CapabilitiesCommand.buildPayload())
+            #expect(transport.sent.isEmpty)
+        }
+    }
+
+    @Test func theClientKeyIsOnlyInARemoteTerminal() throws {
+        func keys(_ environment: [String: String]) throws -> Set<String> {
+            let text = try run(environment: environment, channel: ScriptedChannelTransport(.noClient))
+            return Set(try #require(JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any]).keys)
+        }
+        let usual: Set<String> = ["cliVersion", "verbs", "exitCodes", "jsonSchemaDialect"]
+        #expect(try keys([:]) == usual)
+        #expect(try keys(Self.withChannel) == usual.union(["client"]))
+    }
+
+    @Test func withoutAChannelItSaysSo() throws {
+        let marked = try payload(channel: nil)
+        #expect(marked.client?.status == "noChannel" && marked.client?.answers == false)
+        #expect(marked.verbs.first { $0.name == "id" }?.remoteTerminal == .refused)
+        #expect(marked.verbs.first { $0.name == "server start" }?.remoteTerminal == .host)
     }
 }

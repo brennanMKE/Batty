@@ -54,6 +54,13 @@ public nonisolated enum RemoteVerbRule: Equatable, Sendable {
     }
 }
 
+/// What a verb needs of the Batty showing the terminal.
+public nonisolated enum RemoteClientNeed: Equatable, Sendable {
+    case nothing
+    /// That it takes this verb of the channel, named as typed after `batty`.
+    case verb(String)
+}
+
 /// The one place that says what each `batty` verb does in a remote terminal,
 /// keyed by verb path as in `batty capabilities`. A verb without an entry is refused.
 public nonisolated enum RemoteVerbTable {
@@ -147,6 +154,35 @@ public nonisolated enum RemoteVerbTable {
     /// Whether this build has a way to reach the Batty showing the terminal. A terminal can still
     /// lack one (`BelfryTerminalContext.hasChannel`).
     public static let channelIsBuilt = true
+
+    /// What the `pane` verbs need, which isn't always their own name. Those that need nothing read
+    /// Belfry on the server. Closing ends what runs there, and an older Batty only keeps the Pane.
+    static let paneNeeds: [String: RemoteClientNeed] = [
+        "pane split": .verb("terminal show"),
+        "tab new": .verb("tab new"),
+        "new": .verb("session new"),
+        "pane close": .nothing,
+        "tab close": .nothing,
+        "pane wait": .nothing,
+        "pane state": .nothing,
+        "pane output": .nothing,
+        "server start": .verb("terminal show"),
+        "server serve": .verb("terminal show"),
+        "server list": .nothing,
+        "server wait": .nothing,
+        "server stop": .nothing,
+    ]
+
+    /// Nil when the verb isn't one for the Batty showing the terminal, or nobody said what it needs.
+    /// `notify` has a way without that Batty, and `status` and `ping` say whether it answers.
+    public static func clientNeed(of path: String) -> RemoteClientNeed? {
+        switch rules[path] {
+        case .client(.channel): .verb(path)
+        case .client(.pane): paneNeeds[path]
+        case .client(.terminalOutput), .client(.hello): .nothing
+        case .client(.notBuilt), .host, .local, .refused, nil: nil
+        }
+    }
 
     private static let describesTerminal = "`belfry info` describes this terminal."
     private static let sessionsOnHost = RemoteRefusal(

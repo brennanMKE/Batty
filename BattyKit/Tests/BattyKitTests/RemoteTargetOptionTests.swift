@@ -141,7 +141,8 @@ struct RemoteTargetOptionTests {
         #expect(try dispatch(["/tmp"]).ran.isEmpty)
     }
 
-    @Test func mcpDoesNotOfferOn() throws {
+    /// Outside a remote terminal. A call that passes it all the same gets the command's own message.
+    @Test func mcpDoesNotOfferOnOutsideARemoteTerminal() throws {
         let catalog = MCPToolCatalog(payload: CapabilitiesCommand.buildPayload(flags: MCPToolGroupsTests.remoteOn))
         for path in Self.verbs + Self.asking {
             let name = path.replacingOccurrences(of: " ", with: "_")
@@ -151,7 +152,6 @@ struct RemoteTargetOptionTests {
                 continue
             }
             #expect(properties["on"] == nil)
-            #expect(throws: (any Error).self) { try catalog.arguments(forToolName: name, callArguments: ["on": .string("host")]) }
         }
     }
 }

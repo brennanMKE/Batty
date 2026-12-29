@@ -285,7 +285,9 @@ def fetch_json(cli, version):
             "--scratch-path", str(ROOT / "BattyKit" / ".build" / "cli-reference"),
             "batty", "capabilities", "--json",
         ]
-    result = subprocess.run(cmd, check=False, capture_output=True, text=True)
+    # In a remote terminal the listing follows the Batty that shows it, which the site must not.
+    env = {k: v for k, v in os.environ.items() if not k.startswith("BELFRY_")}
+    result = subprocess.run(cmd, check=False, capture_output=True, text=True, env=env)
     if result.returncode != 0:
         sys.stderr.write(result.stderr)
         raise UsageError(f"{' '.join(cmd)} exited {result.returncode}")

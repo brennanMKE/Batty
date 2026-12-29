@@ -348,7 +348,7 @@ These exit codes have a meaning of their own in a remote terminal:
 | 12 | You haven't decided yet. You still can. |
 | 14 | `batty terminal show` showed some of the terminals and not the others. The output names them. |
 
-`batty capabilities --json` gives the same answer for each command as `remoteTerminal`, and the MCP server lists only the tools that work there. Codex doesn't pass its MCP server what it needs to reach your Mac: there, use `batty` in Codex's shell.
+`batty capabilities --json` gives the same answer for each command as `remoteTerminal`, and the MCP server lists only the tools that work there. It asks the Batty on your Mac what it can do, for 4 seconds at most: a command that an older Batty there can't do is marked `refused`, and `client` in the JSON names your Mac, its Batty version and the reason. If your Mac sleeps or isn't connected, nothing is left out. The MCP server follows the same answer, and after an update of Batty on the server it reloads its tools with the next call and tells the agent; an MCP server that was started before Batty 1.6.11 needs one restart of the agent. A tool that can use either Batty has `on`, with `host` for the one on the server. Codex doesn't pass its MCP server what it needs to reach your Mac: there, use `batty` in Codex's shell.
 
 ## Send feedback
 

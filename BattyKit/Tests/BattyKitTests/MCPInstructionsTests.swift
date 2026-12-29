@@ -1,5 +1,6 @@
 // MCPInstructionsTests.swift
 
+import BattyChannelCore
 import BattyCLICore
 import BattyXPCCore
 import Foundation
@@ -448,6 +449,37 @@ extension MCPInstructionsTests {
         #expect(!names.isEmpty)
         for name in names {
             #expect(known.contains(name), "unknown name \(name)")
+        }
+    }
+
+    // MARK: - What the user's Batty can do
+
+    private func remoteText(_ transport: ScriptedChannelTransport, allGroups: Bool = true) throws -> String {
+        let client = try RemoteClientToolsTests.tools(transport)
+        let catalog = MCPToolCatalog(payload: CapabilitiesCommand.buildPayload(flags: MCPToolGroupsTests.remoteOn, client: client))
+        let environment = Self.belfry.merging(["BELFRY_STATUS_SECRET": "s3cret"]) { $1 }
+        let text = MCPInstructions.text(environment: environment, listing: Self.remote(catalog, all: allGroups, channel: true), client: client, cliName: "batty-beta", own: .beta)
+        // Claude Code cuts the rest off (#0706).
+        #expect(text.count < 2_048, "\(text.count) characters")
+        return text
+    }
+
+    @Test func instructionsSayWhyToolsAreMissing() throws {
+        let older = try remoteText(RemoteClientToolsTests.answering(RemoteClientToolsTests.older))
+        #expect(older.contains("Batty 1.6.10 on MacBook is too old for some commands, so their tools aren't listed; `capabilities` names them."))
+        let current = try remoteText(RemoteClientToolsTests.answering(ChannelVerb.allCases))
+        #expect(!current.contains("too old") && !current.contains("Right now"))
+        let asleep = try remoteText(ScriptedChannelTransport(.noClient))
+        #expect(asleep.contains("Right now: No Batty controls this terminal. The tools stay listed."))
+        #expect(asleep.contains("- Save this Session as a Project: `project_create`"))
+    }
+
+    @Test func instructionsWithNeverNameTheSettingAndNoMissingTool() throws {
+        let text = try remoteText(ScriptedChannelTransport(status: .off, app: nil, mac: nil))
+        #expect(text.contains("`batty-beta` can't use the user's Batty from here: Requests from programs is set to Never"))
+        #expect(text.contains("Save Session as Project…"))
+        for absent in ["project create --from-session", "project_create", "pane split --command", "terminal show", "server_start"] {
+            #expect(!text.contains(absent), "\(absent)")
         }
     }
 }

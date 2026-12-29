@@ -47,6 +47,16 @@ nobody controls the terminal). `status --json` has `state` and `exitCode`, and i
 `client` the Mac, its `app` and the `verbs` it takes; it has no `status`. A Batty
 on the server is asked only with `--on host`.
 
+`capabilities` asks that Batty too, once and for 4 seconds at most, and exits `0`
+whatever comes back. A verb that it can't do (an older version, or **Requests from
+programs** set to **Never**) has `remoteTerminal` `refused`, and the top-level
+`client` has `answers`, `status`, `mac`, `app` and, when something is missing, `reason`.
+When nobody answers, for example because that Mac sleeps, the marks are those of this
+`batty`, so nothing is left out.
+With **Never** that Batty declines `notify` too, so it is `refused` there; an older
+Batty or Belfry leaves it `client`, through the terminal's output. A verb that takes
+`--on host` can be `refused` and still work with it, if Batty runs on the server.
+
 ## Target resolution: always know which Pane will change
 
 Commands that accept a target resolve it in this order:
@@ -621,6 +631,15 @@ can't drift from the CLI:
   they say so. In a Pane of the other app (`BATTY_BUNDLE_ID`) they name that
   app's CLI and no ids. A short tool-per-task map follows, filtered to the tools the
   catalog has.
+- In a remote terminal the server asks the user's Batty at its start, as
+  `capabilities` does, and `initialize` waits for the answer, 4 seconds at most.
+  Tools for verbs that Batty can't do aren't listed, and the instructions say why. The
+  replies of `capabilities` and `status` correct the list later. Tools for which both
+  Battys are a choice have `on` with `host`.
+- After an update of Batty the next `tools/call` or `tools/list` reads the new file's
+  `capabilities --json`, sends `notifications/tools/list_changed`, and the next
+  tool reply says "Batty was updated to <version>; the tool list was reloaded." The
+  `instructions` stay as they were. A server from before 1.6.11 needs one restart.
 - Exit `0` returns stdout as text. Any other exit is a tool error whose text
   starts `exit <code>: <meaning>`, then stderr, then stdout; the
   "Failure handling" table below applies unchanged.

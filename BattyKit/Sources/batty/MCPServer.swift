@@ -95,21 +95,43 @@ private nonisolated struct MCPDeepMessage: Decodable {
 actor MCPServer {
     static let supportedProtocolVersions = ["2026-07-28", "2025-11-25", "2025-06-18", "2025-03-26"]
 
-    private let catalog: MCPToolCatalog
+    private var catalog: MCPToolCatalog
     private let runner: MCPToolRunner
     private let serverName: String
     private let serverVersion: String
     private let remoteTerminal: Bool
     private let hasChannel: Bool
-    private let instructions: @Sendable (MCPToolListing) -> String
+    private let updates: MCPUpdates
+    private let instructions: @Sendable (MCPToolListing, RemoteClientTools?) -> String
     private var inFlight: [MCPJSONValue: Task<Void, Never>] = [:]
     private var loadedGroups: Set<MCPToolGroup>
 
-    init(catalog: MCPToolCatalog, runner: MCPToolRunner, serverName: String, serverVersion: String, startupGroups: Set<MCPToolGroup>, remoteTerminal: Bool, hasChannel: Bool = false, instructions: @escaping @Sendable (MCPToolListing) -> String) {
+    /// What the Batty showing the terminal said at the start.
+    private var client: RemoteClientTools?
+    /// Until that Batty has answered or `initialize` has waited long enough.
+    private var asking: Task<Void, Never>?
+    /// The last `initialize` or `tools/list` that had to wait. Those after it wait too, to keep the order.
+    private var lastWaiting: (id: Int, task: Task<Void, Never>)?
+    private var waitingCount = 0
+    private var hasInitialized = false
+    private var inputHasEnded = false
+    private var hasEnded = false
+
+    /// The file that `catalog` was made from.
+    private var identity: ExecutableIdentity?
+    private var reloading: Task<Void, Never>?
+    /// A file whose `capabilities` can't be read is tried again a few times, not before every call for days.
+    private var unreadable: (identity: ExecutableIdentity, tries: Int)?
+    static let reloadTries = 3
+    /// Goes out with the next tool's reply, once.
+    private var notice: String?
+
+    init(catalog: MCPToolCatalog, runner: MCPToolRunner, serverName: String, serverVersion: String, startupGroups: Set<MCPToolGroup>, remoteTerminal: Bool, hasChannel: Bool = false, updates: MCPUpdates, instructions: @escaping @Sendable (MCPToolListing, RemoteClientTools?) -> String) {
         self.catalog = catalog
         self.loadedGroups = startupGroups
         self.remoteTerminal = remoteTerminal
         self.hasChannel = hasChannel
+        self.updates = updates
         self.instructions = instructions
         self.runner = runner
         self.serverName = serverName
@@ -125,6 +147,8 @@ actor MCPServer {
     /// Returns when `chunks` ends, after cancelling and awaiting any calls
     /// still running.
     func serve<Input: AsyncSequence>(chunks: Input, output: FileHandle) async where Input.Element == Data {
+        identity = updates.identity()
+        askClient(output: output)
         do {
             var framer = MCPLineFramer()
             for try await chunk in chunks {
@@ -140,9 +164,14 @@ actor MCPServer {
         } catch {
             logger.error("mcp input failed: \(String(describing: error), privacy: .public)")
         }
+        inputHasEnded = true
+        reloading?.cancel()
         let remaining = Array(inFlight.values)
         for task in remaining { task.cancel() }
         for task in remaining { await task.value }
+        // A client that closes its end after its last request still gets the answer.
+        await lastWaiting?.task.value
+        hasEnded = true
     }
 
     private func handle(line: Data, output: FileHandle) {
@@ -177,13 +206,27 @@ actor MCPServer {
         }
         switch method {
         case "initialize":
-            send(result: initializeResult(params: params), id: id, output: output)
+            whenSettled {
+                self.send(result: self.initializeResult(params: params), id: id, output: output)
+                self.hasInitialized = true
+            }
         case "ping":
             send(result: .object([:]), id: id, output: output)
         case "tools/list":
-            send(result: .object(["tools": .array(listing.listEntries)]), id: id, output: output)
+            whenSettled(reloadingTo: output) {
+                self.send(result: .object(["tools": .array(self.listing.listEntries)]), id: id, output: output)
+            }
         case "tools/call":
-            startCall(params: params, id: id, output: output)
+            guard isUpdated else {
+                startCall(params: params, id: id, output: output)
+                return
+            }
+            inFlight[id] = Task {
+                await self.reloadIfUpdated(output: output)
+                self.inFlight[id] = nil
+                guard !Task.isCancelled else { return }
+                self.startCall(params: params, id: id, output: output)
+            }
         default:
             send(error: MCPErrorCode.methodNotFound, message: "Method not found: \(method)", id: id, output: output)
         }
@@ -205,8 +248,125 @@ actor MCPServer {
             "protocolVersion": .string(version),
             "capabilities": .object(["tools": .object(["listChanged": .bool(true)])]),
             "serverInfo": .object(["name": .string(serverName), "version": .string(serverVersion)]),
-            "instructions": .string(instructions(listing)),
+            "instructions": .string(instructions(listing, client)),
         ])
+    }
+
+    // MARK: - Following what works
+
+    private func askClient(output: FileHandle) {
+        guard let ask = updates.askClient else { return }
+        let (settled, continuation) = AsyncStream<Void>.makeStream()
+        Task {
+            if let client = await ask() { self.follow(client, output: output) }
+            continuation.finish()
+        }
+        let limit = updates.limit
+        let waiting = Task {
+            await limit()
+            continuation.finish()
+        }
+        asking = Task {
+            for await _ in settled {}
+            waiting.cancel()
+            self.asking = nil
+        }
+    }
+
+    /// Runs `reply` at once unless the tool list isn't known yet.
+    private func whenSettled(reloadingTo output: FileHandle? = nil, _ reply: @escaping () -> Void) {
+        guard asking != nil || lastWaiting != nil || (output != nil && isUpdated) else { return reply() }
+        waitingCount += 1
+        let id = waitingCount
+        let (asking, earlier) = (asking, lastWaiting?.task)
+        lastWaiting = (id, Task {
+            await earlier?.value
+            await asking?.value
+            if let output { await self.reloadIfUpdated(output: output) }
+            reply()
+            if self.lastWaiting?.id == id { self.lastWaiting = nil }
+        })
+    }
+
+    /// Takes over what the user's Batty said it can do. Without an answer the list stays.
+    private func follow(_ client: RemoteClientTools, output: FileHandle) {
+        if !hasInitialized { self.client = client }
+        guard client.takes != .unknown else { return }
+        place(output: output) { [hasChannel] in client.place(of: $0, channelIsBuilt: hasChannel) }
+    }
+
+    private func place(output: FileHandle, _ place: (CapabilitiesVerbPayload) -> RemoteTerminalPlace) {
+        let payload = catalog.payload.placing(place)
+        guard payload != catalog.payload else { return }
+        catalog = MCPToolCatalog(payload: payload)
+        logger.notice("mcp tool list changed with the user's Batty")
+        if hasInitialized { sendListChanged(output: output) }
+    }
+
+    /// `status` and `capabilities` say what the user's Batty can do now, so their replies also
+    /// correct the list. With `on` host they say nothing about it.
+    private func learn(from result: MCPToolRunResult, toolName: String, output: FileHandle) {
+        guard remoteTerminal, hasChannel else { return }
+        let reply = Data(result.stdout.utf8)
+        switch toolName {
+        case "status":
+            guard let status = try? JSONDecoder().decode(StatusJSONPayload.self, from: reply), let client = status.client else { return }
+            follow(RemoteClientTools(client: client, message: status.message), output: output)
+        case "capabilities":
+            guard let payload = try? JSONDecoder().decode(CapabilitiesPayload.self, from: reply), let client = payload.client,
+                  RemoteClientTools(client: client).takes != .unknown else { return }
+            let places = Dictionary(payload.verbs.map { ($0.name, $0.remoteTerminal) }) { first, _ in first }
+            place(output: output) { places[$0.name] ?? $0.remoteTerminal }
+        default: return
+        }
+    }
+
+    private var isUpdated: Bool {
+        guard reloading == nil else { return true }
+        guard let now = updates.identity(), now != identity else { return false }
+        return unreadable?.identity != now || unreadable?.tries ?? 0 < Self.reloadTries
+    }
+
+    /// Every call that finds the file replaced waits for the same reload.
+    private func reloadIfUpdated(output: FileHandle) async {
+        if reloading == nil {
+            // Nobody would end a reload that starts now.
+            guard !inputHasEnded, isUpdated, let now = updates.identity() else { return }
+            reloading = Task { await self.reload(from: now, output: output) }
+        }
+        await reloading?.value
+    }
+
+    /// The new file describes itself. While an update is still being copied it can't, or has changed
+    /// again by now: then the old list stays and the next call tries again.
+    private func reload(from now: ExecutableIdentity, output: FileHandle) async {
+        let (runner, limit) = (runner, updates.reloadLimit)
+        let description = Task { await runner.run(["capabilities", "--json"]) }
+        let giveUp = Task {
+            await limit()
+            description.cancel()
+        }
+        let result = await withTaskCancellationHandler { await description.value } onCancel: { description.cancel() }
+        giveUp.cancel()
+        reloading = nil
+        guard result.exitCode == 0, updates.identity() == now,
+              let payload = try? JSONDecoder().decode(CapabilitiesPayload.self, from: Data(result.stdout.utf8))
+        else {
+            let tries = unreadable?.identity == now ? unreadable?.tries ?? 0 : 0
+            unreadable = (now, tries + 1)
+            logger.error("mcp: the replaced batty can't be read yet, exit \(result.exitCode, privacy: .public)")
+            return
+        }
+        identity = now
+        unreadable = nil
+        catalog = MCPToolCatalog(payload: payload)
+        notice = "Batty was updated to \(payload.cliVersion); the tool list was reloaded."
+        logger.notice("mcp tool list reloaded from \(payload.cliVersion, privacy: .public)")
+        sendListChanged(output: output)
+    }
+
+    private func sendListChanged(output: FileHandle) {
+        write(.object(["jsonrpc": .string("2.0"), "method": .string("notifications/tools/list_changed")]), output: output)
     }
 
     private var listing: MCPToolListing { listing(loaded: loadedGroups) }
@@ -236,29 +396,29 @@ actor MCPServer {
         case nil, .null?: fields = [:]
         case let .object(value)?: fields = value
         default:
-            send(result: Self.toolResult(text: "invalid arguments: arguments must be an object", isError: true), id: id, output: output)
+            sendTool(texts: ["invalid arguments: arguments must be an object"], isError: true, id: id, output: output)
             return
         }
         let seeGroups = "Call \(MCPToolGroup.metaToolName) with no arguments to see the groups."
         if let unknown = fields.keys.sorted().first(where: { !["enable", "call", "arguments"].contains($0) }) {
-            send(result: Self.toolResult(text: "invalid arguments: unknown argument \"\(unknown)\"", isError: true), id: id, output: output)
+            sendTool(texts: ["invalid arguments: unknown argument \"\(unknown)\""], isError: true, id: id, output: output)
             return
         }
         if fields["enable"] != nil, fields["call"] != nil {
-            send(result: Self.toolResult(text: "invalid arguments: pass `enable` or `call`, not both", isError: true), id: id, output: output)
+            sendTool(texts: ["invalid arguments: pass `enable` or `call`, not both"], isError: true, id: id, output: output)
             return
         }
         if let call = fields["call"] {
             guard let name = call.stringValue, name != MCPToolGroup.metaToolName, catalog.tool(named: name) != nil else {
                 let shown = call.stringValue.map { "\"\($0)\"" } ?? "call"
-                send(result: Self.toolResult(text: "unknown tool \(shown). \(seeGroups)", isError: true), id: id, output: output)
+                sendTool(texts: ["unknown tool \(shown). \(seeGroups)"], isError: true, id: id, output: output)
                 return
             }
             run(toolName: name, arguments: fields["arguments"], id: id, output: output)
             return
         }
         if fields["arguments"] != nil {
-            send(result: Self.toolResult(text: "invalid arguments: `arguments` needs `call`", isError: true), id: id, output: output)
+            sendTool(texts: ["invalid arguments: `arguments` needs `call`"], isError: true, id: id, output: output)
             return
         }
         guard let enable = fields["enable"] else {
@@ -271,19 +431,19 @@ actor MCPServer {
                     "loaded": .bool(loadedGroups.contains(group)),
                 ])
             }
-            send(result: Self.toolResult(text: Self.prettyJSON(.object(["groups": .array(groups)])), isError: false), id: id, output: output)
+            sendTool(texts: [Self.prettyJSON(.object(["groups": .array(groups)]))], isError: false, id: id, output: output)
             return
         }
         let offered = listing.offered
         let allowed = offered.map(\.rawValue)
         guard case let .array(values) = enable else {
-            send(result: Self.toolResult(text: "invalid arguments: argument \"enable\" must be an array", isError: true), id: id, output: output)
+            sendTool(texts: ["invalid arguments: argument \"enable\" must be an array"], isError: true, id: id, output: output)
             return
         }
         var requested: [MCPToolGroup] = []
         for value in values {
             guard let group = value.stringValue.flatMap(MCPToolGroup.init(rawValue:)), offered.contains(group) else {
-                send(result: Self.toolResult(text: "invalid arguments: argument \"enable\" must be one of: \(allowed.joined(separator: ", "))", isError: true), id: id, output: output)
+                sendTool(texts: ["invalid arguments: argument \"enable\" must be one of: \(allowed.joined(separator: ", "))"], isError: true, id: id, output: output)
                 return
             }
             if !requested.contains(group) { requested.append(group) }
@@ -291,7 +451,7 @@ actor MCPServer {
         let added = Set(requested).subtracting(loadedGroups)
         loadedGroups.formUnion(requested)
         if !added.isEmpty {
-            write(.object(["jsonrpc": .string("2.0"), "method": .string("notifications/tools/list_changed")]), output: output)
+            sendListChanged(output: output)
         }
         let names = Set(requested.flatMap(listing.toolNames))
         let tools = catalog.tools.filter { names.contains($0.name) }.map { listing.shown($0).listEntry }
@@ -308,7 +468,7 @@ actor MCPServer {
             "hints": .array(hints.map { .string($0) }),
             "callFallback": .string("Hosts that load tool schemas on demand may need to search for or select these tools before calling them. If they aren't in your tool list, use \(MCPToolGroup.metaToolName) with call and arguments."),
         ])
-        send(result: Self.toolResult(text: Self.prettyJSON(result), isError: false), id: id, output: output)
+        sendTool(texts: [Self.prettyJSON(result)], isError: false, id: id, output: output)
     }
 
     private static func prettyJSON(_ value: MCPJSONValue) -> String {
@@ -326,14 +486,14 @@ actor MCPServer {
         case let .object(fields)?:
             callArguments = fields
         default:
-            send(result: Self.toolResult(text: "invalid arguments: arguments must be an object", isError: true), id: id, output: output)
+            sendTool(texts: ["invalid arguments: arguments must be an object"], isError: true, id: id, output: output)
             return
         }
         let argv: [String]
         do {
             argv = try catalog.arguments(forToolName: name, callArguments: callArguments)
         } catch {
-            send(result: Self.toolResult(text: "invalid arguments: \(error.description)", isError: true), id: id, output: output)
+            sendTool(texts: ["invalid arguments: \(error.description)"], isError: true, id: id, output: output)
             return
         }
         let runner = runner
@@ -348,24 +508,25 @@ actor MCPServer {
         inFlight[id] = nil
         // A cancelled request gets no reply (MCP cancellation).
         guard !cancelled else { return }
+        learn(from: result, toolName: toolName, output: output)
         if let signal = result.signal {
             let readOnly = catalog.tools.first { $0.name == toolName }?.annotations.readOnlyHint ?? false
             var text = "The batty command was stopped by signal \(signal) before it finished."
             if !readOnly { text += " " + UnansweredText.mayHaveBeenDone }
             if !result.stderr.isEmpty { text += "\n" + result.stderr }
             if !result.stdout.isEmpty { text += "\n" + result.stdout }
-            send(result: Self.toolResult(text: text, isError: true), id: id, output: output)
+            sendTool(texts: [text], isError: true, id: id, output: output)
         } else if result.exitCode == 0 {
-            send(result: Self.toolResult(texts: Self.successTexts(stdout: result.stdout, stderr: result.stderr), isError: false), id: id, output: output)
+            sendTool(texts: Self.successTexts(stdout: result.stdout, stderr: result.stderr), isError: false, id: id, output: output)
         } else if Self.resultExitCodes.contains(result.exitCode) {
-            send(result: Self.toolResult(texts: Self.waitResultTexts(stdout: result.stdout, stderr: result.stderr), isError: false), id: id, output: output)
+            sendTool(texts: Self.waitResultTexts(stdout: result.stdout, stderr: result.stderr), isError: false, id: id, output: output)
         } else if result.exitCode == XPCExitCode.requestFailed, let text = Self.refusalText(stderr: result.stderr, stdout: result.stdout) {
-            send(result: Self.toolResult(text: text, isError: true), id: id, output: output)
+            sendTool(texts: [text], isError: true, id: id, output: output)
         } else {
             var text = "exit \(result.exitCode): \(catalog.exitCodeMeaning(result.exitCode))"
             if !result.stderr.isEmpty { text += "\n" + result.stderr }
             if !result.stdout.isEmpty { text += "\n" + result.stdout }
-            send(result: Self.toolResult(text: text, isError: true), id: id, output: output)
+            sendTool(texts: [text], isError: true, id: id, output: output)
         }
     }
 
@@ -431,15 +592,14 @@ actor MCPServer {
         return [text + "\n"]
     }
 
-    private static func toolResult(text: String, isError: Bool) -> MCPJSONValue {
-        toolResult(texts: [text], isError: isError)
-    }
-
-    private static func toolResult(texts: [String], isError: Bool) -> MCPJSONValue {
-        .object([
+    /// The reply of a tool call, with what the agent should know once.
+    private func sendTool(texts: [String], isError: Bool, id: MCPJSONValue, output: FileHandle) {
+        let texts = texts + [notice].compactMap { $0 }
+        notice = nil
+        send(result: .object([
             "content": .array(texts.map { .object(["type": .string("text"), "text": .string($0)]) }),
             "isError": .bool(isError),
-        ])
+        ]), id: id, output: output)
     }
 
     private func send(result: MCPJSONValue, id: MCPJSONValue, output: FileHandle) {
@@ -455,6 +615,7 @@ actor MCPServer {
     }
 
     private func write(_ message: MCPJSONValue, output: FileHandle) {
+        guard !hasEnded else { return }
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
         guard var data = try? encoder.encode(message) else { return }

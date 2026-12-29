@@ -1501,7 +1501,7 @@ In a remote terminal, `batty` (if installed on the server) can ask the Batty on 
 
 `batty new`, `batty project list`, `batty project open`, `batty project create`, `batty project edit`, `batty status`, `batty ping` and the `batty server` commands take `--on host`, which uses the server's Batty on purpose; the command says so, and doesn't start Batty there if it isn't running. With `--from-session` it also needs `--session` and the id of a Session in that Batty, because a remote terminal isn't in one.
 
-`batty capabilities --json` gives the same answer for each command as `remoteTerminal`, and the MCP server lists only the tools that work there.
+`batty capabilities --json` gives the same answer for each command as `remoteTerminal`, and the MCP server lists only the tools that work there. From Batty 1.6.11 on the server: it asks the Batty on your Mac what it can do, for 4 seconds at most: a command that an older Batty there can't do is marked `refused`, and `client` in the JSON names your Mac, its Batty version and the reason. If your Mac sleeps or isn't connected, nothing is left out. The MCP server follows the same answer, and after an update of Batty on the server it reloads its tools with the next call and tells the agent; an MCP server that was started before Batty 1.6.11 needs one restart of the agent. A tool that can use either Batty has `on`, with `host` for the one on the server.
 
 ## Send feedback
 

@@ -107,7 +107,19 @@ nonisolated enum MCPInstructions {
         return remoteTerminal ? line : line + " Tools not in your list: `\(MCPToolGroup.metaToolName)` with `call` and `arguments`."
     }
 
-    static func text(environment: [String: String], listing: MCPToolListing, cliName: String, own: ServiceNames.Variant = ServiceNames.current) -> String {
+    /// Why tools are missing, or why the listed ones may not work now.
+    private static func clientLine(_ client: RemoteClientTools?, listing: MCPToolListing) -> String? {
+        guard let client else { return nil }
+        switch client.takes {
+        case .nothing: return nil
+        case .unknown: return client.problem.map { "Right now: \($0) The tools stay listed." }
+        case .only:
+            guard listing.catalog.payload.verbs.contains(where: { !client.accepts($0.name) }) else { return nil }
+            return "\(client.name) is too old for some commands, so their tools aren't listed; `capabilities` names them. The user can update it there."
+        }
+    }
+
+    static func text(environment: [String: String], listing: MCPToolListing, client: RemoteClientTools? = nil, cliName: String, own: ServiceNames.Variant = ServiceNames.current) -> String {
         let outside = "You are not running in a Batty Pane (no BATTY_* environment). These tools act on Batty's focused Session, Tab or Pane unless you pass ids; use them only when the user asks for Batty."
         let resolution = AgentContextNote.resolve(environment: environment, own: own)
         let remoteTerminal = resolution.isRemoteTerminal
@@ -121,7 +133,9 @@ nonisolated enum MCPInstructions {
         case .notInBatty:
             lines = [outside]
         case let .remoteTerminal(context):
-            lines = AgentContextNote.remoteTerminalLines(context: context, cliName: cliName, hasChannel: BelfryTerminalContext.hasChannel(in: environment), own: own)
+            lines = AgentContextNote.remoteTerminalLines(context: context, cliName: cliName, hasChannel: BelfryTerminalContext.hasChannel(in: environment),
+                                                         problem: client?.takes == .nothing ? client?.problem : nil, own: own)
+            if let line = clientLine(client, listing: listing) { lines.append(line) }
         case let .incomplete(description):
             lines = [outside, "BATTY_* is incomplete (\(description)); pass ids explicitly."]
         }

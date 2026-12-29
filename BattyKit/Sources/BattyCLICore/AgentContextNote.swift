@@ -86,10 +86,19 @@ public nonisolated enum AgentContextNote {
     }
 
     /// The note for a remote terminal Belfry spawned. Without a channel this CLI
-    /// can't reach the Batty the user is looking at, except with `notify`.
-    public static func remoteTerminalLines(context: BelfryTerminalContext, cliName: String, hasChannel: Bool, own: ServiceNames.Variant = ServiceNames.current) -> [String] {
+    /// can't reach the Batty the user is looking at, except with `notify`. `problem`, a whole
+    /// sentence, says why that Batty takes no requests although there is a channel.
+    public static func remoteTerminalLines(context: BelfryTerminalContext, cliName: String, hasChannel: Bool, problem: String? = nil, own: ServiceNames.Variant = ServiceNames.current) -> [String] {
         let host = context.hostLabel
         let app = own.appProductName
+        if hasChannel, let problem {
+            return [
+                "You are running in a remote terminal on \(host) (Belfry terminal \(context.terminalID)), not in a Batty Pane. The user sees it in Batty on another Mac.",
+                "`\(cliName)` can't use the user's Batty from here: \(problem) Until that changes, most of its commands are refused; `\(cliName) capabilities` says which.",
+                "To save this Session as a Project, ask the user to choose Projects > Save Session as Project… in Batty on their Mac, with Server and Open on set to \(host).",
+                "`belfry context` (`belfry-beta context` for Belfry Beta) says what you can do here, if installed.",
+            ]
+        }
         return [
             "You are running in a remote terminal on \(host) (Belfry terminal \(context.terminalID)), not in a Batty Pane. The user sees it in Batty on another Mac.",
             (hasChannel

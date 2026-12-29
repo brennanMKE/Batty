@@ -181,7 +181,7 @@ struct MCPToolGroupsTests {
     }
 
     /// The list leaves out exactly the options that the command refuses there, so the two can't
-    /// drift apart. `on` is never a parameter.
+    /// drift apart.
     @Test func aChannelListsOnlyWhatCanBeSent() throws {
         let catalog = catalog(Self.remoteOn)
         let listed = Dictionary(uniqueKeysWithValues: remoteListing(Set(MCPToolGroup.allCases), channel: true).listedTools.map { ($0.name, $0) })
@@ -190,11 +190,12 @@ struct MCPToolGroupsTests {
             "background-set": ["background-image": .string("x")], "background-image": ["background-set": .string("x")],
             "remote-root": ["remote": .string("x")], "opens-on": ["remote": .string("x")], "session": ["from-session": .bool(true)],
         ]
+        let own: Set<String> = [RemoteTargetOption.key]
         for (path, required) in [("project create", ["from-session": .bool(true)]), ("project edit", ["target": .string("Site")]), ("project open", ["name": .string("Site")]), ("background apply", [:])] as [(String, [String: MCPJSONValue])] {
             let name = MCPToolCatalog.toolName(forVerbPath: path)
             let verb = try #require(catalog.verb(forToolName: name))
             var refused: Set<String> = []
-            for (key, property) in verb.inputSchema.properties where !MCPToolCatalog.hiddenKeys(verb).contains(key) && required[key] == nil {
+            for (key, property) in verb.inputSchema.properties where !MCPToolCatalog.hiddenKeys(verb).union(own).contains(key) && required[key] == nil {
                 let value: MCPJSONValue = switch property.type {
                 case "boolean": .bool(true)
                 case "integer": .int(50)
@@ -302,6 +303,25 @@ struct MCPToolGroupsTests {
         }
     }
 
+    /// Where both Battys are a choice. A call that passes it is sent on, and the command decides.
+    @Test func onIsListedOnlyInARemoteTerminal() throws {
+        func withOn(_ listing: MCPToolListing) -> Set<String> {
+            Set(listing.listedTools.filter { $0.inputSchema["properties"]?["on"] != nil }.map(\.name))
+        }
+        let all = Set(MCPToolGroup.allCases)
+        #expect(withOn(remoteListing(all, channel: true)) == [
+            "new", "status", "ping", "project_list", "project_open", "project_create", "project_edit",
+            "server_start", "server_serve", "server_list", "server_wait", "server_stop",
+        ])
+        #expect(withOn(remoteListing(all)).isEmpty)
+        #expect(withOn(MCPToolListing(catalog: catalog(Self.remoteOn), loaded: all)).isEmpty)
+        let create = try #require(remoteListing(all, channel: true).listedTools.first { $0.name == "project_create" })
+        #expect(create.inputSchema["properties"]?["on"]?["enum"] == .array([.string("host")]))
+        #expect(create.inputSchema["properties"]?["on"]?["description"]?.stringValue?.contains("options that aren't listed here") == true)
+        #expect(try catalog(Self.remoteOn).arguments(forToolName: "status", callArguments: ["on": .string("host")]) == ["status", "--on=host", "--json"])
+        #expect(try catalog(Self.remoteOn).arguments(forToolName: "status", callArguments: ["on": .string("client")]).contains("--on=client"))
+    }
+
     /// What shares for as long as the server runs is offered only where it works.
     @Test func sharingWithTheServerIsOfferedOnlyInARemoteTerminal() throws {
         func options(_ name: String, _ listing: MCPToolListing) throws -> Set<String> {
@@ -313,7 +333,7 @@ struct MCPToolGroupsTests {
         let local = MCPToolListing(catalog: catalog(Self.remoteOn), loaded: [.servers])
         #expect(try options("server_start", remote).isSuperset(of: ["open", "tailnet"]))
         #expect(try options("server_serve", remote).isSuperset(of: ["open", "tailnet"]))
-        #expect(try options("server_start", remote).isDisjoint(with: ["url", "on", "no-process-view"]))
+        #expect(try options("server_start", remote).isDisjoint(with: ["url", "no-process-view"]))
         #expect(try !options("server_serve", remote).contains("engine"))
         #expect(try options("server_start", local).isDisjoint(with: ["open", "tailnet", "on"]))
         #expect(try options("server_serve", local).contains("open") && !options("server_serve", local).contains("tailnet"))

@@ -22,13 +22,13 @@ struct MCPCommand: ParsableCommand {
             fputs("batty: cannot locate this executable to run tools\n", stderr)
             throw ExitCode.failure
         }
-        let payload = CapabilitiesCommand.buildPayload()
+        let environment = ProcessInfo.processInfo.environment
+        let payload = CapabilitiesCommand.buildPayload(channelIsBuilt: CapabilitiesCommand.channelIsBuilt(in: environment))
         let catalog = MCPToolCatalog(payload: payload)
         let startupGroups = MCPToolGroup.startupGroups(
             allToolsFlag: allTools,
             defaults: UserDefaults(suiteName: ServiceNames.current.appBundleIdentifier)
         )
-        let environment = ProcessInfo.processInfo.environment
         let cliName = ServiceNames.current.cliCommandName
         let server = MCPServer(
             catalog: catalog,
@@ -38,8 +38,9 @@ struct MCPCommand: ParsableCommand {
             startupGroups: startupGroups,
             remoteTerminal: AgentContextNote.resolve(environment: environment).isRemoteTerminal,
             hasChannel: RemoteVerbTable.channelIsBuilt && BelfryTerminalContext.hasChannel(in: environment),
-            instructions: { listing in
-                MCPInstructions.text(environment: environment, listing: listing, cliName: cliName)
+            updates: .live(executableURL: executableURL, environment: environment),
+            instructions: { listing, client in
+                MCPInstructions.text(environment: environment, listing: listing, client: client, cliName: cliName)
             }
         )
         // The root command is a blocking ParsableCommand, so bridge here.

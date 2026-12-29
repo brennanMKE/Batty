@@ -41,7 +41,7 @@ nonisolated struct RemoteClientStatus {
     }
 
     /// " 1.6.11" from "Batty/1.6.11".
-    private static func version(of app: String?) -> String {
+    static func version(of app: String?) -> String {
         let parts = app?.split(separator: "/", maxSplits: 1) ?? []
         return parts.count == 2 ? " \(parts[1])" : ""
     }

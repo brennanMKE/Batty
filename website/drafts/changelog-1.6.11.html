@@ -116,6 +116,12 @@
                 terminal that already runs. The agent texts say to tell you which Pane needs you, never to answer for you,
                 and that <code>batty pane output</code> includes what you typed, unless the program hides it. It needs Batty
                 1.6.11 on the server only. (#1347)</li>
+                <li><strong><code>batty capabilities</code> and the MCP tools in a remote terminal follow the Batty you look
+                at.</strong> A command that it can&rsquo;t do is marked as refused, with the reason, and its tool isn&rsquo;t
+                listed. When your Mac sleeps or isn&rsquo;t connected, nothing is left out. (#1052)</li>
+                <li><strong>A running agent gets the new MCP tools after an update of Batty.</strong> With its next call the
+                server reloads its tools and says so. An agent that was started before Batty 1.6.11 has to be restarted
+                once. (#1052)</li>
                 <li><strong>System Metrics lists the 10 processes that use the most memory or CPU.</strong> Click Show All for the
                 rest. (#1010)</li>
             </ul>

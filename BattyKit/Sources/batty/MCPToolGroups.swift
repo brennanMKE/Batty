@@ -116,7 +116,10 @@ nonisolated struct MCPToolListing: Sendable {
     private func isAvailable(_ name: String) -> Bool {
         guard let tool = catalog.tool(named: name) else { return false }
         guard remoteTerminal else { return !RemoteVerbTable.onlyInRemoteTerminal.contains(tool.verb.name) }
-        return RemoteVerbTable.works(tool.verb.name, channelIsBuilt: channelIsBuilt)
+        // The verb's own mark also covers what the user's Batty can't do, and verbs of a newer `batty`
+        // that the table here doesn't know.
+        guard tool.verb.remoteTerminal != .refused else { return false }
+        return channelIsBuilt || RemoteVerbTable.rules[tool.verb.name] == nil || RemoteVerbTable.works(tool.verb.name, channelIsBuilt: false)
     }
 
     /// In a remote terminal the `remote` group has none of the tools its description names.

@@ -16,7 +16,7 @@ public nonisolated enum RemoteTerminalPlace: String, Codable, Sendable, CaseIter
 
 /// The `batty capabilities [--json]` wire shape (#0384): a static,
 /// compiled-in description of this CLI build's verb roster and exit-code
-/// vocabulary. Never crosses XPC — the CLI and the app ship in the same
+/// vocabulary, and in a remote terminal the Batty showing it. Never crosses XPC — the CLI and the app ship in the same
 /// bundle, so the CLI already knows its own surface without asking the app,
 /// and this must succeed even when Batty is not running at all.
 public nonisolated struct CapabilitiesVerbPayload: Codable, Sendable, Equatable {
@@ -38,8 +38,8 @@ public nonisolated struct CapabilitiesVerbPayload: Codable, Sendable, Equatable 
     /// their schema key and verbs by path, at most 300 characters. Omitted
     /// when nil.
     public let agentNotes: String?
-    /// What the verb does in a remote terminal now; the same value wherever
-    /// `capabilities` runs.
+    /// What the verb does in a remote terminal. Inside one it is what works there now, with the
+    /// Batty that shows it; anywhere else, what this build can do.
     public let remoteTerminal: RemoteTerminalPlace
 
     public init(
@@ -58,6 +58,30 @@ public nonisolated struct CapabilitiesVerbPayload: Codable, Sendable, Equatable 
         self.annotations = annotations
         self.agentNotes = agentNotes
         self.remoteTerminal = remoteTerminal
+    }
+
+    public func placed(_ place: RemoteTerminalPlace) -> CapabilitiesVerbPayload {
+        CapabilitiesVerbPayload(name: name, abstract: abstract, aliases: aliases, inputSchema: inputSchema,
+                                annotations: annotations, agentNotes: agentNotes, remoteTerminal: place)
+    }
+}
+
+/// The Batty showing the remote terminal that `capabilities` ran in.
+public nonisolated struct CapabilitiesClientPayload: Codable, Sendable, Equatable {
+    public let answers: Bool
+    /// As in `status --json`: `ok`, or why it doesn't answer.
+    public let status: String
+    public let mac: String?
+    public let app: String?
+    /// Why verbs are refused, or why nobody answers. Nil when all is well.
+    public let reason: String?
+
+    public init(answers: Bool, status: String, mac: String?, app: String?, reason: String?) {
+        self.answers = answers
+        self.status = status
+        self.mac = mac
+        self.app = app
+        self.reason = reason
     }
 }
 
@@ -81,17 +105,27 @@ public nonisolated struct CapabilitiesPayload: Codable, Sendable, Equatable {
     /// own `$schema`, so this key makes that choice explicit rather than
     /// assumed.
     public let jsonSchemaDialect: String
+    /// Only in a remote terminal.
+    public let client: CapabilitiesClientPayload?
 
     public init(
         cliVersion: String,
         verbs: [CapabilitiesVerbPayload],
         exitCodes: [CapabilitiesExitCodePayload],
-        jsonSchemaDialect: String
+        jsonSchemaDialect: String,
+        client: CapabilitiesClientPayload? = nil
     ) {
         self.cliVersion = cliVersion
         self.verbs = verbs
         self.exitCodes = exitCodes
         self.jsonSchemaDialect = jsonSchemaDialect
+        self.client = client
+    }
+
+    /// The same with each verb where `place` puts it.
+    public func placing(_ place: (CapabilitiesVerbPayload) -> RemoteTerminalPlace) -> CapabilitiesPayload {
+        CapabilitiesPayload(cliVersion: cliVersion, verbs: verbs.map { $0.placed(place($0)) }, exitCodes: exitCodes,
+                            jsonSchemaDialect: jsonSchemaDialect, client: client)
     }
 
     /// Listed only in builds that list the `remote` verbs.
