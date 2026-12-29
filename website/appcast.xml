@@ -27,6 +27,29 @@
         Newest item must come first — Sparkle ranks by sparkle:version.
     -->
     <item>
+      <title>1.6.11</title>
+      <pubDate>Tue, 29 Dec 2026 22:02:00 +0000</pubDate>
+      <sparkle:minimumSystemVersion>15.6</sparkle:minimumSystemVersion>
+      <sparkle:releaseNotesLink>https://batty.sstools.co/changelog.html#v1-6-11</sparkle:releaseNotesLink>
+      <description><![CDATA[
+        <h2>batty commands work in remote terminals without a question</h2>
+        <p>An agent in a remote terminal can name and color its Session, save it as a Project, open Tabs and views, and show you a web page. Nothing asks you first. To refuse all of it for a server, choose Never in Settings &gt; Remote Terminals.</p>
+        <p>Ask an agent to bring a terminal to the front, and it does. What you type before that terminal is connected is lost; with a long history on a slow connection that can take many seconds.</p>
+        <p>Every saved Project can be edited. A Project now has one folder, and you choose where to open it: Return for this Mac, Control-Return for a remote. Projects that had a server open on this Mac unless you choose the remote.</p>
+        <p>&#8984;W now ends a remote terminal that only you use, and asks first when a program runs in it. &#8997;&#8984;W disconnects and leaves it running.</p>
+        <p><strong>Update your Macs at about the same time.</strong> Most of this needs 1.6.11 on the server and on the Mac you look at. A Shared Project that you save in 1.6.11 has no server setting any more for a Mac with 1.6.10.</p>
+        <p><strong>Restart agents that are already running, once,</strong> so that they get the new batty tools.</p>
+        <p><strong>Updating from 1.6.6 or earlier:</strong> quit programs that matter first. The old terminal helper still leads this one update, and in a very rare case running terminals could end.</p>
+      ]]></description>
+      <enclosure
+        url="https://batty.sstools.co/downloads/Batty-1.6.11.dmg"
+        sparkle:version="202612292151"
+        sparkle:shortVersionString="1.6.11"
+        sparkle:edSignature="L7JkXsb236HnwJHZuymtUeCIfqWjGVQIwPn4j65+Vxab6nFmsXcTXh4bEzcICtpfPMBpzjxC/boBDIAO1a0LAg=="
+        length="65060618"
+        type="application/octet-stream" />
+    </item>
+    <item>
       <title>1.6.10</title>
       <pubDate>Mon, 28 Dec 2026 13:27:00 +0000</pubDate>
       <sparkle:minimumSystemVersion>15.6</sparkle:minimumSystemVersion>
