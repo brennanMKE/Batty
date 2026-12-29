@@ -77,7 +77,7 @@ same way.
 | The picture | One window, full-size PNG through `/usr/sbin/screencapture -l` (Windows `Sources/WindowKit/WindowCapture.swift:10`, `:29`). No whole display, no size, no other format | To build | To build |
 | On disk | Requests, answers and PNGs in files, kept up to 24 hours (`main.swift:21-25`, `:41`) | Nothing | Nothing |
 | Speed | Looks for requests twice a second (`main.swift:205`), then starts a process | Direct | Direct |
-| Locked screen | Wakes the display for every request (`main.swift:103-119`) | Our choice | Our choice |
+| Locked screen | Only when the screen is locked: wakes the display first, also for `list` (`main.swift:103-119`) | Our choice | Our choice |
 | Oldest macOS | 26 (Windows `Package.swift:8`) | 15 (Belfry `Package.swift:8`) | 15 |
 
 `shotd` would need a new protocol, a new capture path, a way to install it and a way to stop other
@@ -349,15 +349,19 @@ From a VM with macOS 26.6.2, one display (Windows `docs/prompt-kinds.md`):
   lock gets a window too (`:18`): about 4 × 4 points for most kinds, but nearly or exactly its full
   size for Accessibility, keychain items and the administrator password (`:25-46`). It waits; it has ended when its
   window id has left the list (`:21`).
-- In a session that isn't in front (another user, or the login window), macOS refuses privacy
-  requests by itself, while passwords, keychain items and Accessibility wait (`:19`).
-- `promptwatch` keeps reporting behind a lock and says why its list is incomplete: `screen-locked`,
-  `cannot-list-windows`, `session-not-in-front`, `login-window`
-  (Windows `docs/promptwatch-events.md:66`, `:77`).
+- In a session that isn't in front (another user, or the login window), macOS refused by
+  itself the privacy requests that were tried: camera, contacts and the Desktop folder. Passwords,
+  keychain items and Accessibility wait (`:19`; "Prompts in a session that is not in front"). The
+  other kinds weren't tried.
+- `promptwatch` keeps reporting behind a lock. When it can't tell there whether a prompt is still
+  open, it says so with the reason `screen-locked`. The other reasons aren't about the lock
+  (Windows `docs/promptwatch-events.md:66`, `:77`): `cannot-list-windows` means that it sees nothing
+  at all, and `session-not-in-front` and `login-window` mean that another session or the login window
+  is in front. Those two come only with `promptwatch` 1.1.1, which isn't released yet.
 - `shotd` gets past a lock only by waking the display, and only on a Mac that asks for no
   password then (Windows `Sources/shotd/main.swift:48-52`).
 
-**Not known, on macOS 26 and 27** (E3 to E5): what a picture of the whole display shows while
+**Not known, on macOS 26 and 27** (E3 to E5; on 27 only a person can find out): what a picture of the whole display shows while
 locked, with the display asleep, with the screen saver and with no display attached; whether a
 picture of one prompt window works while locked; whether a 4 × 4 prompt grows to full size at the
 unlock.
@@ -402,16 +406,33 @@ builds only.
 **Who.** An agent runs what needs no answer to a dialog: in Windows' VM bench, started through
 the guest agent that the image has already allowed to record the screen
 (Windows `docs/prompt-kinds.md:316`, `issues/0015.md:107`), with PromptLab raising the prompts and
-refusing them as its scenarios do. A person does everything that grants a permission, answers a
-reminder, or needs real hardware. Agents never answer a dialog.
+refusing them as its scenarios do. **The bench does answer one dialog with Allow:** macOS's Screen
+Recording reminder for its own guest agent, once in each clone, before the scenarios start (Windows
+`scripts/guest/scenario.sh`, `prepare`). That happens only in the disposable VM. On a real Mac, and
+for Belfry's helper anywhere, an agent never allows anything: a person grants the permission and
+answers the reminder.
+
+**What the VM can't do** (Windows `issues/0039.md`, "Notes"), so it falls to a person in P1:
+
+- macOS 27: the image has only 26.6.2, in English.
+- Two displays, or none: it always has one.
+- The unlock with a password. Display sleep locks the VM, and waking it unlocks it without one. A lock
+  that needs the password can be made and photographed, but not ended.
+- A second user's session in front, which needs a password typed at the login window. The VM can only
+  put the login window in front of the one user's session.
+
+**What the gate can't have without P1:** whether the helper can hold the permission and keep it over
+an update (E1), how often macOS asks again (E6), and everything in the list above. W1 alone answers
+only for macOS 26.6.2 with one display. If the user leaves a part of P1 out, it stands under
+"Results" as not tested.
 
 | | Question | Who | If the result is bad |
 |---|---|---|---|
 | E1 | Can a launchd agent inside Belfry.app hold Screen Recording under its own name, keep it over an update of the app, and be started on demand? What does System Settings call it? | **Person**, on a test Mac or in a VM: install two signed builds one after the other, grant once | A tiny app bundle as the helper; else Belfry.app itself captures (works only while it runs) |
 | E2 | With Screen Recording given to a program, can the programs in its terminals record too? (Checked with the VM's granted guest agent and a child of it.) | Agent, VM | If children can't: capture in belfry-host becomes possible, but the helper stays the plan. If they can (expected): the helper is required, and Belfry's Settings must never suggest granting belfry-host |
-| E3 | Unlocked: does a picture of the whole display show each kind of prompt, the secure ones too (keychain, administrator password, the password field)? On macOS 26 and 27, with ScreenCaptureKit and not `screencapture`, which is what was seen so far (#1365, "Does a picture show the prompt?") | Agent, VM (27 when an image exists) | Prompts that don't show are listed in Help; the view still serves the rest, and the words from `prompts/1` cover them |
-| E4 | Locked: what does the whole display show (lock screen, black, the desktop)? Does a picture of one prompt window work, for a prompt from before the lock and for one raised behind it? Does a 4 × 4 prompt grow at the unlock? | Agent, VM (lock by display sleep, as Windows' scenarios do) | Expected bad for the whole display: layer 1 of "The locked screen" is the answer. Layer 2 is filed only on a yes |
-| E5 | Display asleep, screen saver running, no display attached, two displays, another user's session in front: what do the display list and a picture give? Does a power assertion hold off the lock? Does one picture, or one every 5 seconds, keep the display awake by itself (`pmset -g assertions`)? | Agent, VM, for sleep, screen saver and sessions. **Person** for a Mac without a display and one with two | `asleep` and `noDisplay` stay plain states. If captures keep the display awake: stop live sooner (question 2) |
+| E3 | Unlocked: does a picture of the whole display show each kind of prompt, the secure ones too (keychain, administrator password, the password field)? On macOS 26 and 27, with ScreenCaptureKit and not `screencapture`, which is what was seen so far (#1365, "Does a picture show the prompt?") | Agent, VM, for 26.6.2 with one display. **Person** for macOS 27 | Prompts that don't show are listed in Help; the view still serves the rest, and the words from `prompts/1` cover them |
+| E4 | Locked: what does the whole display show (lock screen, black, the desktop)? Does a picture of one prompt window work, for a prompt from before the lock and for one raised behind it? Does a 4 × 4 prompt grow at the unlock? | Agent, VM, for 26.6.2: locked by display sleep, with an unlock by waking; locked with a password, without the unlock. **Person** for the unlock with a password, and for macOS 27 | Expected bad for the whole display: layer 1 of "The locked screen" is the answer. Layer 2 is filed only on a yes |
+| E5 | Display asleep, screen saver running, no display attached, two displays, another user's session in front: what do the display list and a picture give? Does a power assertion hold off the lock? Does one picture, or one every 5 seconds, keep the display awake by itself (`pmset -g assertions`)? | Agent, VM, for sleep, screen saver, the power assertion, and the login window in front. **Person** for another user's session in front, a Mac without a display, one with two, and macOS 27 | `asleep` and `noDisplay` stay plain states. If captures keep the display awake: stop live sooner (question 2) |
 | E6 | The Screen Recording reminder ("…requesting to bypass the system private window picker…"): when does it come for the helper, how often, also for one picture every 5 seconds? Does the capture still work while it is unanswered, and after "Open System Settings" instead of Allow? What does the menu bar show during a capture? Apple reduced it to monthly in macOS 15, less for apps in regular use (press reports of 2024; nothing from Apple on 26 or 27) | **Person** answers the reminder; an agent can move a disposable VM's clock forward and record what appears | If captures stop until someone answers: the view says "<server> asks someone at the Mac to confirm screen recording", Belfry's Settings warn about it at the switch, and a server nobody visits is named in Help as a poor fit. If every capture reminds: the feature isn't worth shipping; stop after B1 |
 | E7 | Cost on the server of one capture and of one every 5 seconds: time, processor, memory of the helper | Agent, VM; a person once on real hardware | Longer pause between pictures |
 | E8 | Sizes of real desktops at 1600 × 1000 and 3200 × 2000, JPEG at three qualities and HEIC; whether small text stays readable | Agent, VM, with made-up content only | Other default quality; HEIC in the first version |
@@ -421,7 +442,8 @@ The results go into this document under "Results", before anything after B1 is b
 ## 6. Issues
 
 Milestone **Server screenshots**, target **1.8.0**, children of #1365 (Batty's style: `Milestone`
-and `Target` rows, `issues/1365.md:11-12`). Belfry and Windows file theirs in their own trackers.
+and `Target` rows, `issues/1365.md:11-12`). Belfry and Windows file theirs in their own trackers;
+W1 is Windows 0039, in its milestone M8.
 Batty's are filed: A1 to A5
 are #1366 to #1370. Each is one plan, implement and review pass. Every issue is covered by unit tests with injected
 clocks and fakes; no waiting in tests; no UI test unless named.
@@ -429,8 +451,8 @@ clocks and fakes; no waiting in tests; no UI test unless named.
 | | Repository | Title | Scope | Acceptance | Depends on |
 |---|---|---|---|---|---|
 | B1 | Belfry | A helper takes one reduced picture of a display | New target `belfry-screen`: display list, one ScreenCaptureKit frame at a given pixel box, JPEG, hash, states (`locked`, `asleep`, `noDisplay`, `noPermission`), permission check that never asks. Capture behind a protocol so tests use a fake. Debug-only switch that writes one picture to a file, for section 5 | Tests: fitting and clamping the size, never enlarging, the hash, each state from fake inputs, the size cap with re-encoding. Nothing in the tests touches the real screen | none |
-| W1 | Windows | VM scenarios: what a picture shows of each prompt, unlocked and locked | Scenarios in the VM bench that raise each PromptLab prompt, lock, sleep and start the screen saver, run B1's tool, and record what the pictures show (E2 to E5, E7, E8). Results as a table for this document; pictures stay in the VM's results folder | Each cell of E2 to E5 has an answer or "not possible in a VM" | B1 |
-| P1 | Belfry | Checks for a person: granting, updating, the reminder | A checklist for E1, E6 and the hardware parts of E5, with the two signed builds it needs. They carry B1's helper and a trial LaunchAgent, for this test only; the shipping version is B3. **The user's work**; the owner signs the builds | The answers are in this document | B1 |
+| W1, Windows 0039 | Windows | VM scenarios: what a picture shows of each prompt, unlocked and locked | Scenarios in the VM bench that raise each PromptLab prompt, lock, sleep and start the screen saver, run B1's tool, and record what the pictures show (E2 to E5, E7, E8). Results as a table for this document; pictures stay in the VM's results folder | Each cell of E2 to E5 has an answer or "not possible in a VM"; what isn't possible there is in P1 | B1 |
+| P1 | Belfry | Checks for a person: granting, updating, the reminder, and what the VM can't do | A checklist for E1 and E6; for macOS 27 (E3 to E5); for two displays, none, and another user's session in front (E5); and for the unlock with a password (E4). On a test Mac that isn't in use, or in a VM where that is enough, with the two signed builds it needs. They carry B1's helper and a trial LaunchAgent, for this test only; the shipping version is B3. **The user's work**; the owner signs the builds | Each answer is in this document, or "not tested" where the user leaves it out | B1 |
 | | | **Gate: the user reads the results and says go, change or stop** | | | W1, P1 |
 | B2 | Belfry | `screen/1`: a paired device asks for a picture | Protocol types, the service (requests only), `screen/1`, the device permission `screen`, the switch file and `belfry screen on\|off\|status`, limits, the wire documentation in `docs/batty-integration.md`. The helper is behind a protocol; `test-server --screen-image FILE` serves a fixed picture for Batty's tests, as `--prompt-events` does | Tests: refused without the permission, `off` without the switch, `unchanged` for an equal hash, an oversized picture, an unknown display, `busy`, no CLI verb or local route returns a picture, not listed on Linux | B1, gate |
 | B3 | Belfry | Belfry.app ships and starts the helper | The helper and its LaunchAgent in the bundle, registered when the switch goes on and removed when it goes off; XPC with the signature check on both ends; the Settings rows (switch, permission state, the button that asks macOS); `check-signatures.sh` knows the new helper | Tests: the plist equals the generated one, registration follows the switch, a peer with another signature is refused (fake requirement). By hand in a VM: on, grant, a picture arrives; off, the agent is gone | B1, gate |
