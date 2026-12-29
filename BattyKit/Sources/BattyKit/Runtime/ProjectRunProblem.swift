@@ -420,7 +420,7 @@ extension ProjectRunProblem {
             return edit(String(localized: "The startup command of \(name(tab)) has a tab character, which can't be typed on \(server). Use spaces.",
                                comment: "The arguments are a Tab's name in quotation marks and a server's name"), withoutRunning: true)
         case .folder:
-            return edit(String(localized: "\(server) can't use this Project's Remote folder.", comment: "Opening a Project failed; the argument is a server's name"))
+            return edit(String(localized: "\(server) can't use this Project's folder.", comment: "Opening a Project failed; the argument is a server's name"))
         case .tooManyTabs(let count):
             return edit(String(localized: "This Project has \(count) Tabs. \(server) can start \(BelfryProject.maxTabs).", comment: "Opening a Project failed; the arguments are a number, a server's name and a number"))
         case .tooLarge:

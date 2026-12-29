@@ -17,8 +17,6 @@ struct ProjectWriteFailure: Error, ExpressibleByStringInterpolation {
         case layoutLoss
         /// The user hasn't opened the Project on the asking server.
         case opensElsewhere
-        /// Only the user moves a Project that exists.
-        case folderIsFixed
         case changedMeanwhile
         /// The asking terminal lost its place meanwhile.
         case controlLost
@@ -37,8 +35,8 @@ struct ProjectWriteFailure: Error, ExpressibleByStringInterpolation {
 }
 
 /// A write that a program in a terminal on `server` asked for. Nobody looks at it before it is
-/// saved, so on top of the local rules the server never gets a say in anything on this Mac: no
-/// folder here is looked at, and it can't give a Project that exists another folder.
+/// saved, so on top of the local rules no folder on this Mac is looked at, and a Project that the
+/// user hasn't opened on the server keeps its folder and its layout.
 struct ProgramProjectWrite {
     let server: RemoteServerRef
     let askingTabID: UUID
@@ -123,7 +121,6 @@ extension AppStateStore {
         _ request: ProjectWriteRequest, editing storedID: UUID?, for program: ProgramProjectWrite? = nil
     ) async -> Result<WrittenProject, ProjectWriteFailure> {
         if let problem = projectFileProblemForXPC() { return .failure("\(problem)") }
-        if program != nil, storedID != nil, request.remoteRoot != nil { return .failure(ProjectWriteFailure(.folderIsFixed)) }
 
         // Settled before the waits, because the focus may move during them.
         var sessionID: UUID?
@@ -192,7 +189,8 @@ extension AppStateStore {
             guard let current = projectStore.project(id: storedID) else {
                 return .failure(ProjectWriteFailure(.changedMeanwhile, "the Project was deleted while its image was loading; nothing was saved"))
             }
-            if let program, let sessionID, !program.isHome(of: current, session: self.session(id: sessionID)) {
+            if let program, sessionID != nil || request.rootPath != nil,
+               !program.isHome(of: current, session: controllingLocation(ofTab: program.askingTabID)?.session) {
                 return .failure(ProjectWriteFailure(.opensElsewhere))
             }
             stored = current

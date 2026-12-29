@@ -72,8 +72,8 @@ enum ProjectWriteBuilder {
     /// Said when a request has options from the time when a Project had a server.
     static let placeIsNotStored = "a Project doesn't store where it opens; use `batty project open NAME --server HOST`"
 
-    /// `request` for a new Project, with `--remote-root` as its folder when it
-    /// gives no `--path`: the same place on this Mac. `serverHome` is the home
+    /// `request` with `--remote-root` as the Project's folder when it gives no
+    /// `--path`, for a new Project or a program on that server: the same place on this Mac. `serverHome` is the home
     /// folder there, when it is known.
     static func takingServerFolder(_ request: ProjectWriteRequest, serverHome: String?, home: String) -> ProjectWriteRequest {
         guard request.rootPath == nil, let folder = request.remoteRoot?.trimmingCharacters(in: .whitespacesAndNewlines),

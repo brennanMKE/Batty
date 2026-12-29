@@ -147,7 +147,7 @@ final class ProjectOpenFolderTests {
         #expect(outcome == .ran, "the main queue is held while the alert is up")
     }
 
-    @Test func noRealAlertInATestProcess() async throws {
+    @Test func noRealAlertOrPanelInATestProcess() async throws {
         let gone = try seed(root: "/Users/test/gone")
         await withKnownIssue("the default alert") {
             ProjectOpenPresenter.open(id: gone.id, mode: .focusExistingOrOpen, in: store)
@@ -156,6 +156,11 @@ final class ProjectOpenFolderTests {
         withKnownIssue("Open Quickly's default alert") {
             OpenQuicklyAction.openProject(UUID(), .focusExistingOrOpen).perform(in: store)
         }
+        var chosen: [URL?] = []
+        withKnownIssue("the default folder panel") {
+            ProjectOpenPresenter.folderPanel("App") { chosen.append($0) }
+        }
+        #expect(chosen == [nil])
     }
 
     @Test func theTrustSheetAppearsBeforeTheFoldersAnswer() throws {

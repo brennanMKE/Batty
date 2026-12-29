@@ -534,9 +534,9 @@ public nonisolated struct ChannelProjectFields: Sendable, Equatable {
     public var picture: Picture?
     public var opacity: Int?
     public var terminalOpacity: Int?
-    /// As given. Only the app can check that it names the asking server.
+    /// From an older `batty`, as is `opensOnServer`. Nothing is saved of them.
     public var server: String?
-    /// A folder on that server.
+    /// The Project's folder, on the asking server.
     public var serverFolder: String?
     public var opensOnServer = false
     /// The Session to take the layout from, which can only be the requesting terminal's.

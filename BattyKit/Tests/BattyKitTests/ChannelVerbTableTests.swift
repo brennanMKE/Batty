@@ -7,6 +7,9 @@ import Testing
 
 /// Holds the channel to the CLI's own names, so that no second vocabulary appears.
 struct ChannelVerbTableTests {
+    /// Options that `project create` and `edit` still read and no list has.
+    private static let unlisted = Set(ProjectWriteOptions.unlistedProperties.keys)
+
     private func parameters(_ name: String) -> Set<String>? {
         CapabilitiesCommand.verbs(flags: MCPToolGroupsTests.remoteOn).first { $0.name == name }.map { Set($0.inputSchema.properties.keys) }
     }
@@ -17,7 +20,7 @@ struct ChannelVerbTableTests {
 
     @Test func everyFieldIsAParameterOfItsVerb() throws {
         for verb in ChannelVerb.allCases where verb != .hello {
-            let known = try #require(parameters(verb.commandPath))
+            let known = try #require(parameters(verb.commandPath)).union([.projectCreate, .projectEdit].contains(verb) ? Self.unlisted : [])
             // `terminal show` names these as `remote attach` does.
             let fields = verb.fields.map(\.name).map { verb == .terminalShow ? ["mode": "observe", "placement": "split"][$0] ?? $0 : $0 }
             // `pane split` sends `terminal.show` too, with its `pane`. `tab new` makes the terminal that it names, and the reason; `pane close` calls it `pane`.
@@ -27,7 +30,7 @@ struct ChannelVerbTableTests {
     }
 
     @Test func refusedNamesAreRealParameterNames() {
-        let all = CapabilitiesCommand.verbs().reduce(into: Set<String>()) { $0.formUnion($1.inputSchema.properties.keys) }
+        let all = CapabilitiesCommand.verbs().reduce(into: Self.unlisted) { $0.formUnion($1.inputSchema.properties.keys) }
         #expect(ChannelVerb.refusedNames.subtracting(all) == ["window"])
     }
 

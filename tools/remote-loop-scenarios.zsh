@@ -1020,12 +1020,13 @@ project_saved_at_once() {
   record projects-mixed project list --json
   record mixed-list list --json
   record close-front tab close --tab "$front_tab" --json
-  edit created project create --from-session --name "$project" --remote-root "$folder" --color amber --symbol-name envelope.fill || return 0
+  edit created project create --from-session --name "$project" --path "$folder" --color amber --symbol-name envelope.fill || return 0
   record projects-created project list --json
   # Both were saved from this server, so its programs may see them.
   edit known project list || return 0
   edit taken project create --from-session --name "${(U)project}" || return 0
-  edit edited project edit "$project" --color teal || return 0
+  # In the run's folder too, or the runner wouldn't take the Project away.
+  edit edited project edit "$project" --color teal --path "$folder/moved" || return 0
   # Asked for once more, `changed` false says that it is set.
   edit edited-again project edit "$project" --color teal || return 0
   edit stranger project edit "$project of somebody else" --color red || return 0
@@ -1698,7 +1699,15 @@ project_scenario() {
   project-start)
     project_new start "$PROJECT_TABS"
     record before list --json
+    # Without `--server` it opens on this Mac, and the server hears nothing of it (#1349).
+    record here project open "$project" --json
+    project_opened here
+    record here-remote remote list --json
+    project_server here
+    record here-closed session close --session "$session" --json
     project_open first
+    # That it was opened on the server isn't saved in it.
+    record listed project list --json
     project_live remote 3
     project_server server
     # A second Open leads to the same Session, and starts nothing.

@@ -16,6 +16,8 @@ protocol ChannelCommand: ParsableCommand {
     nonisolated func channelRequest() throws -> (verb: ChannelVerb, args: [String: ChannelJSON])
     /// Lines to print for `ok`; nil when this build can't read the result.
     nonisolated func channelText(_ answer: ChannelAnswer) -> [String]?
+    /// The result as `--json` prints it.
+    nonisolated func channelJSON(_ result: ChannelJSON) -> ChannelJSON
     /// What the answer leaves out, one sentence each, without a final period.
     nonisolated func channelNotes(_ answer: ChannelAnswer) -> [String]
     /// What to know about any answer, a whole sentence: `note` in the JSON, otherwise on stderr.
@@ -27,6 +29,7 @@ protocol ChannelCommand: ParsableCommand {
 }
 
 extension ChannelCommand {
+    nonisolated func channelJSON(_ result: ChannelJSON) -> ChannelJSON { result }
     nonisolated func channelNotes(_ answer: ChannelAnswer) -> [String] { [] }
     nonisolated var channelNote: String? { nil }
     nonisolated func channelExitCode(_ answer: ChannelAnswer) -> Int32 { 0 }
@@ -149,6 +152,7 @@ nonisolated enum RemoteChannelClient {
         var note = command.channelNote
         let who = "answered by Batty on \(answer.mac ?? "the Mac showing this terminal")"
         if command.wantsJSON {
+            let result = command.channelJSON(result)
             let named = naming(answer, in: result)
             var printed = named ?? result
             if let text = note, case .object(var fields) = printed, fields["note"] == nil {

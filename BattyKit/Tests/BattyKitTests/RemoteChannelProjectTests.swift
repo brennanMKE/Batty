@@ -66,7 +66,7 @@ struct RemoteChannelProjectTests {
 
     @Test func everyOptionTheChannelLacksIsNamedWithAReason() throws {
         let both: [(String, [String])] = [
-            ("path", ["/tmp"]), ("background-id", ["https://example.com/a.png"]), ("background-digest", ["abc"]),
+            ("background-id", ["https://example.com/a.png"]), ("background-digest", ["abc"]),
             ("background-file", ["/tmp/a.png"]), ("startup-command", ["make"]),
         ]
         let edits: [(String, [String])] = [("preset", [try #require(ProjectVocabulary.presetNames.first)]), ("layout", ["/tmp/a.json"]), ("layout-json", ["{}"])]
@@ -81,33 +81,63 @@ struct RemoteChannelProjectTests {
         }
     }
 
-    /// Asked of the function: these options are only parsed where `batty remote` is listed.
-    @Test func theServerOptionsAreSentAndTheOnesForThisMacAreNamed() throws {
-        var options = try #require(try ProjectEditCommand.parse(["Web", "--color", "teal"]) as ProjectEditCommand?).options
-        options.remote = "cameron"
-        options.remoteRoot = "~/App"
-        options.opensOn = "remote"
-        #expect(try RemoteChannelProject.arguments(options) == [
-            "color": .string("teal"), "remote": .string("cameron"), "remote-root": .string("~/App"), "opens-on": .string("remote"),
-        ])
-        func refusal(_ make: () throws -> [String: ChannelJSON]) -> String? {
-            do { _ = try make() } catch { return (error as? ChannelCommandError)?.message }
-            return nil
+    /// The folder is one of this computer, so it is made whole here.
+    @Test func theFolderIsSent() throws {
+        func folder(_ arguments: [String]) throws -> ChannelJSON? {
+            try RemoteChannelProject.arguments(try ProjectWriteOptions.parse(["--from-session"] + arguments), cwd: "/srv/work")["remote-root"]
         }
-        #expect(refusal { try RemoteChannelProject.arguments(options, noRemote: true) }?.hasPrefix("--no-remote isn't") == true)
-        #expect(refusal { try RemoteChannelProject.arguments(options, noPath: true) }?.hasPrefix("--no-path isn't") == true)
-        options.opensOn = "this-mac"
-        #expect(refusal { try RemoteChannelProject.arguments(options) }?.hasPrefix("--opens-on this-mac isn't") == true)
+        #expect(try folder(["--path", "/srv/app"]) == .string("/srv/app"))
+        #expect(try folder(["--path", "app"]) == .string("/srv/work/app"))
+        #expect(try folder(["--path", "~/App"]) == .string(NSHomeDirectory() + "/App"))
+        #expect(try folder(["--path", "/srv/app", "--remote-root", "~/Other"]) == .string("/srv/app"))
+        #expect(try folder(["--remote-root", "~/Other"]) == .string("~/Other"), "an older caller")
+        #expect(try folder([]) == nil)
+        #expect(try actions(Self.create + ["--path", "/srv/app"]) == [.projectCreate(ChannelProjectFields(serverFolder: "/srv/app"))])
+        #expect(try actions(["project", "edit", "Web", "--path", "/srv/app"])
+            == [.projectEdit(ChannelProjectEdit(target: "Web", fromSession: false, project: ChannelProjectFields(serverFolder: "/srv/app")))])
+    }
+
+    /// Batty would name an option that no list has, or take the path without the character.
+    @Test func aFolderThatCannotBeSentIsRefusedHere() throws {
+        for path in ["/srv/" + String(repeating: "x", count: 1_024), "/srv/a\u{7}b"] {
+            for command in [Self.create, ["project", "edit", "Web"]] {
+                let transport = ScriptedChannelTransport(result: .object([:]))
+                let run = try ChannelDispatch(command + ["--path", path], channel: transport)
+                #expect(run.exitCode == 1 && run.reports.count == 1 && run.reports[0].hasPrefix("batty: --path: ") && transport.sent.isEmpty)
+            }
+        }
+    }
+
+    /// As the JSON of the same command on a Mac has it.
+    @Test func theJSONNamesTheFolderAsRootPath() throws {
+        var project = ChannelProject(created: true, changed: true)
+        project.remoteRoot = "~/App"
+        for command in [Self.create, Self.edit] {
+            let printed = try JSONDecoder().decode([String: ChannelJSON].self, from: Data(try run(command + ["--json"], project).output.joined().utf8))
+            #expect(printed["rootPath"] == .string(NSHomeDirectory() + "/App") && printed["remoteRoot"] == nil)
+        }
+    }
+
+    /// The Batty that saves then says once that nothing is stored of them.
+    @Test func theOlderOptionsAreNeverRefused() throws {
+        for older in [["--remote", "gordon"], ["--opens-on", "this-mac"], ["--opens-on", "remote", "--remote", "cameron"], ["--no-remote"]] {
+            let transport = ScriptedChannelTransport(result: .object([:]))
+            let run = try ChannelDispatch(Self.edit + older, channel: transport)
+            #expect(run.exitCode == 0 && transport.sent.count == 1, "\(older)")
+            #expect(transport.actions == [.projectEdit(ChannelProjectEdit(
+                target: "Help Desk", fromSession: false, project: ChannelProjectFields(color: .named("teal"), opensOnServer: true)))], "\(older)")
+        }
     }
 
     /// A new option has to be sent, named, or listed here.
     @Test func everyOptionIsEitherSentOrRefused() throws {
         let refused: Set<String> = [
-            "path", "no-path", "preset", "layout", "layout-json", "startup-command", "background-id", "background-digest", "background-file", "no-remote",
+            "preset", "layout", "layout-json", "startup-command", "background-id", "background-digest", "background-file",
         ]
         for (name, verb) in [("project create", ChannelVerb.projectCreate), ("project edit", .projectEdit)] {
             let schema = try #require(CapabilitiesCommand.verbs(flags: MCPToolGroupsTests.remoteOn).first { $0.name == name })
-            #expect(Set(schema.inputSchema.properties.keys).subtracting(verb.fields.map(\.name)).subtracting(refused) == ["json", "on"], "\(name)")
+            // The channel calls the folder `remote-root`.
+            #expect(Set(schema.inputSchema.properties.keys).subtracting(verb.fields.map(\.name)).subtracting(refused) == ["json", "on", "path"], "\(name)")
         }
     }
 
@@ -176,7 +206,19 @@ struct RemoteChannelProjectTests {
             Help Desk  ~/site  2  has views of the user's Mac
             """])
         #expect(run.reports.last == "\(Self.prefix)1 more Project doesn't fit in the answer")
-        #expect(try JSONDecoder().decode(ChannelProjectList.self, from: Data(printed(list, ["--json"]).output.joined().utf8)) == list)
+        let json = try JSONDecoder().decode(ChannelProjectList.self, from: Data(printed(list, ["--json"]).output.joined().utf8))
+        #expect(json.projects.map(\.folder) == Array(repeating: NSHomeDirectory() + "/site", count: 2))
+        #expect(json.projects.map(\.name) == ["Site", "Help Desk"] && json.server == "cameron" && json.omitted == 1)
+    }
+
+    /// As `project list --json` on a Mac, so that a script can use the folder in quotes (#1349).
+    @Test(arguments: [("~/site", "/home/me/site"), ("~", "/home/me"), ("/srv/site", "/srv/site"), ("~other/site", "~other/site"), ("", "")])
+    func theJSONHasWholeFolders(folder: String, printed: String) {
+        func result(_ folder: String) -> ChannelJSON {
+            .object(["projects": .array([.object(["folder": .string(folder), "newer": .int(1)])]), "server": .string("cameron")])
+        }
+        #expect(RemoteChannelProjectOpen.withWholeFolders(result(folder), home: "/home/me") == result(printed))
+        #expect(RemoteChannelProjectOpen.withWholeFolders(result(folder), home: "") == result(folder))
     }
 
     @Test func whatOpenedIsPrinted() throws {

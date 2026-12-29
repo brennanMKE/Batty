@@ -87,7 +87,7 @@ public nonisolated struct ChannelProjectList: Codable, Sendable, Equatable {
     public struct Project: Codable, Sendable, Equatable {
         public let id: UUID
         public let name: String
-        /// On the server.
+        /// On the server, from `~` in the home folder there; `batty` prints it whole in its JSON.
         public let folder: String
         /// The nearest palette color.
         public let color: String

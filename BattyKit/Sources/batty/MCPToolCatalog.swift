@@ -166,6 +166,11 @@ nonisolated struct MCPToolCatalog: Sendable {
     /// Parameters that only the CLI has, because the tool list has no room for them (#1013).
     static let cliOnly: [String: Set<String>] = ["remote terminate": ["project", "force"]]
 
+    /// By verb: what no list has and a call from an older client may still pass.
+    private static let unlisted = ["project create", "project edit"].reduce(into: [String: [String: CapabilitiesPropertyPayload]]()) {
+        $0[$1] = ProjectWriteOptions.unlistedProperties
+    }
+
     /// What a call must have: also the only one that is left of several to choose from.
     private static func requiredKeys(_ verb: CapabilitiesVerbPayload, hidden: Set<String>) -> [String] {
         verb.inputSchema.required.filter { !hidden.contains($0) } + verb.inputSchema.conflicts.compactMap { conflict in
@@ -203,7 +208,7 @@ nonisolated struct MCPToolCatalog: Sendable {
     /// of an array positional as its own argument) last after `--`.
     func arguments(forToolName name: String, callArguments: [String: MCPJSONValue]) throws(MCPArgumentError) -> [String] {
         guard let verb = verb(forToolName: name) else { throw .unknownArgument(name) }
-        let properties = verb.inputSchema.properties
+        let properties = verb.inputSchema.properties.merging(Self.unlisted[verb.name] ?? [:]) { listed, _ in listed }
         let hidden = Self.hiddenKeys(verb)
         for (key, value) in callArguments {
             guard !hidden.contains(key), let property = properties[key] else { throw .unknownArgument(key) }

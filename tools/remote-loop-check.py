@@ -750,6 +750,11 @@ def changes(s):
         s.reply(stem)
 
 
+def place(project):
+    """Where a Project of `project list` opens: its folder, and nothing of a server (#1349)."""
+    return [project.get("opensOn"), project.get("remote"), str(project.get("rootPath")).removeprefix("/private")]
+
+
 def project_save(s):
     ids = s.load("ids.json")
     session, tab, name = ids.get("session"), ids.get("tab"), ids.get("project")
@@ -769,9 +774,6 @@ def project_save(s):
     # An app that still asks answers `waiting`, and the scenario stopped there.
     s.check("mixed-at-once", s.load("mixed.json").get("exit", MISSING) != 12, True, needed=True)
     folder = str(ids.get("folder")).removeprefix("/private")
-
-    def place(project):
-        return [project.get("opensOn"), project.get("remote"), str(project.get("rootPath")).removeprefix("/private")]
     # The Tab of this Mac is left out, and nothing is told of it but the count.
     mixed = inside(s, "mixed")
     s.check("mixed-says", [mixed.get(key) for key in ("created", "changed", "name")], [True, True, ids.get("mixed")], needed=True)
@@ -798,6 +800,7 @@ def project_save(s):
     refused("taken", "failed", "a Project with that name exists; nothing was saved")
     edited = inside(s, "edited")
     s.check("edited-says", [edited.get(key) for key in ("created", "changed", "color")], [False, True, "teal"])
+    s.check("edited-folder", str(edited.get("rootPath")).removeprefix("/private"), f"{folder}/moved")
     s.check("edited-again-changed", inside(s, "edited-again").get("changed", MISSING), False)
     refused("stranger", "invalid")
 
@@ -805,6 +808,7 @@ def project_save(s):
     s.check("still-one-project", [p.get("id") for p in after if p.get("id") not in [one.get("id") for one in known]], [new[0].get("id")])
     s.check("other-projects", [p for p in after if p.get("id") != new[0].get("id")], known)
     s.check("saved-look", next(((p.get("look") or {}).get("color") for p in after if p.get("id") == new[0].get("id")), MISSING), "teal")
+    s.check("saved-folder", [place(p) for p in after if p.get("id") == new[0].get("id")], [[None, None, f"{folder}/moved"]])
     s.check("server-saw", [outcome(r) for r in rows(requests_on_server(s, "server").get("requests"))], [["answered", "done", None]] * 7)
     end = s.reply("after")
     s.check("session-has-its-name", [one.get("name") for one in inside_session(end, session)], [name])
@@ -1513,6 +1517,12 @@ class ProjectRuns:
 
 def project_start(s):
     p = ProjectRuns(s, "start")
+    p.opened("here", attached=False)
+    s.check("here-names", p.names("here"), [TITLES[:2], TITLES[2:]])
+    s.check("here-is-here", [len(p.in_tabs("here-remote")), p.on_server("here")], [0, []])
+    s.reply("here-closed")
+    folder = str(s.load("project-start.json").get("folder")).removeprefix("/private")
+    s.check("saves-no-server", [place(one) for one in rows(s.reply("listed").get("projects")) if str(one.get("id")).lower() == str(p.id).lower()], [[None, None, folder]])
     p.started_once("first", "remote", "server")
     s.check("names", p.names("first"), [TITLES[:2], TITLES[2:]])
     again = s.reply("again")

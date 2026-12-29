@@ -54,13 +54,12 @@ extension AppStateStore {
         case .turnedOff: .declined
         case .nameTaken: .failed("a Project with that name exists; nothing was saved")
         case .unclearFolder:
-            .failed("the folder of this Session on \(server.name) isn't known, so nothing was saved; give it with --remote-root, or ask the user to choose Projects > Save Session as Project\u{2026} in Batty")
+            .failed("the folder of this Session on \(server.name) isn't known, so nothing was saved; give it with --path, or ask the user to choose Projects > Save Session as Project\u{2026} in Batty")
         case .tabsElsewhere:
             .failed("this Session also has Tabs that aren't on \(server.name), so its layout wasn't saved and nothing was changed; ask the user to update the Project in Batty's Projects menu")
         case .layoutLoss:
             .failed("Panes, Tabs or startup commands that the Project has would be lost, so nothing was saved; ask the user to update the Project in Batty's Projects menu")
         case .opensElsewhere: .failed("the user hasn't opened this Project on \(server.name), so nothing was saved; ask them to update it in Batty's Projects menu")
-        case .folderIsFixed: .failed("--remote-root: only the user changes the folder of a saved Project, in Batty; nothing was saved")
         case .changedMeanwhile: .failed("the Project was changed meanwhile, so nothing was saved")
         case .controlLost: .failed("Batty stopped controlling this terminal meanwhile, so nothing was saved")
         case .other: .failed("the Project couldn't be saved; nothing was changed")
@@ -71,7 +70,6 @@ extension AppStateStore {
 
     func prepareProjectCreate(_ fields: ChannelProjectFields, callerFolder: String?, at location: WindowRuntime.BellLocation) -> ProgramChangePreparation {
         guard let server = location.tab.remote?.server else { return .unsupported }
-        guard isNamed(server, by: fields.server) else { return .invalid("remote") }
         let picture: Picture?
         switch lookUp(fields.picture) {
         case .found(let found): picture = found
@@ -101,13 +99,13 @@ extension AppStateStore {
         }
         if written.tabsOutsideFolder > 0 {
             let tabs = written.tabsOutsideFolder == 1 ? "1 Tab has a folder that isn't in the Project's by its path, so it opens" : "\(written.tabsOutsideFolder) Tabs have folders that aren't in the Project's by their paths, so they open"
-            warnings.append("\(tabs) in the Project's folder; --remote-root chooses another one")
+            warnings.append("\(tabs) in the Project's folder; --path chooses another one")
         }
         return warnings
     }
 
     private static func placeWarnings(_ fields: ChannelProjectFields) -> [String] {
-        fields.server != nil || fields.opensOnServer ? ["a Project doesn't store where it opens, so --remote and --opens-on save nothing"] : []
+        fields.server != nil || fields.opensOnServer ? ["a Project doesn't store where it opens"] : []
     }
 
     // MARK: - Edit
@@ -119,21 +117,24 @@ extension AppStateStore {
             return .invalid("target")
         }
         let fields = edit.project
-        guard isNamed(server, by: fields.server) else { return .invalid("remote") }
         guard fields.opacity == nil || fields.picture != nil || stored.background?.imagePath != nil else { return .invalid("opacity") }
         let picture: Picture?
         switch lookUp(fields.picture) {
         case .found(let found): picture = found
         case .refused(let refusal): return refusal
         }
-        if fields.serverFolder != nil, case .failed(let why) = Self.programOutcome(of: ProjectWriteFailure(.folderIsFixed), server: server) {
-            return .failed(why ?? "")
-        }
         var wanted = wanted(fields, server: server)
         wanted.warnings += Self.placeWarnings(fields)
+        if fields.serverFolder != nil {
+            let home = SessionTerminalHome.serverHome(
+                of: SessionTerminalHome.terminalTabs(of: location.session.tree, on: server.pin),
+                asking: callerFolder.map { AskingFolder(tabID: location.tab.id, folder: $0) })
+            wanted.request = ProjectWriteBuilder.takingServerFolder(wanted.request, serverHome: home, home: NSHomeDirectory())
+            guard wanted.request.rootPath != nil else { return .invalid("remote-root") }
+        }
         if edit.fromSession { wanted.request.layout = .fromSession(location.session.id) }
         // The writer looks again. This saves a download for nothing.
-        if edit.fromSession,
+        if edit.fromSession || fields.serverFolder != nil,
            !ProgramProjectWrite(server: server, askingTabID: location.tab.id, refusal: { nil }).isHome(of: stored, session: location.session),
            case .failed(let why) = Self.programOutcome(of: ProjectWriteFailure(.opensElsewhere), server: server) {
             return .failed(why ?? "")
@@ -198,13 +199,6 @@ extension AppStateStore {
                 }
             }
         }
-    }
-
-    /// Whether `name`, if there is one, is the asking server, by the names that `batty` takes for it.
-    /// Every other name gets one answer, so that it can't find out which servers this Mac is paired with.
-    private func isNamed(_ server: RemoteServerRef, by name: String?) -> Bool {
-        guard let name else { return true }
-        return (try? RemoteViewServerMatch.resolve(name, servers: [server], hostnames: remoteServerDirectory.hostnames).get()) != nil
     }
 
     /// As for `background.apply`: only from the catalog that is here already, so a request never

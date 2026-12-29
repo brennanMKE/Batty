@@ -568,10 +568,14 @@ elif verb == "project open":
     projects(saved)
     pid, session = project["id"].lower(), "session-" + project["id"]
     created = not any(t.get("session") == session for t in tabs)
-    if created:
+    if created and "--server" not in args:
+        state("tabs", tabs + [{"id": f"tab-{len(calls)}-{n}", "title": str(n), "session": session} for n in range(3)])
+    elif created:
         run = state("run") or state("run", {"id": "run", "project": pid, "terminals": [f"term-{len(calls)}-{n}" for n in range(3)]})
         state("tabs", tabs + [{"id": f"tab-{one}", "title": one, "term": one, "session": session, "project": pid} for one in run["terminals"]])
     print(json.dumps({"name": args[2], "sessionID": session, "created": created}))
+elif verb == "project list":
+    print(json.dumps(projects()))
 elif verb == "session close":
     state("tabs", [t for t in tabs if t.get("session") != args[3]])
     print(json.dumps({"sessionID": args[3]}))
@@ -638,6 +642,8 @@ if run and args[:2] == ["project", "status"]:
     print(json.dumps({"id": "run", "state": "running", "slots": [{"terminal": t, "state": "running"} for t in run["terminals"]], "connected": [{}] if shown else []}))
 elif run and args[0] == "list":
     print(json.dumps([{"id": t, "labels": {"batty.project": run["project"], "batty.start": "s"}, "state": {"running": {}}} for t in run["terminals"]]))
+elif args[0] == "list":
+    print("[]")
 elif args[:2] == ["project", "end"]:
     state("run", False)
     print("{}")

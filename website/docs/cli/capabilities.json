@@ -2356,23 +2356,10 @@
             ],
             "type" : "integer"
           },
-          "opens-on" : {
-            "cliKind" : "option",
-            "cliRequired" : false,
-            "description" : "Ignored with a warning: a Project doesn't store where it opens.",
-            "enum" : [
-              "this-mac",
-              "remote"
-            ],
-            "names" : [
-              "--opens-on"
-            ],
-            "type" : "string"
-          },
           "path" : {
             "cliKind" : "option",
             "cliRequired" : false,
-            "description" : "The Project's folder: an absolute path (a relative one is resolved against the CLI's current folder). It doesn't have to be on this Mac: a remote open uses the same path there, from ~ when it is in the home folder. Required on create unless from-session.",
+            "description" : "The Project's folder: an absolute path (a relative one is resolved against the CLI's current folder). It doesn't have to be on this Mac: on a server the Project opens in the same path, from ~ when it is in the home folder. Required on create unless from-session.",
             "names" : [
               "--path"
             ],
@@ -2396,24 +2383,6 @@
             ],
             "names" : [
               "--preset"
-            ],
-            "type" : "string"
-          },
-          "remote" : {
-            "cliKind" : "option",
-            "cliRequired" : false,
-            "description" : "Ignored with a warning: a Project doesn't store where it opens. Use `project open --server`.",
-            "names" : [
-              "--remote"
-            ],
-            "type" : "string"
-          },
-          "remote-root" : {
-            "cliKind" : "option",
-            "cliRequired" : false,
-            "description" : "On create, the Project's folder as a server has it, instead of --path: ~, ~/… (quote it) or an absolute path. Otherwise ignored with a warning.",
-            "names" : [
-              "--remote-root"
             ],
             "type" : "string"
           },
@@ -2662,38 +2631,6 @@
               "shared",
               "no-shared"
             ]
-          },
-          {
-            "description" : "--no-remote can't be used with --remote, --remote-root or --opens-on",
-            "kind" : "mutuallyExclusive",
-            "parameters" : [
-              "no-remote",
-              "remote"
-            ]
-          },
-          {
-            "description" : "--no-remote can't be used with --remote, --remote-root or --opens-on",
-            "kind" : "mutuallyExclusive",
-            "parameters" : [
-              "no-remote",
-              "remote-root"
-            ]
-          },
-          {
-            "description" : "--no-remote can't be used with --remote, --remote-root or --opens-on",
-            "kind" : "mutuallyExclusive",
-            "parameters" : [
-              "no-remote",
-              "opens-on"
-            ]
-          },
-          {
-            "description" : "--path and --no-path can't be used together",
-            "kind" : "mutuallyExclusive",
-            "parameters" : [
-              "path",
-              "no-path"
-            ]
           }
         ],
         "properties" : {
@@ -2829,26 +2766,6 @@
             ],
             "type" : "boolean"
           },
-          "no-path" : {
-            "cliKind" : "flag",
-            "cliRequired" : false,
-            "default" : "false",
-            "description" : "Refused: a Project needs a folder.",
-            "names" : [
-              "--no-path"
-            ],
-            "type" : "boolean"
-          },
-          "no-remote" : {
-            "cliKind" : "flag",
-            "cliRequired" : false,
-            "default" : "false",
-            "description" : "Ignored with a warning: a Project has no remote.",
-            "names" : [
-              "--no-remote"
-            ],
-            "type" : "boolean"
-          },
           "no-shared" : {
             "cliKind" : "flag",
             "cliRequired" : false,
@@ -2893,23 +2810,10 @@
             ],
             "type" : "integer"
           },
-          "opens-on" : {
-            "cliKind" : "option",
-            "cliRequired" : false,
-            "description" : "Ignored with a warning: a Project doesn't store where it opens.",
-            "enum" : [
-              "this-mac",
-              "remote"
-            ],
-            "names" : [
-              "--opens-on"
-            ],
-            "type" : "string"
-          },
           "path" : {
             "cliKind" : "option",
             "cliRequired" : false,
-            "description" : "The Project's folder: an absolute path (a relative one is resolved against the CLI's current folder). It doesn't have to be on this Mac: a remote open uses the same path there, from ~ when it is in the home folder. Required on create unless from-session.",
+            "description" : "The Project's folder: an absolute path (a relative one is resolved against the CLI's current folder). It doesn't have to be on this Mac: on a server the Project opens in the same path, from ~ when it is in the home folder. Required on create unless from-session.",
             "names" : [
               "--path"
             ],
@@ -2933,24 +2837,6 @@
             ],
             "names" : [
               "--preset"
-            ],
-            "type" : "string"
-          },
-          "remote" : {
-            "cliKind" : "option",
-            "cliRequired" : false,
-            "description" : "Ignored with a warning: a Project doesn't store where it opens. Use `project open --server`.",
-            "names" : [
-              "--remote"
-            ],
-            "type" : "string"
-          },
-          "remote-root" : {
-            "cliKind" : "option",
-            "cliRequired" : false,
-            "description" : "On create, the Project's folder as a server has it, instead of --path: ~, ~/… (quote it) or an absolute path. Otherwise ignored with a warning.",
-            "names" : [
-              "--remote-root"
             ],
             "type" : "string"
           },

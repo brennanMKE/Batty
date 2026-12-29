@@ -11,27 +11,34 @@ nonisolated enum RemoteChannelProject {
     static let needsFromSession = "`project create` from a remote terminal needs --from-session, which saves the Session the user is looking at. For a Project of the server's own Batty, use --on host."
 
     private static let asCommands = "a program on a server can't set commands or folders for the user's Mac; the user can in the Project Editor"
-    private static let asFolder = "a program on a server can't choose a folder on the user's Mac; the user can in the Project Editor"
-    private static let asPlace = "a program on a server can't move the Project's terminals to the user's Mac; the user can in the Project Editor"
+    private static let asFolder = "a Project needs a folder; give another one with --path"
+    private static let unusableFolder = "--path: the folder's path is too long or has characters that can't be sent"
     private static let asPicture = "use --background-set and --background-image, which name Batty's own pictures"
 
     /// The fields both verbs take. Throws for an option that can't be sent, so that a program never
-    /// believes that it took effect.
+    /// believes that it took effect. The folder is one of this computer; the channel calls it
+    /// `remote-root`.
     static func arguments(
-        _ options: ProjectWriteOptions, noRemote: Bool = false, noShared: Bool = false, noPath: Bool = false
+        _ options: ProjectWriteOptions, cwd: String = FileManager.default.currentDirectoryPath, noRemote: Bool = false, noShared: Bool = false, noPath: Bool = false
     ) throws -> [String: ChannelJSON] {
         let notSent = [
-            ("path", options.path != nil, asFolder), ("no-path", noPath, asFolder),
+            ("no-path", noPath, asFolder),
             ("preset", options.preset != nil, "--from-session saves the layout on screen, and the user can choose a preset in the Project Editor"),
             ("layout", options.layout != nil, asCommands), ("layout-json", options.layoutJson != nil, asCommands),
             ("startup-command", !options.startupCommand.isEmpty, asCommands),
             ("background-id", options.backgroundId != nil, asPicture), ("background-digest", options.backgroundDigest != nil, asPicture),
             ("background-file", options.backgroundFile != nil, asPicture),
-            ("no-remote", noRemote, asPlace), ("opens-on this-mac", options.opensOn == ProjectOpensOnOption.thisMac.rawValue, asPlace),
         ]
         if let refused = notSent.first(where: \.1) {
             throw ChannelCommandError(message: "--\(refused.0) isn't available from a remote terminal: \(refused.2)")
         }
+        let folder = options.path.map { ProjectWriteOptions.resolvedPath($0, cwd: cwd) }
+        // Foundation cuts a longer path to this length.
+        if let folder, folder.unicodeScalars.count >= ChannelLimits.serverFolder || ChannelText.clean(folder) != folder {
+            throw ChannelCommandError(message: unusableFolder)
+        }
+        // The older options that said where a Project opens. One of them, sent on, gives the one warning.
+        let namesAPlace = noRemote || options.remote != nil || options.opensOn != nil || (options.path != nil && options.remoteRoot != nil)
         return [
             "from-session": RemoteChannelEdit.flag(options.fromSession), "session": try RemoteChannelEdit.id(options.session, option: "session"),
             "name": RemoteChannelEdit.text(options.name),
@@ -43,9 +50,21 @@ nonisolated enum RemoteChannelProject {
             "background-set": RemoteChannelEdit.text(options.backgroundSet), "background-image": RemoteChannelEdit.text(options.backgroundImage),
             "no-background": RemoteChannelEdit.flag(options.noBackground),
             "opacity": options.opacity.map { .int($0) }, "terminal-opacity": options.terminalOpacity.map { .int($0) },
-            "remote": RemoteChannelEdit.text(options.remote), "remote-root": RemoteChannelEdit.text(options.remoteRoot),
-            "opens-on": RemoteChannelEdit.text(options.opensOn),
+            "remote-root": RemoteChannelEdit.text(folder ?? options.remoteRoot),
+            "opens-on": namesAPlace ? .string(ProjectOpensOnOption.remote.rawValue) : nil,
         ].compactMapValues { $0 }
+    }
+
+    /// The folder under the name and in the form it has in the JSON of `project create` on a Mac.
+    static func withRootPath(_ result: ChannelJSON, home: String) -> ChannelJSON {
+        guard case .object(var fields) = result, case .string(let folder)? = fields.removeValue(forKey: "remoteRoot") else { return result }
+        fields["rootPath"] = .string(whole(folder, home: home))
+        return .object(fields)
+    }
+
+    /// Batty on the user's Mac writes a folder from `~` and may not know the home here.
+    static func whole(_ folder: String, home: String) -> String {
+        home.hasPrefix("/") && (folder == "~" || folder.hasPrefix("~/")) ? home + folder.dropFirst() : folder
     }
 
     static func text(_ answer: ChannelAnswer) -> [String]? {
@@ -75,6 +94,8 @@ extension ProjectCreateCommand: ChannelCommand {
 
     nonisolated func channelText(_ answer: ChannelAnswer) -> [String]? { RemoteChannelProject.text(answer) }
 
+    nonisolated func channelJSON(_ result: ChannelJSON) -> ChannelJSON { RemoteChannelProject.withRootPath(result, home: NSHomeDirectory()) }
+
     nonisolated func channelNotes(_ answer: ChannelAnswer) -> [String] { RemoteChannelProject.notes(answer, json: options.json) }
 }
 
@@ -89,6 +110,8 @@ extension ProjectEditCommand: ChannelCommand {
 
     nonisolated func channelText(_ answer: ChannelAnswer) -> [String]? { RemoteChannelProject.text(answer) }
 
+    nonisolated func channelJSON(_ result: ChannelJSON) -> ChannelJSON { RemoteChannelProject.withRootPath(result, home: NSHomeDirectory()) }
+
     nonisolated func channelNotes(_ answer: ChannelAnswer) -> [String] { RemoteChannelProject.notes(answer, json: options.json) }
 }
 
@@ -96,6 +119,18 @@ extension ProjectEditCommand: ChannelCommand {
 nonisolated enum RemoteChannelProjectOpen {
     static let refusesNew = "`--new` isn't available from a remote terminal: only the user opens another copy, in Batty"
     static let refusesServer = "`--server` isn't available from a remote terminal: it opens on this server"
+
+    /// The JSON has whole folders, as `project list --json` has on a Mac: `~` in quotes is no folder
+    /// for a script.
+    static func withWholeFolders(_ result: ChannelJSON, home: String) -> ChannelJSON {
+        guard case .object(var fields) = result, case .array(let projects)? = fields["projects"] else { return result }
+        fields["projects"] = .array(projects.map { project in
+            guard case .object(var entry) = project, case .string(let folder)? = entry["folder"] else { return project }
+            entry["folder"] = .string(RemoteChannelProject.whole(folder, home: home))
+            return .object(entry)
+        })
+        return .object(fields)
+    }
 
     static func table(_ list: ChannelProjectList) -> String {
         guard !list.projects.isEmpty else { return "No Project has been opened on \(list.server) or saved from it." }
@@ -117,6 +152,8 @@ extension ProjectListCommand: ChannelCommand {
     nonisolated func channelText(_ answer: ChannelAnswer) -> [String]? {
         answer.result(as: ChannelProjectList.self).map { [RemoteChannelProjectOpen.table($0)] }
     }
+
+    nonisolated func channelJSON(_ result: ChannelJSON) -> ChannelJSON { RemoteChannelProjectOpen.withWholeFolders(result, home: NSHomeDirectory()) }
 
     nonisolated func channelNotes(_ answer: ChannelAnswer) -> [String] {
         guard let omitted = answer.result(as: ChannelProjectList.self)?.omitted, omitted > 0 else { return [] }

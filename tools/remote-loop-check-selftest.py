@@ -276,8 +276,8 @@ def saving():
     """`project-save`: once with the Session's local Tab T0, and once after it has gone."""
     name, other = "Remote Loop save 1", {"id": "J1", "name": "Batty", "look": {"color": "blue"}}
 
-    def project(color, ident="J2", name=name):
-        return {"id": ident, "name": name, "shared": False, "isOpen": ident == "J2", "paneCount": 1, "rootPath": "/x/save/work",
+    def project(color, ident="J2", name=name, folder="/x/save/work"):
+        return {"id": ident, "name": name, "shared": False, "isOpen": ident == "J2", "paneCount": 1, "rootPath": folder,
                 "look": {"color": color, "tabCount": 1}}
     mixed = project("blue", "J3", "Remote Loop mixed 1")
     left_out = "1 Tab of this Session isn't on test-loop-loop, so it was left out, and the Session doesn't belong to the new Project"
@@ -289,12 +289,12 @@ def saving():
     return {
         "ids.json": {"terminal": "r1", "tab": "T1", "frontTab": "T0", "session": "S1", "project": name, "mixed": mixed["name"], "folder": "/private/x/save/work"},
         "before.json": looked(), "after.json": end, "projects-before.json": {"projects": [other]}, "projects-created.json": {"projects": [other, mixed, project("amber")]},
-        "projects-after.json": {"projects": [other, mixed, project("teal")]}, "projects-mixed.json": {"projects": [other, mixed]}, "mixed-list.json": looked(),
+        "projects-after.json": {"projects": [other, mixed, project("teal", folder="/x/save/work/moved")]}, "projects-mixed.json": {"projects": [other, mixed]}, "mixed-list.json": looked(),
         "mixed.json": ran({"created": True, "changed": True, "name": mixed["name"], "storedOn": "this-mac", "warnings": [left_out]}),
         "close-front.json": {"tabID": "T0"}, "created.json": ran({"created": True, "changed": True, "name": name, **said}),
         "known.json": ran({"projects": [{"id": "J3", "name": mixed["name"]}, {"id": "J2", "name": name}], "server": "test-loop-loop"}),
         "taken.json": no("failed", 4, message="Batty on studio couldn't do it: a Project with that name exists; nothing was saved"),
-        "edited.json": ran({"created": False, "changed": True, "color": "teal"}), "edited-again.json": ran({"created": False, "changed": False}),
+        "edited.json": ran({"created": False, "changed": True, "color": "teal", "rootPath": "/private/x/save/work/moved"}), "edited-again.json": ran({"created": False, "changed": False}),
         "stranger.json": no("invalid", 4, field="name"), "server.json": on_belfry(*[DONE] * 7), "bells-before.json": bells, "bells.json": bells,
         "close.json": {"tabID": "T1"}, "terminated.json": {"closedTabID": None}}
 
@@ -726,7 +726,10 @@ def running():
             "front-before.txt": '"CFBundleIdentifier"="com.apple.finder"\n', "front-after.txt": '"CFBundleIdentifier"="com.apple.finder"\n',
             **seen("server", three), **seen("server-again", three), "server-requests.json": on_belfry(*[DONE] * 5),
             "bells-before.json": {"entries": []}, "bells.json": {"entries": []}, "closed.json": {"sessionID": "A"}, "close.json": {"tabID": "T1"}, "terminated.json": {"closedTabID": None}},
-        "project-start": {**saved("start"), **start, "again.json": opened("A", created=False), "closed.json": {"sessionID": "A"}, **seen("server-again", three), **seen("server-closed", three)},
+        "project-start": {**saved("start"), "project-start.json": {"project": "P", "folder": "/private/x/start"}, **start,
+                          "here.json": opened("H"), "here-list.json": project_list("H", *PLACED), "here-remote.json": in_batty([]), "here-all.json": "[]", "here-closed.json": {"sessionID": "H"},
+                          "listed.json": {"projects": [{"id": "P", "rootPath": "/x/start"}, {"id": "Q", "rootPath": "/x/other"}]},
+                          "again.json": opened("A", created=False), "closed.json": {"sessionID": "A"}, **seen("server-again", three), **seen("server-closed", three)},
         "project-again": {**saved("again"), **start, "renamed.json": {"tabID": "x"}, "terminated.json": {"closedTabID": "x"}, "closed.json": {"sessionID": "A"},
                           "again.json": opened("B", True), "again-list.json": project_list("B", ("Server", "Renamed")), "remote-again.json": in_batty(changed), **seen("server-again", changed)},
         "project-relaunch": {**saved("relaunch"), **start, "remote-after.json": in_batty(three), "closed.json": {"sessionID": "A"}, "again.json": opened("B", True),
@@ -1219,6 +1222,7 @@ expect("a second Project of the name", change(f"{P}/taken.json", good()[f"{P}/cr
 expect("another reason", change(f"{P}/taken.json", no("failed", 4)), 1, f"{P}/taken-says")
 expect("another color saved", change(f"{P}/created.json", ran({**json.loads(good()[f"{P}/created.json"]["stdout"]), "color": "red"})), 1, f"{P}/created-says")
 expect("an edit that made one", change(f"{P}/edited.json", ran({"created": True, "changed": True, "color": "teal"})), 1, f"{P}/edited-says")
+expect("an edit that names no folder", change(f"{P}/edited.json", ran({"created": False, "changed": True, "color": "teal"})), 1, f"{P}/edited-folder")
 expect("an edit that didn't take", change(f"{P}/edited-again.json", ran({"created": False, "changed": True})), 1, f"{P}/edited-again-changed: expected false, got true")
 expect("somebody else's Project", change(f"{P}/stranger.json", good()[f"{P}/edited.json"]), 1, f"{P}/stranger-exit-code: expected 4, got 0")
 
@@ -1233,6 +1237,7 @@ expect("a Project with a server", with_project("projects-created", remote={"root
 expect("a Project that the server can't see", change(f"{P}/known.json", ran({"projects": [], "server": "test-loop-loop"})), 1, f"{P}/known-on-the-server")
 expect("a Project in another folder", with_project("projects-created", rootPath="/x"), 1, f"{P}/folder")
 expect("a Project that syncs unasked", with_project("projects-created", shared=True), 1, f"{P}/not-shared")
+expect("a folder that an edit didn't store", with_project("projects-after", rootPath="/x/save/work"), 1, f"{P}/saved-folder")
 expect("an edit that isn't stored", with_project("projects-after", look={"color": "amber"}), 1, f"{P}/saved-look")
 both = good()[f"{P}/projects-after.json"]["projects"]
 expect("two Projects", change(f"{P}/projects-after.json", {"projects": [*both, {**both[-1], "id": "J4"}]}), 1, f"{P}/still-one-project")
@@ -1597,6 +1602,9 @@ expect("a start that ended in an alert", change("project-dropped/answer.json", "
 expect("an attach that says it started", change("project-again/again.json", opened("B")), 1, "project-again/again-opened: expected [true, true, null], got [true, false, null]")
 expect("a start that says it attached", change("project-start/first.json", opened("A", True)), 1, "project-start/first-opened")
 expect("a note", change("project-elsewhere/first.json", {**opened("A", True), "note": "it doesn't let this Mac control"}), 1, "project-elsewhere/first-opened")
+expect("a Project that opens on its server by itself", change("project-start/here-remote.json", in_batty(terms(SHELLS))), 1, "project-start/here-is-here: expected [0, []], got [3, []]")
+expect("an Open here that starts it on the server", change("project-start/here-all.json", on_disk(terms(SHELLS))), 1, "project-start/here-is-here")
+expect("a server saved by an Open there", change("project-start/listed.json", {"projects": [{"id": "P", "rootPath": "/x/start", "opensOn": "remote"}]}), 1, "project-start/saves-no-server")
 expect("a second Session", change("project-start/again.json", opened("B")), 1, "project-start/again-focused")
 expect("a Tab without its terminal", change("project-start/remote.json", in_batty(terms(SHELLS[:2]))), 1, "project-start/remote-one-tab-each")
 doubled = in_batty(terms(SHELLS))

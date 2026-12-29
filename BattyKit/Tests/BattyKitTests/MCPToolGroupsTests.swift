@@ -188,7 +188,7 @@ struct MCPToolGroupsTests {
         // What an option can't be without.
         let companions: [String: [String: MCPJSONValue]] = [
             "background-set": ["background-image": .string("x")], "background-image": ["background-set": .string("x")],
-            "remote-root": ["remote": .string("x")], "opens-on": ["remote": .string("x")], "session": ["from-session": .bool(true)],
+            "session": ["from-session": .bool(true)],
         ]
         let own: Set<String> = [RemoteTargetOption.key]
         for (path, required) in [("project create", ["from-session": .bool(true)]), ("project edit", ["target": .string("Site")]), ("project open", ["name": .string("Site")]), ("background apply", [:])] as [(String, [String: MCPJSONValue])] {
@@ -203,7 +203,7 @@ struct MCPToolGroupsTests {
                 default: ["session", "tab", "pane"].contains(key) ? .string(UUID().uuidString) : .string(property.enumValues?.last ?? "x")
                 }
                 let companion = path == "background apply" && ["pane", "session", "tab"].contains(key) ? ["opacity": .int(50)] : companions[key] ?? [:]
-                let arguments = required.merging(companion) { $1 }.merging([key: key == "color-hex" ? .string("#112233") : key == "remote-root" ? .string("~/x") : value]) { $1 }
+                let arguments = required.merging(companion) { $1 }.merging([key: key == "color-hex" ? .string("#112233") : value]) { $1 }
                 // `from-session` rules it out already when the command is read.
                 if verb.inputSchema.conflicts.contains(where: { $0.kind == .mutuallyExclusive && $0.parameters?.contains(key) == true && $0.parameters?.contains(where: { required[$0] != nil }) == true }) {
                     refused.insert(key)
@@ -223,7 +223,6 @@ struct MCPToolGroupsTests {
             #expect(Set(properties.keys) == Set(verb.inputSchema.properties.keys).subtracting(MCPToolCatalog.hiddenKeys(verb)).subtracting(refused))
             for key in refused { #expect(!tool.description.contains("`\(key)`") && !tool.description.contains("--\(key)"), "\(path) \(key)") }
         }
-        #expect(listed["project_create"]?.inputSchema["properties"]?["opens-on"]?["enum"] == .array([.string("remote")]))
         // Outside a remote terminal only the tool that works nowhere else is left out.
         #expect(MCPToolListing(catalog: catalog, loaded: Set(MCPToolGroup.allCases)).listedTools == catalog.tools.filter { $0.name != "terminal_show" })
     }

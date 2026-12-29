@@ -80,22 +80,79 @@ struct ProgramProjectEditTests {
         #expect(p.projects.count == 1 && p.store.windows[0].selectedSessionID == p.other.id)
     }
 
-    private static let folderIsFixed = "--remote-root: only the user changes the folder of a saved Project, in Batty; nothing was saved"
-
-    /// Also when the user opened it on the asking server: the folder is the one on every computer.
-    @Test func aProgramCannotChangeTheFolder() async throws {
-        for openedOnServer in [false, true] {
-            let p = try ProgramProjectFixture()
-            let project = try p.link([p.mine], openedOnServer: openedOnServer)
-            for more: [String: ChannelJSON] in [[:], ["color": .string("orange")], ["remote": .string("cameron"), "opens-on": .string("remote")]] {
-                let answer = try p.f.answer(.projectEdit, args("Help Desk", more.merging(["remote-root": .string("~/New")]) { $1 }), from: p.tab, to: p.store)
-                #expect(answer.status == .failed && answer.message == Self.folderIsFixed && answer.result == nil)
-            }
-            #expect(p.projects == [project])
-            // The rest of it can still be changed.
-            #expect(try await p.answer(.projectEdit, args()).status == .ok)
-            #expect(p.projects.first?.color == .orange && p.projects.first?.rootPath == project.rootPath)
+    /// The same place on this Mac: the server's home is this Mac's. Nothing says whether it is here.
+    @Test func theFolderIsSavedAsANewProjectsIs() async throws {
+        for (folder, root, told) in [("~/New", NSHomeDirectory() + "/New", "~/New"), ("/Users/me/Work/New", NSHomeDirectory() + "/Work/New", "~/Work/New"),
+                                     ("/srv/no-such-folder", "/srv/no-such-folder", "/srv/no-such-folder")] {
+            let p = try ProgramProjectFixture(folder: "/Users/me/Desk")
+            var project = try p.link([p.mine], openedOnServer: true)
+            let answer = try await p.answer(.projectEdit, args("Help Desk", ["remote-root": .string(folder)]))
+            #expect(answer.status == .ok && answer.project?.changed == true && answer.project?.remoteRoot == told && answer.project?.warnings == nil, "\(folder)")
+            let saved = try #require(p.projects.first)
+            (project.rootPath, project.modifiedAt) = (root, saved.modifiedAt)
+            #expect(saved == project, "\(folder)")
         }
+    }
+
+    @Test func theFolderItHasAlreadyChangesNothing() throws {
+        let p = try ProgramProjectFixture()
+        let project = try p.link([p.mine], openedOnServer: true)
+        let answer = try p.f.answer(.projectEdit, args("Help Desk", ["remote-root": .string("~/Desk")]), from: p.tab, to: p.store)
+        #expect(answer.status == .ok && answer.result(as: ChannelProject.self)?.changed == false)
+        #expect(p.projects == [project])
+    }
+
+    /// Its folder is one that the user opens on this Mac only.
+    @Test func theFolderOfAProjectOpenedOnlyHereIsNotChanged() async throws {
+        let p = try ProgramProjectFixture()
+        let project = try p.link([p.mine])
+        for more: [String: ChannelJSON] in [[:], ["color": .string("orange")]] {
+            let answer = try p.f.answer(.projectEdit, args("Help Desk", more.merging(["remote-root": .string("~/New")]) { $1 }), from: p.tab, to: p.store)
+            #expect(answer.status == .failed && answer.message == Self.elsewhere && answer.result == nil)
+        }
+        #expect(p.projects == [project])
+        #expect(try await p.answer(.projectEdit, args()).status == .ok)
+        #expect(p.projects.first?.color == .orange && p.projects.first?.rootPath == project.rootPath)
+    }
+
+    /// The user can forget the server while a picture downloads.
+    @Test func theFolderIsCheckedAgainAfterTheDownload() async throws {
+        let p = try ProgramProjectFixture()
+        var project = try p.link([p.mine], openedOnServer: true)
+        let answer = try await p.whileDownloading(.projectEdit, args("Help Desk", ["remote-root": .string("~/New")])) {
+            project.hosts = [:]
+            try p.store.projectStore.delete(id: project.id)
+            try p.store.projectStore.upsert(project)
+        }
+        #expect(answer.status == .failed && answer.message == Self.elsewhere)
+        #expect(p.projects.first?.rootPath == project.rootPath)
+    }
+
+    /// No command that the user approved runs in a folder that a program chose.
+    @Test func anotherFolderEndsEveryApproval() async throws {
+        let p = try ProgramProjectFixture()
+        var project = try p.link([p.mine], openedOnServer: true)
+        project.layout = ProjectLayout(root: .pane(ProjectPane(kind: .terminal, tabs: [ProjectTab(title: "claude", startupCommand: "make run")])))
+        project.runStartupCommandsOnOpen = true
+        project.approvedCommandsHash = project.startupCommandsHash
+        try p.store.projectStore.upsert(project)
+        func onServer(_ project: Project) -> Project { project.opening(on: ProjectServerChoice.remote(for: project, on: ProgramChangeFixture.server)) }
+        try p.store.projectStore.recordApproval(id: project.id, .host(pin: ProgramChangeFixture.server.pin, onServer(project).startupCommandsHash))
+        let before = try #require(p.projects.first)
+        #expect(ProjectStartupTrust.decide(before) == .runWithoutPrompt && ProjectStartupTrust.decide(onServer(before)) == .runWithoutPrompt)
+        #expect(try await p.answer(.projectEdit, args("Help Desk", ["remote-root": .string("~/New")])).status == .ok)
+        let saved = try #require(p.projects.first)
+        #expect(saved.startupCommands.map(\.command) == ["make run"])
+        #expect(ProjectStartupTrust.decide(saved) == .prompt && ProjectStartupTrust.decide(onServer(saved)) == .prompt)
+    }
+
+    /// The Tab's folder is measured from the new one.
+    @Test func fromSessionWithAFolderSavesBoth() async throws {
+        let p = try ProgramProjectFixture(folder: "/Users/me/Work/api")
+        _ = try p.link([p.mine], openedOnServer: true)
+        #expect(try await p.answer(.projectEdit, args("Help Desk", ["from-session": .bool(true), "remote-root": .string("/Users/me/Work")])).status == .ok)
+        #expect(p.projects.first?.rootPath == NSHomeDirectory() + "/Work")
+        #expect(p.projects.first?.layout.panes.flatMap(\.tabs).map(\.workingDirectory) == ["api"])
     }
 
     /// With the Session's layout, Tabs that the program opened would become terminals on this Mac.
@@ -108,18 +165,13 @@ struct ProgramProjectEditTests {
     }
 
     @Test func whereItOpensIsNotSavedAndSaysSo() async throws {
-        let p = try ProgramProjectFixture()
-        _ = try p.link([p.mine], openedOnServer: true)
-        let answer = try await p.answer(.projectEdit, args("Help Desk", ["color": .string("orange"), "opens-on": .string("remote")]))
-        #expect(answer.project?.warnings == ["a Project doesn't store where it opens, so --remote and --opens-on save nothing"])
-        #expect(p.projects.first?.opensRemotely == false)
-    }
-
-    @Test func aServerThatIsNotTheAskingOneIsRefused() throws {
-        let p = try ProgramProjectFixture()
-        _ = try p.link([p.mine], openedOnServer: true)
-        let answer = try p.f.answer(.projectEdit, args("Help Desk", ["remote": .string("gordon")]), from: p.tab, to: p.store)
-        #expect(answer.status == .invalid && answer.field == "remote")
+        for place in [["opens-on": "remote"], ["remote": "cameron"], ["remote": "gordon", "opens-on": "remote"]] {
+            let p = try ProgramProjectFixture()
+            _ = try p.link([p.mine], openedOnServer: true)
+            let answer = try await p.answer(.projectEdit, args("Help Desk", place.mapValues { .string($0) }.merging(["color": .string("orange")]) { $1 }))
+            #expect(answer.project?.warnings == ["a Project doesn't store where it opens"], "\(place)")
+            #expect(p.projects.first?.color == .orange && p.projects.first?.opensRemotely == false)
+        }
     }
 
     /// The user, or another Mac, can change these while a picture downloads.

@@ -456,9 +456,7 @@ whether it opens on their Mac or on a server (`project open <name> --server
 <name>` for an agent on the Mac). When every terminal in the Session is on one
 server, the folder is the one the Tabs share there: below the home folder there
 it becomes the same place below the home folder here, any other is kept. It
-needn't exist on the Mac; `warnings` then says so. `--remote`, `--remote-root`,
-`--opens-on` and `--no-remote` are accepted and save nothing of a server, with a
-warning; without `--path`, `--remote-root` gives a new Project its folder.
+needn't exist on the Mac; `warnings` then says so.
 
 Without `--name`, a Session the user named gives its name. Otherwise the name
 comes from the project files in the root, or the root's own name. For a Session
@@ -479,9 +477,11 @@ saved. If the Tabs share no folder but `/`, the Project gets the asking
 terminal's folder. A terminal that runs a program without a shell may report no
 folder; Batty then takes the one it was opened in, else the one `batty` runs in.
 `project edit` works only for the Project of the terminal's own
-Session. Options that name a command, a layout, a file or a folder on the
-user's Mac are refused. The Project's folder never changes, and its layout only
-if the user opened the Project on this server. Name a
+Session. Options that name a command, a layout or a file are refused. `--path`
+is a folder of this computer. A new Project without it gets the one its Tabs share.
+The folder and the layout of a saved Project change only
+if the user opened the Project on this server. After a change of the folder, the
+user approves its startup commands again. Name a
 picture from `background list` with `--background-set` and
 `--background-image`; the list is empty, with a note for the user, until they
 have opened Background Sets. If Belfry or
@@ -569,7 +569,7 @@ the server's own Batty, add `--on host` (`new`, `project list`, `project open`,
   (`layout.panes[0].tabs[1].cwd: …`) and lists the Panes left out. To move a
   Project to a new folder and keep its layout, pass `--path` without
   `--from-session`. The folder doesn't have to exist yet; a missing one is a
-  warning. A Project always has a folder: `--no-path` is refused.
+  warning.
 - **Startup commands still need the user's approval** at the first
   `project open`. Neither verb can approve them.
 - `background apply` puts an image on a live Session (the default), `--pane`

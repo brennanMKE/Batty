@@ -17,7 +17,7 @@ nonisolated enum MCPRemoteTools {
         "bell list": ["session", "self"],
         "bell clear": ["session", "all"],
         "project create": project,
-        "project edit": project.union(["no-path", "no-remote"]),
+        "project edit": project,
         "project open": ["new", "server"],
         "background apply": ["pane", "background-id", "background-digest", "background-file"],
         "list": ["include-dimensions"],
@@ -57,7 +57,7 @@ nonisolated enum MCPRemoteTools {
     private static let onDescribed: Set<String> = ["project create", "server start"]
 
     private static let project: Set<String> = [
-        "path", "preset", "layout", "layout-json", "startup-command", "background-id", "background-digest", "background-file",
+        "preset", "layout", "layout-json", "startup-command", "background-id", "background-digest", "background-file",
     ]
 
     private static let onHost = "Only for Batty on this server, if it runs there, and its Servers. Not for what `server_start` or `server_serve` started here."
@@ -123,16 +123,13 @@ nonisolated enum MCPRemoteTools {
             "pane": "Beside this Pane, which this terminal opened.",
         ],
         "project create": [
-            "remote": "Ignored.",
-            "remote-root": "The Project's folder: ~/… or absolute. Defaults to the one the Tabs share.",
-            "opens-on": "Ignored.",
+            "path": "The Project's folder, on this server. Defaults to the one the Tabs share.",
         ],
+        "project edit": ["path": "The new folder, on this server."],
     ]
 
     /// By verb and schema key.
     private static let enumValues = [
         "pane split": ["view": ([.terminal] + ChannelPaneSplit.views).map(\.rawValue)],
-        "project create": ["opens-on": [ProjectOpensOnOption.remote.rawValue]],
-        "project edit": ["opens-on": [ProjectOpensOnOption.remote.rawValue]],
     ]
 }

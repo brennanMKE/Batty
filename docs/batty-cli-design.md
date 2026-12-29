@@ -333,18 +333,20 @@ every paired server (an id on two servers is an error naming them).
   can't be read is `key-unavailable` or `store-unreadable`. All exit `4`. A hidden option on an existing verb prints `--<option> isn't
   available in this build`, as `pane split --server` does.
 - **One path, no server (#1349, replaces #0911 and #1090).** A Project has one
-  folder, `--path`, which doesn't have to be on this Mac; `edit --no-path` is
-  refused. It stores no server and no place to open: `project open` opens it on this
-  Mac, `project open --server` on a server. `--remote`, `--opens-on` and
-  `--no-remote` are still accepted, save nothing and give a warning in the reply;
-  `--remote-root` counts as `--path` on `create` without one, and is ignored
-  with the same warning otherwise. `remote` and `opensOn` are
+  folder, `--path`, which doesn't have to be on this Mac. It stores no server and no
+  place to open: `project open` opens it on this Mac, `project open --server` on a server.
+  In a remote terminal `--path` is a folder of that computer; `edit` takes it only for a Project
+  that the user has opened on that server. A new folder ends every approval of the startup
+  commands, since the approval covers the folder.
+- **Older options.** `--remote`, `--remote-root`, `--opens-on`, `--no-remote` and
+  `--no-path` are still read, by the CLI and by MCP, and named in no help, `capabilities`,
+  tool list or skill (`ProjectWriteOptions.unlistedProperties`). `--remote-root` counts as
+  `--path` on `create` without one, and in a remote terminal also on `edit`. `--no-path` is refused. The rest save nothing and give one
+  warning, also in a remote terminal. `remote` and `opensOn` are
   gone from `project list --json`; a create/edit reply to a request that used one
-  of the four options still carries `opensOn: "this-mac"`, because an older
-  `batty` takes its absence for an app that ignored the option. The options are
-  hidden and refused (`--remote isn't available in this build`, exit `1`) without
-  `listsRemoteCLI`. MCP: the same parameters on `project_create` and
-  `project_edit`.
+  of the first four still carries `opensOn: "this-mac"`, because an older
+  `batty` takes its absence for an app that ignored the option. Without
+  `listsRemoteCLI` those four are refused (`--remote isn't available in this build`, exit `1`).
 - **Shared Projects (#1013).** `project create` and `project edit` take
   `--shared`, which sets the Project Editor's Shared checkbox; `edit` also takes
   `--no-shared`, which clears it and withdraws the Project from iCloud, so other
@@ -364,7 +366,9 @@ every paired server (an id on two servers is an error naming them).
   Projects that this Mac opened on the asking server, or saved from a Session
   there, by its pin; any other gives the same
   answer as one that doesn't exist. Nothing asks: unapproved startup commands, a
-  view of the user's Mac or a needed sign-in end the open with exit `4`. `--new`
+  view of the user's Mac or a needed sign-in end the open with exit `4`. The app sends
+  `folder` from `~`; `batty`, which knows the home there, prints it whole with
+  `--json` and as sent in the table, like `project list` on a Mac. `--new`
   and `--server` are refused there with exit `1`.
 - **`project open --server <name>` (#0930).** Opens the Project on a paired
   server for this open only; its definition is never written, only that it was

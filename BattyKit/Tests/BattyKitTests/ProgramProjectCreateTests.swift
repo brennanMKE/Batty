@@ -16,7 +16,7 @@ struct ProgramProjectCreateTests {
     private static let onServer: [String: ChannelJSON] = [
         "remote": .string("cameron"), "remote-root": .string("/srv/app"), "opens-on": .string("remote"),
     ]
-    private static let unclear = "the folder of this Session on cameron isn't known, so nothing was saved; give it with --remote-root, or ask the user to choose Projects > Save Session as Project\u{2026} in Batty"
+    private static let unclear = "the folder of this Session on cameron isn't known, so nothing was saved; give it with --path, or ask the user to choose Projects > Save Session as Project\u{2026} in Batty"
 
     @Test func itSavesAtOnceWithoutAnEditor() async throws {
         let p = try ProgramProjectFixture()
@@ -142,7 +142,7 @@ struct ProgramProjectCreateTests {
             for (args, folder) in [(Self.look, "/srv/HIDDEN-ROOT/app"), (withServer, "/srv/app"), (Self.onServer, "/srv/app")] {
                 let p = try ProgramProjectFixture(beside: { [isLocal ? $0.localTab() : $0.remoteTab(ProgramChangeFixture.otherServer)] })
                 let answer = try await p.answer(.projectCreate, args)
-                let ignored = args["remote"] == nil ? [] : ["a Project doesn't store where it opens, so --remote and --opens-on save nothing"]
+                let ignored = args["remote"] == nil ? [] : ["a Project doesn't store where it opens"]
                 #expect(answer.status == .ok && answer.project?.warnings == [Self.oneLeftOut] + ignored)
                 let saved = try #require(p.projects.first)
                 #expect(p.projects.count == 1 && saved.layout.panes.map { $0.tabs.map(\.title) } == [["claude"]])
@@ -240,7 +240,7 @@ struct ProgramProjectCreateTests {
             return [tab]
         }, named: false)
         p.mine.tree.root.firstLeafPane.tabs.reverse()
-        let outside = "1 Tab has a folder that isn't in the Project's by its path, so it opens in the Project's folder; --remote-root chooses another one"
+        let outside = "1 Tab has a folder that isn't in the Project's by its path, so it opens in the Project's folder; --path chooses another one"
         #expect(try await p.answer(.projectCreate, [:]).project?.warnings == [outside])
         let saved = try #require(p.projects.first)
         #expect(saved.rootPath == "/Volumes/External/HarborDesk" && saved.name == "HarborDesk")
@@ -433,7 +433,7 @@ struct ProgramProjectCreateTests {
             "created": .bool(true), "changed": .bool(true), "storedOn": .string("this-mac"), "colorHex": .string("#A1B2C3"),
             "symbolName": .string("envelope.badge"), "themeDark": .string("Dracula"), "terminalOpacity": .int(70),
             "remoteRoot": .string("~/Developer/Desk"),
-            "warnings": .array([.string("a Project doesn't store where it opens, so --remote and --opens-on save nothing")]),
+            "warnings": .array([.string("a Project doesn't store where it opens")]),
         ]))
     }
 
@@ -446,12 +446,17 @@ struct ProgramProjectCreateTests {
     }
 
     /// Another paired server and one that doesn't exist get equal answers.
-    @Test func onlyTheAskingServerAndSessionCanBeNamed() throws {
-        let p = try ProgramProjectFixture()
+    @Test func aServerNamedByAnOlderBattyIsIgnoredWithTheWarning() async throws {
         for name in ["gordon", "no-such-server", "https://example.com"] {
-            let answer = try p.f.answer(.projectCreate, ["from-session": .bool(true), "remote": .string(name)], from: p.tab, to: p.store)
-            #expect(answer.status == .invalid && answer.field == "remote" && answer.message == nil)
+            let p = try ProgramProjectFixture()
+            let answer = try await p.answer(.projectCreate, ["remote": .string(name)])
+            #expect(answer.status == .ok && answer.project?.warnings == ["a Project doesn't store where it opens"])
+            #expect(p.projects.count == 1 && p.projects.first?.remote == nil)
         }
+    }
+
+    @Test func onlyTheAskingSessionCanBeNamed() throws {
+        let p = try ProgramProjectFixture()
         let session = try p.f.answer(.projectCreate, ["from-session": .bool(true), "session": .string(p.other.id.uuidString)], from: p.tab, to: p.store)
         #expect(session.status == .invalid && session.field == "session")
         #expect(p.projects.isEmpty)

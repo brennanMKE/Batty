@@ -98,15 +98,16 @@ struct ProjectWriteOptions: ParsableArguments {
     @Option(name: .long, help: "A startup command for the next terminal Tab in slot order. Repeatable. Commands still need the user's approval at the first open.")
     var startupCommand: [String] = []
 
-    /// #0911. Listed only where `batty remote` is; the app still
-    /// refuses them while the Remote Terminals opt-in is off.
-    @Option(name: .long, help: ArgumentHelp(Self.remoteDescription, visibility: Self.remoteOptionVisibility))
+    /// From the time when a Project had a server (#0911). Read for older
+    /// callers and listed nowhere: they save nothing and give a warning, except
+    /// that `--remote-root` is the folder on a create without `--path`.
+    @Option(name: .long, help: .hidden)
     var remote: String?
 
-    @Option(name: .long, help: ArgumentHelp(Self.remoteRootDescription, visibility: Self.remoteOptionVisibility))
+    @Option(name: .long, help: .hidden)
     var remoteRoot: String?
 
-    @Option(name: .long, help: ArgumentHelp(Self.opensOnDescription, visibility: Self.remoteOptionVisibility))
+    @Option(name: .long, help: .hidden)
     var opensOn: String?
 
     @Option(name: .long, help: ArgumentHelp(RemoteTargetOption.help, visibility: Self.remoteOptionVisibility))
@@ -118,13 +119,6 @@ struct ProjectWriteOptions: ParsableArguments {
     @Flag(name: .long, help: "Emit JSON (id, name, rootPath, paneCount, tabCount, created, shared, warnings, appliesOnNextOpen, look) instead of a sentence. look is what is now saved, as project list --json shows it.")
     var json = false
 
-    nonisolated static let remoteDescription = "Ignored with a warning: a Project doesn't store where it opens. Use `project open --server`."
-    nonisolated static let remoteRootDescription = "On create, the Project's folder as a server has it, instead of --path: ~, ~/… (quote it) or an absolute path. Otherwise ignored with a warning."
-    nonisolated static let opensOnDescription = "Ignored with a warning: a Project doesn't store where it opens."
-    nonisolated static let noRemoteDescription = "Ignored with a warning: a Project has no remote."
-
-    nonisolated static let noPathDescription = "Refused: a Project needs a folder."
-
     nonisolated static let sharedDescription = "Sync the Project through iCloud to the user's other Macs, as the Project Editor's Shared checkbox does. Use only when the user asks."
     nonisolated static let noSharedDescription = "Stop sharing the Project; it stays on this Mac, and other Macs keep their copy as a local Project."
 
@@ -132,7 +126,7 @@ struct ProjectWriteOptions: ParsableArguments {
         FeatureFlags.current.listsRemoteCLI ? .default : .hidden
     }
 
-    /// The remote options given, in a fixed order. `noRemote` is `edit`'s.
+    /// The older remote options given, in a fixed order. `noRemote` is `edit`'s.
     nonisolated func remoteOptionsUsed(noRemote: Bool = false) -> [String] {
         var used: [String] = []
         if remote != nil { used.append("--remote") }
@@ -154,23 +148,13 @@ struct ProjectWriteOptions: ParsableArguments {
         return trimmed == "~" || trimmed.hasPrefix("~/") || trimmed.hasPrefix("/")
     }
 
-    /// The usage rules for the remote options. With the flag off they are
-    /// skipped, so the run's "isn't available" refusal wins.
-    nonisolated func validateRemote(flags: FeatureFlags, noRemote: Bool = false) throws {
-        guard flags.listsRemoteCLI else { return }
-        if noRemote {
-            if remote != nil || remoteRoot != nil || opensOn != nil {
-                throw ValidationError("--no-remote can't be used with --remote, --remote-root or --opens-on")
-            }
-        }
-        if let remote, remote.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            throw ValidationError("--remote needs a server's short name")
-        }
+    /// For a create: `--remote-root` without `--path` is the folder, so it has
+    /// to be one. Nothing else that is only ignored is checked. Skipped with
+    /// the flag off, so the run's "isn't available" refusal wins.
+    nonisolated func validateRemote(flags: FeatureFlags) throws {
+        guard flags.listsRemoteCLI, path == nil else { return }
         if let remoteRoot, !Self.isRemoteRootShape(remoteRoot) {
             throw ValidationError("--remote-root must be ~, start with ~/ or start with /")
-        }
-        if let opensOn, ProjectOpensOnOption(rawValue: opensOn) == nil {
-            throw ValidationError("--opens-on must be this-mac or remote")
         }
     }
 
@@ -367,7 +351,7 @@ struct ProjectWriteOptions: ParsableArguments {
         }
         return [
             "name": option("name", edit ? "Rename the Project. Names are unique, ignoring case." : "The Project's name (required unless from-session). Names are unique, ignoring case."),
-            "path": option("path", "The Project's folder: an absolute path (a relative one is resolved against the CLI's current folder). It doesn't have to be on this Mac: a remote open uses the same path there, from ~ when it is in the home folder. Required on create unless from-session."),
+            "path": option("path", "The Project's folder: an absolute path (a relative one is resolved against the CLI's current folder). It doesn't have to be on this Mac: on a server the Project opens in the same path, from ~ when it is in the home folder. Required on create unless from-session."),
             "color": option("color", "A palette color.", enumValues: ProjectVocabulary.colorNames),
             "color-hex": option("color-hex", "A custom color as #RRGGBB. Derive it from the folder's accent color (an asset catalog AccentColor, a CSS/Tailwind brand color, a logo); leave it out if none is clear."),
             "symbol": option("symbol", "A curated Project symbol.", enumValues: ProjectVocabulary.symbolNames),
@@ -395,37 +379,14 @@ struct ProjectWriteOptions: ParsableArguments {
         ]
     }
 
-    /// The remote options' schema entries, listed only with `listsRemoteCLI`.
-    nonisolated static func remoteProperties(edit: Bool) -> [String: CapabilitiesPropertyPayload] {
-        var properties: [String: CapabilitiesPropertyPayload] = [
-            "remote": CapabilitiesPropertyPayload(cliKind: .option, names: ["--remote"], type: "string", description: remoteDescription, required: false),
-            "remote-root": CapabilitiesPropertyPayload(cliKind: .option, names: ["--remote-root"], type: "string", description: remoteRootDescription, required: false),
-            "opens-on": CapabilitiesPropertyPayload(cliKind: .option, names: ["--opens-on"], type: "string", description: opensOnDescription, required: false,
-                                                    enumValues: ProjectOpensOnOption.allCases.map(\.rawValue)),
-        ]
-        if edit {
-            properties["no-remote"] = CapabilitiesPropertyPayload(cliKind: .flag, names: ["--no-remote"], type: "boolean", description: noRemoteDescription, required: false, defaultValue: "false")
-            properties["no-path"] = CapabilitiesPropertyPayload(cliKind: .flag, names: ["--no-path"], type: "boolean", description: noPathDescription, required: false, defaultValue: "false")
+    /// By key: the older options as an MCP call may still pass them. No tool lists them.
+    nonisolated static let unlistedProperties: [String: CapabilitiesPropertyPayload] = {
+        func property(_ key: String, _ kind: CapabilitiesPropertyPayload.CLIKind) -> CapabilitiesPropertyPayload {
+            CapabilitiesPropertyPayload(cliKind: kind, names: ["--\(key)"], type: kind == .flag ? "boolean" : "string", description: "", required: false)
         }
-        return properties
-    }
-
-    nonisolated static func remoteConflicts(edit: Bool) -> [CapabilitiesConstraintPayload] {
-        guard edit else { return [] }
-        return ["remote", "remote-root", "opens-on"].map {
-            .mutuallyExclusive(["no-remote", $0], description: "--no-remote can't be used with --remote, --remote-root or --opens-on")
-        } + [.mutuallyExclusive(["path", "no-path"], description: "--path and --no-path can't be used together")]
-    }
-
-    /// The schema with the remote options merged in when `flags` lists them.
-    nonisolated static func inputSchema(_ base: CapabilitiesInputSchemaPayload, edit: Bool, flags: FeatureFlags) -> CapabilitiesInputSchemaPayload {
-        guard flags.listsRemoteCLI else { return base }
-        return CapabilitiesInputSchemaPayload(
-            properties: base.properties.merging(remoteProperties(edit: edit)) { current, _ in current },
-            required: base.required,
-            conflicts: base.conflicts + remoteConflicts(edit: edit)
-        ).addingRemoteTarget(flags: flags)
-    }
+        return ["remote": property("remote", .option), "remote-root": property("remote-root", .option), "opens-on": property("opens-on", .option),
+                "no-remote": property("no-remote", .flag), "no-path": property("no-path", .flag)]
+    }()
 
     nonisolated static let conflicts: [CapabilitiesConstraintPayload] = [
         .mutuallyExclusive(["color", "color-hex"], description: "--color and --color-hex can't be used together"),
@@ -509,10 +470,10 @@ struct ProjectEditCommand: ParsableCommand {
 
     @OptionGroup var options: ProjectWriteOptions
 
-    @Flag(name: .long, help: ArgumentHelp(ProjectWriteOptions.noRemoteDescription, visibility: ProjectWriteOptions.remoteOptionVisibility))
+    @Flag(name: .long, help: .hidden)
     var noRemote = false
 
-    @Flag(name: .long, help: ArgumentHelp(ProjectWriteOptions.noPathDescription, visibility: ProjectWriteOptions.remoteOptionVisibility))
+    @Flag(name: .long, help: .hidden)
     var noPath = false
 
     @Flag(name: .long, help: ArgumentHelp(ProjectWriteOptions.noSharedDescription))
@@ -523,7 +484,6 @@ struct ProjectEditCommand: ParsableCommand {
             throw ValidationError("the Project name must not be empty")
         }
         try options.validateCommon()
-        try options.validateRemote(flags: .current, noRemote: noRemote)
         if options.shared, noShared { throw ValidationError("--shared and --no-shared can't be used together") }
         if options.path != nil, noPath { throw ValidationError("--path and --no-path can't be used together") }
         if !options.changesSomething, !noRemote, !noShared, !noPath { throw ValidationError("give at least one field to change") }
@@ -559,9 +519,8 @@ extension ProjectCreateCommand: CapabilitiesDescribable {
         CapabilitiesInputSchemaPayload(properties: ProjectWriteOptions.properties(edit: false), conflicts: ProjectWriteOptions.conflicts)
     }
 
-    /// Adds the remote options only where `batty remote` is listed (#0911).
     nonisolated static func capabilitiesInputSchema(flags: FeatureFlags) -> CapabilitiesInputSchemaPayload {
-        ProjectWriteOptions.inputSchema(capabilitiesInputSchema, edit: false, flags: flags)
+        capabilitiesInputSchema.addingRemoteTarget(flags: flags)
     }
 }
 
@@ -577,9 +536,8 @@ extension ProjectEditCommand: CapabilitiesDescribable {
             conflicts: ProjectWriteOptions.conflicts + [.mutuallyExclusive(["shared", "no-shared"], description: "--shared and --no-shared can't be used together")])
     }
 
-    /// Adds the remote options only where `batty remote` is listed (#0911).
     nonisolated static func capabilitiesInputSchema(flags: FeatureFlags) -> CapabilitiesInputSchemaPayload {
-        ProjectWriteOptions.inputSchema(capabilitiesInputSchema, edit: true, flags: flags)
+        capabilitiesInputSchema.addingRemoteTarget(flags: flags)
     }
 }
 
