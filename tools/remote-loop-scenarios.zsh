@@ -1029,6 +1029,9 @@ project_saved_at_once() {
   edit edited project edit "$project" --color teal --path "$folder/moved" || return 0
   # Asked for once more, `changed` false says that it is set.
   edit edited-again project edit "$project" --color teal || return 0
+  # Another symbol, and the open Session's as the app has it (#1358).
+  edit symbol project edit "$project" --symbol-name point.3.filled.connected.trianglepath.dotted || return 0
+  edit symbol-shown session info || return 0
   edit stranger project edit "$project of somebody else" --color red || return 0
 }
 project_save() {

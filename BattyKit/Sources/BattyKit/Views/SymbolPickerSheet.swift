@@ -60,7 +60,6 @@ struct SymbolPickerSheet: View {
                         .padding(4)
                     }
                     .onChange(of: cursor) { _, new in
-                        syncSelection()
                         guard names.indices.contains(new.index) else { return }
                         proxy.scrollTo(new.index)
                     }
@@ -72,7 +71,7 @@ struct SymbolPickerSheet: View {
                     "Choose",
                     identifier: "\(identifierPrefix).choose",
                     isEnabled: names.indices.contains(cursor.index),
-                    action: chooseCursor
+                    action: { _ = chooseCursor() }
                 ),
                 cancel: .cancel(identifier: "\(identifierPrefix).cancel", action: cancel)
             ) {
@@ -87,7 +86,7 @@ struct SymbolPickerSheet: View {
         .takesTypeAhead(when: catalog != nil)
         .onAppear {
             filterFocused = true
-            if usesReturnKeyMonitor { returnMonitor.start(choose: choose) }
+            if usesReturnKeyMonitor { returnMonitor.start(choose: chooseCursor) }
         }
         .onDisappear { returnMonitor.stop() }
         .task {
@@ -143,13 +142,8 @@ struct SymbolPickerSheet: View {
         names = listing.names
         listedFilter = filter
         suggestedCount = listing.suggestedCount
-        let start = filter.trimmingCharacters(in: .whitespaces).isEmpty ? (names.firstIndex(of: selectedName) ?? 0) : 0
+        let start = filter.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? (names.firstIndex(of: selectedName) ?? 0) : 0
         cursor = ProjectSymbolListCursor(start, count: names.count)
-        syncSelection()
-    }
-
-    private func syncSelection() {
-        returnMonitor.selection = names.indices.contains(cursor.index) ? names[cursor.index] : nil
     }
 
     private func move(_ direction: ProjectSymbolListCursor.Direction) -> KeyPress.Result {
@@ -164,9 +158,10 @@ struct SymbolPickerSheet: View {
         if filter != listedFilter { reload() }
     }
 
-    private func chooseCursor() {
+    private func chooseCursor() -> Bool {
         listWholeFilter()
-        guard names.indices.contains(cursor.index) else { return }
+        guard names.indices.contains(cursor.index) else { return false }
         choose(names[cursor.index])
+        return true
     }
 }

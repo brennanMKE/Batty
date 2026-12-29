@@ -6,9 +6,12 @@ import Foundation
 /// `project create`/`edit`, so the two can't drift. Pure: it runs from `body`,
 /// so `presence` gives answers that are already there and never looks.
 enum ProjectValidator {
+    /// `stored` is the Project that `project` is an edit of. A fault it already
+    /// has is only a warning, so no stored Project is impossible to edit.
     static func validate(
         _ project: Project,
         others: [Project],
+        stored: Project? = nil,
         rootNeedsChoosing: Bool = false,
         presence: (String) -> FolderPresence,
         imageState: (String) -> BackgroundImageState,
@@ -96,10 +99,46 @@ enum ProjectValidator {
         if let name = unavailableThemeNames(project.theme).first {
             result.warnings[.theme] = String(localized: "“\(name)” isn't available in this version of Batty. Sessions opened from this Project use the Settings Theme instead until it is. Saving keeps it.", comment: "Project Editor: the Project names a Theme this Mac doesn't have; the argument is the name")
         }
+        if !result.errors.isEmpty, let stored {
+            let faults = storedFaults(of: stored, flags: flags)
+            for (field, message) in result.errors where !(field == .root && rootNeedsChoosing) {
+                guard let fault = StoredFault(field, in: project, message: message), faults.contains(fault) else { continue }
+                result.errors[field] = nil
+                result.warnings[field] = message
+            }
+        }
         for (field, note) in captureNotes where result.errors[field] == nil && result.warnings[field] == nil {
             result.warnings[field] = note
         }
         return result
+    }
+
+    /// An error and the value it is about, wherever in the layout that is: a
+    /// Tab may have moved since. Nil for a field whose errors always count.
+    private struct StoredFault: Hashable {
+        let value: String
+        let message: String
+
+        init?(_ field: ProjectEditorField, in project: Project, message: String) {
+            let panes = project.layout.panes
+            let value: String?
+            switch field {
+            case .root: value = project.rootPath
+            case .tabDirectory(let slot, let tab): value = panes[slot].tabs[tab].workingDirectory
+            case .tabCommand(let slot, let tab): value = panes[slot].tabs[tab].startupCommand
+            case .repository(let slot): value = panes[slot].repositoryPath
+            default: value = nil
+            }
+            guard let value else { return nil }
+            (self.value, self.message) = (value, message)
+        }
+    }
+
+    private static func storedFaults(of stored: Project, flags: FeatureFlags) -> Set<StoredFault> {
+        let stored = ProjectDraft.normalized(stored)
+        // No error depends on a folder or an image being there.
+        let errors = validate(stored, others: [], presence: { _ in .noAnswer }, imageState: { _ in .none }, flags: flags).errors
+        return Set(errors.compactMap { StoredFault($0.key, in: stored, message: $0.value) })
     }
 
     /// The folder on this Mac that each field of `project` names and

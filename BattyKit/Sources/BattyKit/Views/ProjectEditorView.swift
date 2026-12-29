@@ -1242,7 +1242,7 @@ private struct TabCard: View {
                 )
                 FieldMessages(
                     error: validation.errors[.tabCommand(slot: slot, tab: index)],
-                    warning: nil,
+                    warning: validation.warnings[.tabCommand(slot: slot, tab: index)],
                     identifier: "project-editor.tab.\(number).command"
                 )
             }

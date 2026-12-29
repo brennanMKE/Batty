@@ -879,7 +879,9 @@ public struct Project: Codable, Sendable, Hashable, Identifiable {
         id = try c.decode(UUID.self, forKey: .id)
         name = try c.decode(String.self, forKey: .name)
         sharedName = (try? c.decodeIfPresent(String.self, forKey: .sharedName)) ?? nil
-        let decodedRoot = try c.decodeIfPresent(String.self, forKey: .rootPath) ?? ""
+        let home = decoder.userInfo[.projectHome] as? String ?? NSHomeDirectory()
+        var decodedRoot = try c.decodeIfPresent(String.self, forKey: .rootPath) ?? ""
+        if decodedRoot == "~" || decodedRoot.hasPrefix("~/") { decodedRoot = home + decodedRoot.dropFirst() }
         guard decodedRoot.isEmpty || decodedRoot.hasPrefix("/") else {
             throw DecodingError.dataCorruptedError(forKey: .rootPath, in: c, debugDescription: "rootPath must be absolute")
         }
@@ -951,7 +953,7 @@ public struct Project: Codable, Sendable, Hashable, Identifiable {
         opensOn = remote == nil ? .thisMac : (decodedOpensOn ?? .thisMac)
         if remote != nil {
             let approvedHere = (try? c.decodeIfPresent(String.self, forKey: .approvedHereHash)) ?? nil
-            self = ProjectOnePath.migrate(self, approvedHere: approvedHere, home: decoder.userInfo[.projectHome] as? String ?? NSHomeDirectory())
+            self = ProjectOnePath.migrate(self, approvedHere: approvedHere, home: home)
         }
     }
 }

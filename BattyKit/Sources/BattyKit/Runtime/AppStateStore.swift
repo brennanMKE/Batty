@@ -2159,6 +2159,8 @@ public final class AppStateStore {
     /// its link also has its Tabs' startup commands checked against the Project.
     /// A Session on what runs on a server is that Project's also without it:
     /// the Project can still arrive from another Mac.
+    /// The symbol is the Project's present one, since a Session has none of its
+    /// own: the Project may have changed after the layout was written.
     func unlinkDeletedProjects(in restored: [WindowRuntime]) {
         let linked = restored.flatMap(\.sessions).filter { $0.projectID != nil }
         guard !linked.isEmpty else { return }
@@ -2171,6 +2173,7 @@ public final class AppStateStore {
         for session in linked {
             guard let id = session.projectID else { continue }
             if let project = projectStore.project(id: id) {
+                session.linkProject(id: id, symbol: project.symbol, symbolName: project.customSymbolName)
                 // By the paths alone: the first Window doesn't wait for a disk.
                 let tabs = settleRestoredStartupCommands(of: session, from: project, links: FolderLinks(), isLast: false)
                 if !tabs.isEmpty { waiting.append((session, tabs)) }
@@ -2293,7 +2296,8 @@ public final class AppStateStore {
     /// in every Window. Only fields the save changed (all of them when
     /// `previous` is nil) are applied, so a Sidebar override of a field the
     /// save left alone survives: name, color (nearest palette entry for a
-    /// custom hex), Theme and background. The symbol is always written.
+    /// custom hex), Theme and background. The symbol is always written, and so
+    /// is what `named` has: a request asked for it, so it must show.
     /// Pane and Tab backgrounds apply to every Pane and Tab still showing the
     /// value the Project gave it; one the user changed in the Session keeps
     /// it. When the save adds, removes or changes the kind of a Pane, or adds
@@ -2309,15 +2313,15 @@ public final class AppStateStore {
     ///
     /// `merged` names one whose layout was merged into the saved one instead.
     /// Only what it is compared with changes.
-    func applyProjectSave(previous: Project?, saved: Project, source: ProjectSessionSource? = nil, merged: ProjectSessionSource? = nil) {
-        applyProjectSave(previous: previous, saved: saved, source: source, merged: merged, isDark: NSApp?.effectiveAppearance.isDark ?? true)
+    func applyProjectSave(previous: Project?, saved: Project, named: Set<ProjectRebaseGroup> = [], source: ProjectSessionSource? = nil, merged: ProjectSessionSource? = nil) {
+        applyProjectSave(previous: previous, saved: saved, named: named, source: source, merged: merged, isDark: NSApp?.effectiveAppearance.isDark ?? true)
     }
 
-    func applyProjectSave(previous: Project?, saved: Project, source: ProjectSessionSource? = nil, merged: ProjectSessionSource? = nil, isDark: Bool, userInitiated: Bool = true) {
-        let nameChanged = previous?.name != saved.name
-        let colorChanged = previous?.color != saved.color || previous?.customColorHex != saved.customColorHex
+    func applyProjectSave(previous: Project?, saved: Project, named: Set<ProjectRebaseGroup> = [], source: ProjectSessionSource? = nil, merged: ProjectSessionSource? = nil, isDark: Bool, userInitiated: Bool = true) {
+        let nameChanged = previous?.name != saved.name || named.contains(.name)
+        let colorChanged = previous?.color != saved.color || previous?.customColorHex != saved.customColorHex || named.contains(.color)
         let backgroundChanged = previous?.background != saved.background
-        let themeChanged = previous?.theme != saved.theme
+        let themeChanged = previous?.theme != saved.theme || named.contains(.theme)
         var applied: Set<ProjectRebaseGroup> = []
         if nameChanged { applied.insert(.name) }
         if colorChanged { applied.insert(.color) }
@@ -2367,8 +2371,19 @@ public final class AppStateStore {
         if previous?.rootPath != saved.rootPath { updateRemoteHomes() }
         askForRemoteHomeFolders(onlyUnknown: true)
         if waiting { requestTabImages(for: resolution.project, touching: resolution.cachedDigests, userInitiated: userInitiated) }
-        if userInitiated, let previous, nameChanged {
+        if userInitiated, let previous, previous.name != saved.name {
             retagRemoteProjectTerminals(projectID: saved.id, from: previous.name, to: saved.name)
+        }
+    }
+
+    /// Whether every open Session of `project` shows its symbol and the parts
+    /// in `named`.
+    func openSessionsShow(_ project: Project, named: Set<ProjectRebaseGroup>) -> Bool {
+        windows.flatMap(\.sessions).filter { $0.projectID == project.id }.allSatisfy { session in
+            session.projectSymbol == project.symbol && session.projectSymbolName == project.customSymbolName
+                && (!named.contains(.name) || session.title == project.name)
+                && (!named.contains(.color) || session.colorIndex == project.color.rawValue)
+                && (!named.contains(.theme) || session.themeOverride == project.theme)
         }
     }
 

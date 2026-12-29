@@ -685,6 +685,7 @@ final class ProjectEditorViewModel {
         var result = ProjectValidator.validate(
             project,
             others: store.projects,
+            stored: store.project(id: draft.id),
             rootNeedsChoosing: draft.rootNeedsChoosing,
             presence: { presences[$0] ?? .folder },
             imageState: { [backgroundImageState, tabImageStates] path in

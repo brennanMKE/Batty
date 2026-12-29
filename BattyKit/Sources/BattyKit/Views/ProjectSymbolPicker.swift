@@ -92,19 +92,16 @@ struct ProjectSymbolPicker: View {
 /// The filter's field editor and the sheet's default button do not deliver
 /// a synthesized Return to SwiftUI (`onSubmit`, `onKeyPress` and a default
 /// action all stayed silent in the UI test VM), so the key is taken from a
-/// local event monitor, which does see it. Holds the highlighted name as
-/// plain state because the monitor outlives any one view update.
+/// local event monitor, which does see it.
 final class SheetReturnKeyMonitor {
-    var selection: String?
     private var token: Any?
 
-    func start(choose: @escaping (String) -> Void) {
+    /// `choose` returns whether there was a symbol to choose.
+    func start(choose: @escaping () -> Bool) {
         stop()
         token = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
-            guard Self.takes(event, in: event.window), let name = self?.selection
-            else { return event }
+            guard Self.takes(event, in: event.window), choose() else { return event }
             self?.stop()
-            choose(name)
             return nil
         }
     }

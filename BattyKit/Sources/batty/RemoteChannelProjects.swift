@@ -15,6 +15,13 @@ nonisolated enum RemoteChannelProject {
     private static let unusableFolder = "--path: the folder's path is too long or has characters that can't be sent"
     private static let asPicture = "use --background-set and --background-image, which name Batty's own pictures"
 
+    /// One text for another Project, a missing one and none, as Batty gives one answer for them.
+    static func editHint(_ failure: RemoteChannelClient.Failure) -> String? {
+        guard failure.status == ChannelStatus.invalid.rawValue, failure.field == "target" else { return RemoteChannelFocus.updateHint(failure) }
+        let cli = ServiceNames.current.cliCommandName
+        return "A program in this terminal can only edit the Project that its own Session belongs to; `\(cli) session info` names it. For another Project, ask the user to edit it in Batty's Project Editor."
+    }
+
     /// The fields both verbs take. Throws for an option that can't be sent, so that a program never
     /// believes that it took effect. The folder is one of this computer; the channel calls it
     /// `remote-root`.
@@ -113,6 +120,8 @@ extension ProjectEditCommand: ChannelCommand {
     nonisolated func channelJSON(_ result: ChannelJSON) -> ChannelJSON { RemoteChannelProject.withRootPath(result, home: NSHomeDirectory()) }
 
     nonisolated func channelNotes(_ answer: ChannelAnswer) -> [String] { RemoteChannelProject.notes(answer, json: options.json) }
+
+    nonisolated func channelHint(_ failure: RemoteChannelClient.Failure) -> String? { RemoteChannelProject.editHint(failure) }
 }
 
 /// `project list` and `project open`: only the Projects that the user has opened on this server or saved from it.

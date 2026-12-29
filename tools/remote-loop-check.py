@@ -802,14 +802,21 @@ def project_save(s):
     s.check("edited-says", [edited.get(key) for key in ("created", "changed", "color")], [False, True, "teal"])
     s.check("edited-folder", str(edited.get("rootPath")).removeprefix("/private"), f"{folder}/moved")
     s.check("edited-again-changed", inside(s, "edited-again").get("changed", MISSING), False)
-    refused("stranger", "invalid")
+    symbol = "point.3.filled.connected.trianglepath.dotted"
+    changed = inside(s, "symbol")
+    s.check("symbol-in-time", s.load("symbol.json").get("seconds", 99) <= 5, True)
+    s.check("symbol-says", [changed.get(key) for key in ("created", "changed", "symbolName")], [False, True, symbol])
+    s.check("symbol-shown", inside(s, "symbol-shown").get("symbol", MISSING), symbol)
+    refused("stranger", "invalid", "can only edit the Project that its own Session belongs to")
 
     after = projects_in("projects-after")
     s.check("still-one-project", [p.get("id") for p in after if p.get("id") not in [one.get("id") for one in known]], [new[0].get("id")])
     s.check("other-projects", [p for p in after if p.get("id") != new[0].get("id")], known)
     s.check("saved-look", next(((p.get("look") or {}).get("color") for p in after if p.get("id") == new[0].get("id")), MISSING), "teal")
+    s.check("saved-symbol", next(((p.get("look") or {}).get("symbolName") for p in after if p.get("id") == new[0].get("id")), MISSING), symbol)
     s.check("saved-folder", [place(p) for p in after if p.get("id") == new[0].get("id")], [[None, None, f"{folder}/moved"]])
-    s.check("server-saw", [outcome(r) for r in rows(requests_on_server(s, "server").get("requests"))], [["answered", "done", None]] * 7)
+    # The last eight of nine.
+    s.check("server-saw", [outcome(r) for r in rows(requests_on_server(s, "server").get("requests"))], [["answered", "done", None]] * 8)
     end = s.reply("after")
     s.check("session-has-its-name", [one.get("name") for one in inside_session(end, session)], [name])
     s.check("other-sessions", session_states(end, session), session_states(before, session))

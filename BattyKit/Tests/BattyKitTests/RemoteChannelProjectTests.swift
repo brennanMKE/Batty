@@ -244,6 +244,23 @@ struct RemoteChannelProjectTests {
         }
     }
 
+    /// What a program can do instead is said, and the text is the same whatever was named (#1358).
+    @Test func aRefusedTargetOrSymbolSaysWhatToDo() throws {
+        func report(_ arguments: [String], _ field: String) throws -> String {
+            let run = try ChannelDispatch(arguments, channel: ScriptedChannelTransport(status: .invalid, field: field))
+            #expect(run.exitCode == 4 && run.reports.count == 1)
+            return run.reports.joined()
+        }
+        let target = try report(Self.edit, "target")
+        #expect(target.contains("can only edit the Project that its own Session belongs to") && target.contains("session info` names it") && target.contains("ask the user"))
+        #expect(!target.contains("Help Desk"))
+        #expect(try !report(Self.edit, "opacity").contains("Session"))
+        let set = ["session", "set", "--symbol-name", "flame"]
+        #expect(try report(set, "symbol-name").contains("project edit NAME --symbol-name SYMBOL"))
+        #expect(try report(set, "symbol-name").contains("exact name of an SF Symbol"))
+        #expect(try !report(set, "theme").contains("SF Symbol"))
+    }
+
     @Test func waitingExits12() throws {
         for arguments in [Self.create, Self.edit] {
             // Only a Batty from before 1.6.11 waits for the user.

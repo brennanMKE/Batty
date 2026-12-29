@@ -280,6 +280,9 @@ def saving():
         return {"id": ident, "name": name, "shared": False, "isOpen": ident == "J2", "paneCount": 1, "rootPath": folder,
                 "look": {"color": color, "tabCount": 1}}
     mixed = project("blue", "J3", "Remote Loop mixed 1")
+    symbol = "point.3.filled.connected.trianglepath.dotted"
+    after = project("teal", folder="/x/save/work/moved")
+    after["look"]["symbolName"] = symbol
     left_out = "1 Tab of this Session isn't on test-loop-loop, so it was left out, and the Session doesn't belong to the new Project"
     end = looked()
     end["windows"][0]["sessions"][0]["name"] = name
@@ -289,13 +292,15 @@ def saving():
     return {
         "ids.json": {"terminal": "r1", "tab": "T1", "frontTab": "T0", "session": "S1", "project": name, "mixed": mixed["name"], "folder": "/private/x/save/work"},
         "before.json": looked(), "after.json": end, "projects-before.json": {"projects": [other]}, "projects-created.json": {"projects": [other, mixed, project("amber")]},
-        "projects-after.json": {"projects": [other, mixed, project("teal", folder="/x/save/work/moved")]}, "projects-mixed.json": {"projects": [other, mixed]}, "mixed-list.json": looked(),
+        "projects-after.json": {"projects": [other, mixed, after]}, "projects-mixed.json": {"projects": [other, mixed]}, "mixed-list.json": looked(),
         "mixed.json": ran({"created": True, "changed": True, "name": mixed["name"], "storedOn": "this-mac", "warnings": [left_out]}),
         "close-front.json": {"tabID": "T0"}, "created.json": ran({"created": True, "changed": True, "name": name, **said}),
         "known.json": ran({"projects": [{"id": "J3", "name": mixed["name"]}, {"id": "J2", "name": name}], "server": "test-loop-loop"}),
         "taken.json": no("failed", 4, message="Batty on studio couldn't do it: a Project with that name exists; nothing was saved"),
         "edited.json": ran({"created": False, "changed": True, "color": "teal", "rootPath": "/private/x/save/work/moved"}), "edited-again.json": ran({"created": False, "changed": False}),
-        "stranger.json": no("invalid", 4, field="name"), "server.json": on_belfry(*[DONE] * 7), "bells-before.json": bells, "bells.json": bells,
+        "symbol.json": ran({"created": False, "changed": True, "symbolName": symbol}), "symbol-shown.json": ran({"id": "S1", "symbol": symbol}),
+        "stranger.json": no("invalid", 4, field="target", message="Batty on studio refused `target`. A program in this terminal can only edit the Project that its own Session belongs to"),
+        "server.json": on_belfry(*[DONE] * 8), "bells-before.json": bells, "bells.json": bells,
         "close.json": {"tabID": "T1"}, "terminated.json": {"closedTabID": None}}
 
 
@@ -1224,6 +1229,11 @@ expect("another color saved", change(f"{P}/created.json", ran({**json.loads(good
 expect("an edit that made one", change(f"{P}/edited.json", ran({"created": True, "changed": True, "color": "teal"})), 1, f"{P}/edited-says")
 expect("an edit that names no folder", change(f"{P}/edited.json", ran({"created": False, "changed": True, "color": "teal"})), 1, f"{P}/edited-folder")
 expect("an edit that didn't take", change(f"{P}/edited-again.json", ran({"created": False, "changed": True})), 1, f"{P}/edited-again-changed: expected false, got true")
+expect("a symbol after a question", change(f"{P}/symbol.json", no("waiting", 12, 100)), 1, f"{P}/symbol-exit-code: expected 0, got 12")
+expect("a symbol that took long", change(f"{P}/symbol.json", ran(json.loads(good()[f"{P}/symbol.json"]["stdout"]), seconds=5.1)), 1, f"{P}/symbol-in-time")
+expect("a symbol that wasn't told", change(f"{P}/symbol.json", ran({"created": False, "changed": True, "symbol": "folder"})), 1, f"{P}/symbol-says")
+expect("an open Session with the old symbol", change(f"{P}/symbol-shown.json", ran({"id": "S1", "symbol": "envelope.fill"})), 1, f"{P}/symbol-shown")
+expect("a refusal that doesn't help", change(f"{P}/stranger.json", no("invalid", 4, field="target")), 1, f"{P}/stranger-says")
 expect("somebody else's Project", change(f"{P}/stranger.json", good()[f"{P}/edited.json"]), 1, f"{P}/stranger-exit-code: expected 4, got 0")
 
 
@@ -1239,10 +1249,11 @@ expect("a Project in another folder", with_project("projects-created", rootPath=
 expect("a Project that syncs unasked", with_project("projects-created", shared=True), 1, f"{P}/not-shared")
 expect("a folder that an edit didn't store", with_project("projects-after", rootPath="/x/save/work"), 1, f"{P}/saved-folder")
 expect("an edit that isn't stored", with_project("projects-after", look={"color": "amber"}), 1, f"{P}/saved-look")
+expect("a symbol that isn't stored", with_project("projects-after", look={"color": "teal"}), 1, f"{P}/saved-symbol")
 both = good()[f"{P}/projects-after.json"]["projects"]
 expect("two Projects", change(f"{P}/projects-after.json", {"projects": [*both, {**both[-1], "id": "J4"}]}), 1, f"{P}/still-one-project")
 expect("another Project changed", change(f"{P}/projects-after.json", {"projects": [{**both[0], "look": {"color": "red"}}, *both[1:]]}), 1, f"{P}/other-projects")
-expect("a save that Belfry doesn't know as done", change(f"{P}/server.json", on_belfry(*[DONE] * 6, DETACHED)), 1, f"{P}/server-saw")
+expect("a save that Belfry doesn't know as done", change(f"{P}/server.json", on_belfry(*[DONE] * 7, DETACHED)), 1, f"{P}/server-saw")
 expect("a Session that isn't the Project's", change(f"{P}/after.json", looked()), 1, f"{P}/session-has-its-name")
 end = good()[f"{P}/after.json"]
 end["windows"][0]["sessions"][1]["name"] = "Remote Loop save 1"

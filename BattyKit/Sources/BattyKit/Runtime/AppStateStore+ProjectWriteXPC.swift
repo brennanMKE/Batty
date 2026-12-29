@@ -88,6 +88,18 @@ struct WrittenProject {
     fileprivate let validate: @MainActor ((String) -> FolderPresence) -> ProjectEditorValidation
 }
 
+extension ProjectWriteRequest {
+    /// The parts of a Session's look that it names, besides the symbol, which
+    /// always follows the Project.
+    var namedLook: Set<ProjectRebaseGroup> {
+        var named: Set<ProjectRebaseGroup> = []
+        if name != nil { named.insert(.name) }
+        if color != nil || colorHex != nil { named.insert(.color) }
+        if clearTheme || themeDark != nil || themeLight != nil { named.insert(.theme) }
+        return named
+    }
+}
+
 extension AppStateStore {
     /// The `projectCreate` verb. Never overwrites, never pre-approves
     /// startup commands, and saves nothing when any step fails.
@@ -331,7 +343,7 @@ extension AppStateStore {
         let projectBackgrounds = self.projectBackgrounds
         func validate(_ project: Project, presence: (String) -> FolderPresence) -> ProjectEditorValidation {
             ProjectValidator.validate(
-                project, others: projectStore.projects, rootNeedsChoosing: rootNeedsChoosing,
+                project, others: projectStore.projects, stored: stored, rootNeedsChoosing: rootNeedsChoosing,
                 presence: presence,
                 imageState: { projectBackgrounds.imageState(ofPath: $0) },
                 captureNotes: captureNotes,
@@ -356,7 +368,7 @@ extension AppStateStore {
             return .failure("\(error.localizedDescription)")
         }
         let saved = projectStore.project(id: project.id) ?? project
-        if let stored { applyProjectSave(previous: stored, saved: saved, source: sessionSource, merged: mergedSource) }
+        if let stored { applyProjectSave(previous: stored, saved: saved, named: request.namedLook, source: sessionSource, merged: mergedSource) }
         if let sessionSource {
             linkSession(sessionSource, to: saved)
         }

@@ -2,6 +2,7 @@
 
 import BattyChannelCore
 import BattyCLICore
+import BattyXPCCore
 import Foundation
 
 /// The verbs about what the user sees, sent to the Batty showing a remote terminal. As
@@ -13,6 +14,14 @@ nonisolated enum RemoteChannelEdit {
     static func notes(_ answer: ChannelAnswer, json: Bool) -> [String] {
         guard !json, case .object(let result)? = answer.result, result["changed"] == .bool(false) else { return [] }
         return [unchangedNote]
+    }
+
+    /// Batty refuses a symbol for two reasons and doesn't say which.
+    static func symbolHint(_ failure: RemoteChannelClient.Failure) -> String? {
+        guard failure.status == ChannelStatus.invalid.rawValue, let field = failure.field, ["symbol", "symbol-name", "reset-symbol"].contains(field) else { return nil }
+        let cli = ServiceNames.current.cliCommandName
+        let project = "If this Session belongs to a Project, it shows the Project's symbol; change that with `\(cli) project edit NAME --symbol-name SYMBOL`."
+        return field == "symbol-name" ? "Give the exact name of an SF Symbol. \(project)" : project
     }
 
     static func text(_ value: String?) -> ChannelJSON? { value.map { .string($0) } }
@@ -69,6 +78,8 @@ extension SessionSetCommand: ChannelCommand {
     nonisolated func channelText(_ answer: ChannelAnswer) -> [String]? { [] }
 
     nonisolated func channelNotes(_ answer: ChannelAnswer) -> [String] { RemoteChannelEdit.notes(answer, json: json) }
+
+    nonisolated func channelHint(_ failure: RemoteChannelClient.Failure) -> String? { RemoteChannelEdit.symbolHint(failure) }
 }
 
 extension TabRenameCommand: ChannelCommand {

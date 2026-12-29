@@ -149,14 +149,16 @@ extension AppStateStore {
         // `changed` false would tell a server what `session.info` withholds from it.
         let asksWithheld = (fields.name != nil || fields.color != nil || fields.symbol != nil)
             && !lookIsGiven([.name, .color, .symbol], of: location.session, to: server.pin)
-        guard planned != stored || edit.fromSession || asksWithheld else {
+        // The user can have given the Session another color, name or Theme since.
+        let isShown = openSessionsShow(stored, named: wanted.request.namedLook)
+        guard planned != stored || edit.fromSession || asksWithheld || !isShown else {
             return .unchanged(Self.answer(wanted, picture, saved: stored, created: false, changed: false))
         }
 
         return .perform(saving(wanted, newPicture, editing: stored.id, callerFolder: callerFolder, askedFrom: location) { written, copied in
             var before = written.previous
             before?.modifiedAt = written.saved.modifiedAt
-            return Self.answer(wanted.adding(Self.leftOutWarnings(written, server: server)), copied ?? picture, saved: written.saved, created: false, changed: asksWithheld || before != written.saved)
+            return Self.answer(wanted.adding(Self.leftOutWarnings(written, server: server)), copied ?? picture, saved: written.saved, created: false, changed: asksWithheld || !isShown || before != written.saved)
         })
     }
 

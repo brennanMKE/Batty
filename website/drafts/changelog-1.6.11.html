@@ -128,6 +128,11 @@
             </ul>
             <h3>Fixed</h3>
             <ul>
+                <li><strong>Every saved Project can be edited.</strong> A Project whose folder is missing, or whose Tabs are
+                set to folders outside it, can get another name, symbol, color or Theme, and Save isn&rsquo;t dimmed. The
+                symbol picker takes any SF Symbol name that you type or paste. When you ask <code>batty project
+                edit</code> for a color, name, symbol or Theme, the open Sessions show it, also if you had changed them.
+                (#1358)</li>
                 <li><strong>Saving a remote Session as a Project no longer picks <code>/</code> as the folder.</strong> That
                 happened when its Tabs had no folder in common, also when two were in the same folder and one had got there
                 through a symbolic link. The Project now gets the folder of the Tab in front, or of the terminal that asked.

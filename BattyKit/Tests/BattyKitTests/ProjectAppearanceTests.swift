@@ -293,6 +293,18 @@ struct SFSymbolCatalogTests {
         #expect(filtered.names == ["flame"] && filtered.suggestedCount == 0)
     }
 
+    /// Pasted text can have a space or a newline around it, and the list can lack a symbol.
+    @Test func anExactNameIsFoundHoweverItIsPasted() {
+        let shared = SFSymbolCatalog.shared
+        for query in ["point.3.filled.connected.trianglepath.dotted", " point.3.filled.connected.trianglepath.dotted\n", "\tPoint.3.filled.connected.trianglepath.dotted "] {
+            #expect(shared.listing(for: query).names.first == "point.3.filled.connected.trianglepath.dotted", "\(query)")
+        }
+        let catalog = SFSymbolCatalog(names: ["flame.fill"])
+        #expect(catalog.listing(for: " flame\n", systemDraws: { $0 == "flame" }).names == ["flame", "flame.fill"])
+        #expect(catalog.listing(for: "flame", systemDraws: { _ in false }).names == ["flame.fill"])
+        #expect(catalog.listing(for: "\n", systemDraws: { _ in true }).suggestedCount == 37)
+    }
+
     @Test func theBundledListLoadsAndContainsEveryLegacySymbol() {
         let catalog = SFSymbolCatalog.shared
         #expect(catalog.names.count > 3000)

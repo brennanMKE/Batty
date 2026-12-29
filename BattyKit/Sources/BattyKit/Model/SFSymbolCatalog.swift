@@ -86,11 +86,16 @@ nonisolated struct SFSymbolCatalog: Sendable, Equatable {
 
     /// What the picker lists for `query`: with an empty query the suggested
     /// (legacy) symbols first, then every other name; otherwise the matches
-    /// alone. `suggestedCount` is how many leading entries are suggestions.
+    /// alone, after a symbol with exactly that name when the list lacks it but
+    /// the system draws it. `suggestedCount` is how many leading entries are suggestions.
     @MainActor
-    func listing(for query: String) -> (names: [String], suggestedCount: Int) {
-        let hasQuery = !query.trimmingCharacters(in: .whitespaces).isEmpty
-        guard !hasQuery else { return (filtered(query), 0) }
+    func listing(for query: String, systemDraws: (String) -> Bool = SFSymbolCatalog.systemDraws) -> (names: [String], suggestedCount: Int) {
+        let typed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard typed.isEmpty else {
+            let matches = filtered(typed)
+            let name = typed.lowercased()
+            return (matches.first != name && systemDraws(name) ? [name] + matches : matches, 0)
+        }
         let suggested = ProjectSymbol.allCases.map(\.systemName).filter { ProjectSymbol.exists($0) }
         let suggestedSet = Set(suggested)
         return (suggested + names.filter { !suggestedSet.contains($0) }, suggested.count)

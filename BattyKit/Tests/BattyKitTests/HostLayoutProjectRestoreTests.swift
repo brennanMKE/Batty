@@ -26,13 +26,11 @@ struct HostLayoutProjectRestoreTests {
         let tabImage = try await fixture.copy(width: 320)
         let store = fixture.appStore()
         let project = Project(
-            name: "Restored Project", rootPath: fixture.root.path, color: .teal, symbol: .hammer,
+            name: "Restored Project", rootPath: fixture.root.path, color: .teal, customSymbolName: "star.fill",
             background: projectBackgroundValue(path: sessionImage), theme: theme
         )
         try store.projectStore.upsert(project)
         let session = try store.openProject(id: project.id, mode: .openNew, contentFactory: noContent).session
-        // A symbol name the Project itself would normalize away, set live.
-        session.projectSymbolName = "star.fill"
         let pane = try #require(session.tree.allPanes.first)
         pane.restoreBackgroundOverride(secondBackgroundValue(path: paneImage))
         let tab = try #require(pane.tabs.first)
@@ -40,7 +38,7 @@ struct HostLayoutProjectRestoreTests {
         pane.projectBackgroundSeed = ProjectBackgroundSeed(slot: 0, tab: nil, value: secondBackgroundValue(path: paneImage))
         tab.projectBackgroundSeed = ProjectBackgroundSeed(slot: 0, tab: 0, value: appWideBackgroundValue(path: tabImage))
 
-        #expect(session.projectSymbol == .hammer, "test setup: a non-default symbol")
+        #expect(session.projectSymbolName == "star.fill", "test setup: a non-default symbol")
         #expect(session.themeOverride == theme)
         #expect(session.backgroundOverride == projectBackgroundValue(path: sessionImage))
         let snapshot = HostLayoutSnapshot.capture(windows: store.windows) { _ in nil }
@@ -135,7 +133,6 @@ struct HostLayoutProjectRestoreTests {
         let session = try session(opened.session.id, in: restored)
 
         #expect(session.projectID == opened.project.id)
-        #expect(session.projectSymbol == .hammer)
         #expect(session.projectSymbolName == "star.fill")
         let pane = try #require(session.tree.allPanes.first)
         #expect(pane.projectBackgroundSeed != nil)

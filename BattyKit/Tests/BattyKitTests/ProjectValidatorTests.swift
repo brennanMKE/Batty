@@ -180,7 +180,7 @@ struct ProjectValidatorTests {
         let editor = model.validate()
         let draft = try #require(model.draft)
         let shared = ProjectValidator.validate(
-            draft.makeProject(), others: store.projects, rootNeedsChoosing: draft.rootNeedsChoosing,
+            draft.makeProject(), others: store.projects, stored: store.project(id: stored.id), rootNeedsChoosing: draft.rootNeedsChoosing,
             presence: { FolderDisk.real.presence($0) },
             imageState: { _ in .none }, captureNotes: draft.captureNotes,
             flags: model.featureFlags)
