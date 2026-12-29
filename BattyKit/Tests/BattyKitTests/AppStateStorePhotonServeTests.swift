@@ -4,6 +4,7 @@ import BattyXPCCore
 import Foundation
 import Testing
 @testable import BattyKit
+@testable import BattyServe
 
 @MainActor
 final class PhotonServeFixture {

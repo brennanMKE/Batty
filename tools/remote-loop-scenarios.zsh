@@ -770,6 +770,67 @@ entry_tab() {  # entry_tab <name>: the Tab that the answer of `terminal show --j
 try: print(next(t["tabID"] for t in json.loads(json.load(open(sys.argv[1]))["stdout"])["terminals"] if t["state"] == "opened"))
 except Exception: print("")' "$D/$1.json"
 }
+# --- Servers without a Batty on the server (#0992) -------------------------------
+#
+# Without --open and --tailnet nothing asks Tailscale, so this Mac's mappings aren't touched.
+
+# page <name> <port>: whether something serves the scenario's page there.
+page() {
+  local text
+  text=$(/usr/bin/curl -s --noproxy '*' --max-time 5 "http://127.0.0.1:$2/")
+  print -r -- "{\"answers\": $([[ $? == 0 ]] && print true || print false), \"isOurs\": $([[ "$text" == *loop-page* ]] && print true || print false)}" > "$D/$1.json"
+}
+
+dev_servers() {
+  local folder port serve_port served started one
+  new_terminal "servers-$EPOCHSECONDS" || err "remote open made no terminal: $(/usr/bin/head -c 200 "$D/open.json")"
+  wait_mine 20 mine
+  folder="$STATE/terminals/servers-in-$EPOCHSECONDS"
+  /bin/mkdir -p "$folder/site"
+  print -r -- '<p>loop-page</p>' > "$folder/site/index.html"
+  /bin/ln -s /etc/hosts "$folder/site/outside.txt"
+  port=$(/usr/bin/python3 -I -c 'import socket
+s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')
+  record before list --json
+  creating tell created "$dir" run "$CLI" server serve "$folder/site" --engine builtin --wait --timeout 30 --json
+  /bin/cp "$D/created.json" "$D/served.json"
+  served=$(server_field served serverID); serve_port=$(server_field served port)
+  [[ -n "$served" ]] || return 0
+  creating tell created "$dir" run "$CLI" server start --port "$port" --name loop-dev --cwd "$folder/site" --wait --timeout 30 --json -- /usr/bin/python3 -I -m http.server --bind 127.0.0.1 "$port"
+  /bin/mv "$D/created.json" "$D/started.json"
+  started=$(server_field started serverID)
+  print -r -- "{\"terminal\": \"$term\", \"tab\": \"$tab\", \"served\": \"$served\", \"servePort\": ${serve_port:-0}, \"started\": \"$started\", \"port\": $port}" > "$D/ids.json"
+  record shown-remote remote list --json
+  # Noted, so that the runner closes them when the scenario stops half-way.
+  for one in "$served" "$started"; do
+    one=$(tab_of "$one" shown-remote)
+    [[ "$one" == - ]] || opened "$one"
+  done
+  page page-served "$serve_port"
+  page page-started "$port"
+  print -r -- "{\"status\": \"$(/usr/bin/curl -s --noproxy '*' -o /dev/null -w '%{http_code}' --max-time 5 "http://127.0.0.1:$serve_port/outside.txt")\"}" > "$D/outside.json"
+  inside again "$dir" server serve "$folder/site" --json
+  inside taken "$dir" server start --port "$port" --json -- true
+  inside listed "$dir" server list --json
+  inside waited "$dir" server wait --name loop-dev --timeout 20 --json
+  record during list --json
+  record during-remote remote list --json
+  inside stopped-started "$dir" server stop --port "$port" --json
+  inside stopped-served "$dir" server stop "$served" --json
+  page gone-served "$serve_port"
+  page gone-started "$port"
+  inside listed-after "$dir" server list --json
+  record bells bell list --json
+  record left list --json
+  record close tab close --tab "$tab" --json
+  drop_terminal
+}
+server_field() {  # server_field <name> <key>: from the answer of `server serve --json` or `server start --json`
+  /usr/bin/python3 -I -c 'import json,sys
+try: print(json.loads(json.load(open(sys.argv[1]))["stdout"])[sys.argv[2]])
+except Exception: print("")' "$D/$1.json" "$2"
+}
+
 split_id() {  # split_id <name>: the id in the answer of `pane split --json` or `tab new --json`
   /usr/bin/python3 -I -c 'import json,sys
 try: print(json.loads(json.load(open(sys.argv[1]))["stdout"])["paneID"])
@@ -2324,6 +2385,7 @@ print(next((t.get("openTabID") or "" for t in json.load(open(sys.argv[1]))["term
   tab-new) tab_new ;;
   view) view_pane ;;
   focus) focus_panes ;;
+  dev-servers) dev_servers ;;
   session-new) new_session ;;
   closes) closing; closing_session ;;
   bells) own_bells ;;

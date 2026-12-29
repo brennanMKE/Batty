@@ -3,6 +3,7 @@
 import Foundation
 import Testing
 @testable import BattyKit
+@testable import BattyServe
 
 private func status(_ json: String) -> TailnetStatus {
     TailnetStatus.parse(Data(json.utf8))
@@ -85,6 +86,21 @@ struct TailscaleServeConfigParsingTests {
         let config = try serve(TailscaleFixtures.tcpForwardOn3000)
         #expect(config.hasAnyMapping(port: 3000))
         #expect(!config.isOurs(port: 3000, dnsName: dns))
+    }
+
+    /// As `tailscale serve` without `--bg` leaves it (`ipn.ServeConfig.Foreground`).
+    @Test func aForegroundMappingIsSeen() throws {
+        let config = try serve(#"{"Foreground":{"a1":{"TCP":{"3000":{"HTTPS":true}},"Web":{"\#(dns):3000":{"Handlers":{"/":{"Proxy":"http://localhost:3000"}}}}}}}"#)
+        #expect(config.hasAnyMapping(port: 3000) && !config.hasAnyMapping(port: 3001))
+        #expect(config.isSharedInForeground(port: 3000, dnsName: dns))
+        #expect(!config.isSharedInForeground(port: 3000, dnsName: "other.ts.net"))
+        // Batty adopts only a mapping that stays.
+        #expect(!config.isOurs(port: 3000, dnsName: dns))
+    }
+
+    @Test func sharesInTheForeground() {
+        #expect(TailscaleArgs.serveInForeground(port: 3000, host: "127.0.0.1") == ["serve", "--https=3000", "http://127.0.0.1:3000"])
+        #expect(TailscaleArgs.serveInForeground(port: 443, host: "localhost") == ["serve", "--https=443", "http://localhost:443"])
     }
 
     @Test func unknownKeysAreIgnored() throws {

@@ -1,5 +1,6 @@
 // RemoteLocalNetworkHint.swift
 
+import BattyServe
 import Foundation
 
 /// Why a server can't be reached when every address recorded for it is a

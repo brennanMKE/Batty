@@ -1099,6 +1099,38 @@ def focus(s):
     s.reply("terminated")
 
 
+def dev_servers(s):
+    ids = s.load("ids.json")
+    mine = [ids.get("served"), ids.get("started")]
+    for stem, id_, port, kind in (("served", mine[0], ids.get("servePort"), "static"), ("started", mine[1], ids.get("port"), "terminal")):
+        made = inside(s, stem)
+        s.check(f"{stem}-one-id", [made.get(k) for k in ("serverID", "terminalPaneID", "port", "kind")], [id_, id_, port, kind], needed=True)
+        s.check(f"{stem}-listens", [made.get("state"), made.get("waitResult")], ["listening", "listening"])
+        s.check(f"{stem}-shares-nothing", [made.get("pageURL", MISSING), made.get("opened"), "tailnetURL" in made], [None, False, False])
+        s.check(f"{stem}-page", s.load(f"page-{stem}.json"), {"answers": True, "isOurs": True})
+        stopped = inside(s, f"stopped-{stem}")
+        s.check(f"{stem}-stopped", [stopped.get("serverID"), stopped.get("state"), stopped.get("closedPaneIDs")], [id_, "stopped", [id_]])
+        s.check(f"{stem}-port-is-free", s.load(f"gone-{stem}.json"), {"answers": False, "isOurs": False})
+    s.check("nothing-outside-the-folder", s.load("outside.json").get("status"), "403")
+    again = inside(s, "again")
+    s.check("the-same-server-again", [again.get("serverID"), again.get("reused")], [mine[0], True])
+    taken = refused_inside(s, "taken", "portInUse", 4)
+    s.check("taken-names-its-server", str(mine[1]) in str(taken.get("message")), True)
+    found = lambda stem: {one.get("serverID"): [one.get("port"), one.get("state")] for one in rows(inside(s, stem).get("servers")) if one.get("serverID") in mine and one.get("state") == "listening"}
+    s.check("listed", found("listed"), {mine[0]: [ids.get("servePort"), "listening"], mine[1]: [ids.get("port"), "listening"]})
+    s.check("listed-no-more", found("listed-after"), {})
+    waited = inside(s, "waited")
+    s.check("waited-by-name", [waited.get("waitResult"), (waited.get("server") or {}).get("serverID")], ["listening", mine[1]])
+    before, during, left = (s.reply(stem) for stem in ("before", "during", "left"))
+    shown = terminals(s.reply("during-remote"))
+    s.check("controlled-here", [shown.get(id_, {}).get("controlledHere") for id_ in mine], [True, True])
+    s.check("two-new-panes", len(panes(during)) - len(panes(before)), 2)
+    s.check("asked-nobody", bells_of(s, "bells", ids.get("tab")), [])
+    s.check("panes-gone", [tab_ids(left), len(panes(left))], [tab_ids(before), len(panes(before))])
+    s.reply("close")
+    s.reply("terminated")
+
+
 def session_new(s):
     made = inside(s, "created")
     ids = s.load("ids.json")
@@ -2176,7 +2208,7 @@ def left_out(root, name, pid):
 STAND_IN = {"servers": servers, "list": list_, "refused": refused, "attach": attach, "observe": observe, "detach": detach, "off": off}
 REAL = {"create": create, "drop": drop, "half-open": half_open, "half-open-path": half_open_path, "relaunch": relaunch, "relaunch-quick": relaunch_quick, "requests": requests, "changes": changes,
         "no-client": no_client, "close-keeps": close_keeps, "child-request": child_request,
-        "show": show, "split": split, "split-wait": split_wait, "tab-new": tab_new, "view": view, "focus": focus, "session-new": session_new, "closes": closes, "bells": bells,
+        "show": show, "split": split, "split-wait": split_wait, "tab-new": tab_new, "view": view, "focus": focus, "dev-servers": dev_servers, "session-new": session_new, "closes": closes, "bells": bells,
         "unshown": unshown, "unshown-elsewhere": unshown_elsewhere, "unshown-ended": unshown_ended, "unshown-many": unshown_many, "child": child, "modes-late": modes_late, "control-named": control_named,
         "needs-you": needs_you, "needs-you-alone": needs_you_alone, "ended": ended,
         "server-back": server_back, "project-save": project_save, "project-open": project_open, "project-start": project_start, "project-again": project_again, "project-relaunch": project_relaunch,

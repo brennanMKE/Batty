@@ -21,11 +21,23 @@ nonisolated enum MCPRemoteTools {
         "background apply": ["pane", "background-id", "background-digest", "background-file"],
         "list": ["include-dimensions"],
         "session info": ["include-dimensions"],
+        "server start": ["url", "no-process-view"],
+        "server serve": ["no-process-view", "engine"],
+        "server list": ["session", "self"],
+        "server stop": ["close-terminal"],
+    ]
+
+    /// By verb: what only works there, so the other lists leave it out.
+    static let remoteOnly: [String: Set<String>] = [
+        "server start": ["open", "tailnet"],
+        "server serve": ["tailnet"],
     ]
 
     private static let project: Set<String> = [
         "path", "preset", "layout", "layout-json", "startup-command", "background-id", "background-digest", "background-file",
     ]
+
+    private static let onHost = "Only for Batty on this server, if it runs there, and its Servers. Not for what `server_start` or `server_serve` started here."
 
     static let notes = [
         "pane split": "Beside this terminal, in the Batty the user is looking at. The command runs on this server; `wait` or `pane_wait` returns its exit status. A `view` reads this server and doesn't take the focus; you get its id, not what it shows.",
@@ -45,6 +57,14 @@ nonisolated enum MCPRemoteTools {
         "project edit": "Only the Project of this terminal's Session. Fields not given keep their values; from-session replaces the layout. Saved at once.",
         "project list": "Only the Projects that open on this server.",
         "project open": "Only a Project of `project_list`. Its startup commands must be approved already; nothing asks the user.",
+        "server start": "In a Pane beside this terminal, on this server; closing it ends the server. The user sees its page only with `open`. A port in use is refused.",
+        "server serve": "In a Pane beside this terminal, on this server. The user sees the page only with `open`. The same folder reuses its server.",
+        "server list": "What `server_start` and `server_serve` started on this server, from any remote terminal.",
+        "server stop": "Also ends sharing, and closes its Pane if this terminal opened it.",
+        "server share": onHost,
+        "server restart": onHost,
+        "server unshare": onHost,
+        "server tailnet": onHost,
     ]
 
     /// By verb and schema key. `project_edit` refers to `project_create` for these, and
@@ -68,6 +88,17 @@ nonisolated enum MCPRemoteTools {
         "pane close": ["force": "End a command that still runs, instead of refusing."],
         "tab close": ["tab": "The id `tab_new` or `pane_split` returned, or a Tab of `list`.", "self": "", "force": ""],
         "session close": ["self": "Always pass it.", "force": ""],
+        "server start": [
+            "open": "Also share the port on the user's tailnet while the server runs, and open the page on their Mac.",
+            "tailnet": "Share it, without opening the page.",
+            "pane": "Beside this Pane, which this terminal opened, instead of this terminal's.",
+        ],
+        "server serve": [
+            "open": "Also share the port on the user's tailnet while the server runs, and open the page on their Mac.",
+            "tailnet": "Share it, without opening the page.",
+            "split": "Where its Pane goes: right (default) or down.",
+            "pane": "Beside this Pane, which this terminal opened, instead of this terminal's.",
+        ],
         "project create": [
             "remote": "This server's name.",
             "remote-root": "The Project's folder on this server: ~/… or absolute. From a Session all on it, defaults to its folder.",

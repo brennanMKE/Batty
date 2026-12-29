@@ -1,5 +1,6 @@
 // GitStatusSnapshotBuilder.swift
 
+import BattyServe
 import Foundation
 
 /// A scan ready to show, with what to watch from now on.

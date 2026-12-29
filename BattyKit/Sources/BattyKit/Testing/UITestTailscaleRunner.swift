@@ -1,5 +1,6 @@
 // UITestTailscaleRunner.swift
 
+import BattyServe
 import Foundation
 
 /// `BATTY_UI_TEST_FAKE_TAILSCALE`'s runner: a Running node with HTTPS

@@ -3692,6 +3692,29 @@
             ],
             "type" : "boolean"
           },
+          "on" : {
+            "cliKind" : "option",
+            "cliRequired" : false,
+            "description" : "Only in a remote terminal: which Batty to use. client (the default) is the one showing the terminal; host is the one on the server the terminal runs on, which is never started for you.",
+            "enum" : [
+              "client",
+              "host"
+            ],
+            "names" : [
+              "--on"
+            ],
+            "type" : "string"
+          },
+          "open" : {
+            "cliKind" : "flag",
+            "cliRequired" : false,
+            "default" : "false",
+            "description" : "Only in a remote terminal: share the server on your tailnet while it runs, and open its page in the browser of the Mac showing the terminal.",
+            "names" : [
+              "--open"
+            ],
+            "type" : "boolean"
+          },
           "pane" : {
             "cliKind" : "option",
             "cliRequired" : false,
@@ -3722,6 +3745,16 @@
               "--split"
             ],
             "type" : "string"
+          },
+          "tailnet" : {
+            "cliKind" : "flag",
+            "cliRequired" : false,
+            "default" : "false",
+            "description" : "Only in a remote terminal: share the server on your tailnet while it runs, and print the page's address.",
+            "names" : [
+              "--tailnet"
+            ],
+            "type" : "boolean"
           },
           "timeout" : {
             "cliKind" : "option",
@@ -3761,7 +3794,7 @@
         "type" : "object"
       },
       "name" : "server start",
-      "remoteTerminal" : "host"
+      "remoteTerminal" : "client"
     },
     {
       "abstract" : "List a server already listening on 127.0.0.1 in the toolbar's Servers and watch its process, printing the server's id.",
@@ -3808,6 +3841,19 @@
               "--no-process-view"
             ],
             "type" : "boolean"
+          },
+          "on" : {
+            "cliKind" : "option",
+            "cliRequired" : false,
+            "description" : "Only in a remote terminal: which Batty to use. client (the default) is the one showing the terminal; host is the one on the server the terminal runs on, which is never started for you.",
+            "enum" : [
+              "client",
+              "host"
+            ],
+            "names" : [
+              "--on"
+            ],
+            "type" : "string"
           },
           "pane" : {
             "cliKind" : "option",
@@ -3958,6 +4004,19 @@
             ],
             "type" : "boolean"
           },
+          "on" : {
+            "cliKind" : "option",
+            "cliRequired" : false,
+            "description" : "Only in a remote terminal: which Batty to use. client (the default) is the one showing the terminal; host is the one on the server the terminal runs on, which is never started for you.",
+            "enum" : [
+              "client",
+              "host"
+            ],
+            "names" : [
+              "--on"
+            ],
+            "type" : "string"
+          },
           "open" : {
             "cliKind" : "flag",
             "cliRequired" : false,
@@ -3999,6 +4058,16 @@
             ],
             "type" : "string"
           },
+          "tailnet" : {
+            "cliKind" : "flag",
+            "cliRequired" : false,
+            "default" : "false",
+            "description" : "Only in a remote terminal: share the server on your tailnet while it runs, and print the page's address.",
+            "names" : [
+              "--tailnet"
+            ],
+            "type" : "boolean"
+          },
           "timeout" : {
             "cliKind" : "option",
             "cliRequired" : false,
@@ -4027,7 +4096,7 @@
         "type" : "object"
       },
       "name" : "server serve",
-      "remoteTerminal" : "host"
+      "remoteTerminal" : "client"
     },
     {
       "abstract" : "List the servers in the toolbar's Servers with each one's id, name, port, kind (terminal, external, static or photon), state and url.",
@@ -4072,6 +4141,19 @@
             ],
             "type" : "string"
           },
+          "on" : {
+            "cliKind" : "option",
+            "cliRequired" : false,
+            "description" : "Only in a remote terminal: which Batty to use. client (the default) is the one showing the terminal; host is the one on the server the terminal runs on, which is never started for you.",
+            "enum" : [
+              "client",
+              "host"
+            ],
+            "names" : [
+              "--on"
+            ],
+            "type" : "string"
+          },
           "self" : {
             "cliKind" : "flag",
             "cliRequired" : false,
@@ -4098,7 +4180,7 @@
         "type" : "object"
       },
       "name" : "server list",
-      "remoteTerminal" : "host"
+      "remoteTerminal" : "client"
     },
     {
       "abstract" : "Stop a server Batty started (SIGINT, then SIGTERM, then SIGKILL). Refused for a shared server.",
@@ -4146,6 +4228,19 @@
             ],
             "type" : "boolean"
           },
+          "on" : {
+            "cliKind" : "option",
+            "cliRequired" : false,
+            "description" : "Only in a remote terminal: which Batty to use. client (the default) is the one showing the terminal; host is the one on the server the terminal runs on, which is never started for you.",
+            "enum" : [
+              "client",
+              "host"
+            ],
+            "names" : [
+              "--on"
+            ],
+            "type" : "string"
+          },
           "pane" : {
             "cliKind" : "option",
             "cliRequired" : false,
@@ -4172,7 +4267,7 @@
         "type" : "object"
       },
       "name" : "server stop",
-      "remoteTerminal" : "host"
+      "remoteTerminal" : "client"
     },
     {
       "abstract" : "Stop a server Batty started and run its command again. Refused for a shared server.",
@@ -4209,6 +4304,19 @@
               "--json"
             ],
             "type" : "boolean"
+          },
+          "on" : {
+            "cliKind" : "option",
+            "cliRequired" : false,
+            "description" : "Only in a remote terminal: which Batty to use. client (the default) is the one showing the terminal; host is the one on the server the terminal runs on, which is never started for you.",
+            "enum" : [
+              "client",
+              "host"
+            ],
+            "names" : [
+              "--on"
+            ],
+            "type" : "string"
           },
           "pane" : {
             "cliKind" : "option",
@@ -4295,6 +4403,19 @@
             ],
             "type" : "boolean"
           },
+          "on" : {
+            "cliKind" : "option",
+            "cliRequired" : false,
+            "description" : "Only in a remote terminal: which Batty to use. client (the default) is the one showing the terminal; host is the one on the server the terminal runs on, which is never started for you.",
+            "enum" : [
+              "client",
+              "host"
+            ],
+            "names" : [
+              "--on"
+            ],
+            "type" : "string"
+          },
           "pane" : {
             "cliKind" : "option",
             "cliRequired" : false,
@@ -4368,6 +4489,19 @@
               "--off"
             ],
             "type" : "boolean"
+          },
+          "on" : {
+            "cliKind" : "option",
+            "cliRequired" : false,
+            "description" : "Only in a remote terminal: which Batty to use. client (the default) is the one showing the terminal; host is the one on the server the terminal runs on, which is never started for you.",
+            "enum" : [
+              "client",
+              "host"
+            ],
+            "names" : [
+              "--on"
+            ],
+            "type" : "string"
           },
           "pane" : {
             "cliKind" : "option",
@@ -4450,6 +4584,19 @@
             ],
             "type" : "string"
           },
+          "on" : {
+            "cliKind" : "option",
+            "cliRequired" : false,
+            "description" : "Only in a remote terminal: which Batty to use. client (the default) is the one showing the terminal; host is the one on the server the terminal runs on, which is never started for you.",
+            "enum" : [
+              "client",
+              "host"
+            ],
+            "names" : [
+              "--on"
+            ],
+            "type" : "string"
+          },
           "port" : {
             "cliKind" : "option",
             "cliRequired" : false,
@@ -4477,7 +4624,7 @@
         "type" : "object"
       },
       "name" : "server wait",
-      "remoteTerminal" : "host"
+      "remoteTerminal" : "client"
     },
     {
       "abstract" : "List paired servers: short name, pin prefix and host, tab-separated.",

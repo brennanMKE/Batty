@@ -4,6 +4,7 @@ import CoreServices
 import Foundation
 import Testing
 @testable import BattyKit
+@testable import BattyServe
 
 private nonisolated final class FakeWatcher: GitStatusWatching, @unchecked Sendable {
     let plan: GitWatchPlan

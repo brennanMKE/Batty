@@ -3,6 +3,7 @@
 import Foundation
 import Testing
 @testable import BattyKit
+@testable import BattyServe
 
 struct PhotonExecutableLocatorTests {
     private func locate(_ executables: Set<String>, path: String? = "/a/bin:/b/bin") -> String? {

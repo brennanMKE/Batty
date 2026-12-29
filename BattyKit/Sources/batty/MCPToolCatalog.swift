@@ -106,7 +106,7 @@ nonisolated struct MCPToolCatalog: Sendable {
     /// `capabilities` and `--help` keep the CLI spelling.
     private static func tool(for verb: CapabilitiesVerbPayload, isRemote: Bool = false) -> MCPTool {
         let name = toolName(forVerbPath: verb.name)
-        let hidden = hiddenKeys(verb).union(isRemote ? MCPRemoteTools.unavailable[verb.name] ?? [] : [])
+        let hidden = hiddenKeys(verb).union((isRemote ? MCPRemoteTools.unavailable : MCPRemoteTools.remoteOnly)[verb.name] ?? [])
         let spellings = MCPParameterText.spellings(for: verb, hidden: hidden)
         let mcpText = { (text: String) in MCPParameterText.rewrite(text, spellings: spellings) }
         var description = mcpText(verb.abstract)

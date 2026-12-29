@@ -704,9 +704,12 @@ Hints: none
 | `--json` | flag | boolean | no | false |  |  | Emit JSON (serverID, name, kind, terminalPaneID, terminalTabID, processPaneID or processPanePending, url, pid, state) instead of the id. |
 | `--name` | option | string | no |  |  |  | Name shown in the Servers list and on the terminal Tab. |
 | `--no-process-view` | flag | boolean | no | false |  |  | Don't open a Process Status Pane on the server's process. |
+| `--on` | option | string | no |  | client, host |  | Only in a remote terminal: which Batty to use. client (the default) is the one showing the terminal; host is the one on the server the terminal runs on, which is never started for you. |
+| `--open` | flag | boolean | no | false |  |  | Only in a remote terminal: share the server on your tailnet while it runs, and open its page in the browser of the Mac showing the terminal. |
 | `--pane` | option | string | no |  |  |  | Pane the terminal Pane is split from. Falls back to BATTY_PANE_ID, then the focused pane. |
 | `--port` | option | integer | yes |  |  |  | TCP port the server listens on (1-65535). |
 | `--split` | option | string | no |  | right, down |  | Where the terminal Pane goes: right (default) or down. |
+| `--tailnet` | flag | boolean | no | false |  |  | Only in a remote terminal: share the server on your tailnet while it runs, and print the page's address. |
 | `--timeout` | option | number | no | 60 |  | –86400 | Seconds --wait waits, at most 86400. Defaults to 60. |
 | `--url` | option | string | no |  |  |  | URL to copy and probe. Defaults to http://127.0.0.1:<port>/. |
 | `--wait` | flag | boolean | no | false |  |  | Wait until a process listens on the port, or the url answers HTTP with any status (exit 0), its command exits non-zero (9), or it stops, exits 0 or --timeout passes (10); the reply's waitResult says which. |
@@ -724,6 +727,7 @@ Hints: idempotent
 | `--json` | flag | boolean | no | false |  |  | Emit JSON (serverID, name, kind, processPaneID, url, tailnetURL, pid, state) instead of the id. |
 | `--name` | option | string | no |  |  |  | Name shown in the Servers list. |
 | `--no-process-view` | flag | boolean | no | false |  |  | Don't open a Process Status Pane on the server's process. |
+| `--on` | option | string | no |  | client, host |  | Only in a remote terminal: which Batty to use. client (the default) is the one showing the terminal; host is the one on the server the terminal runs on, which is never started for you. |
 | `--pane` | option | string | no |  |  |  | Pane the Process Status Pane is split from. Falls back to BATTY_PANE_ID, then the focused pane. |
 | `--port` | option | integer | yes |  |  |  | TCP port the server listens on (1-65535). |
 | `--split` | option | string | no |  | right, down |  | Where the Process Status Pane goes: right (default) or down. |
@@ -747,10 +751,12 @@ Hints: none
 | `--json` | flag | boolean | no | false |  |  | Emit JSON (serverID, url, root, kind, engine, terminalPaneID, terminalTabID, processPaneID or processPanePending, state) instead of the id. |
 | `--no-inject` | flag | boolean | no | false |  |  | Built-in server only: serve files byte-for-byte, with no live-reload script in HTML. |
 | `--no-process-view` | flag | boolean | no | false |  |  | photon only: don't open a Process Status Pane on the server's process. |
+| `--on` | option | string | no |  | client, host |  | Only in a remote terminal: which Batty to use. client (the default) is the one showing the terminal; host is the one on the server the terminal runs on, which is never started for you. |
 | `--open` | flag | boolean | no | false |  |  | Also open the site in the default browser; only when the user is watching. |
 | `--pane` | option | string | no |  |  |  | photon only: Pane its terminal Pane is split from. Falls back to BATTY_PANE_ID, then the focused pane. |
 | `--port` | option | integer | no |  |  |  | Port to listen on (1-65535). Defaults to a free port. |
 | `--split` | option | string | no |  | right, down |  | photon only: where its terminal Pane goes: right (default) or down. |
+| `--tailnet` | flag | boolean | no | false |  |  | Only in a remote terminal: share the server on your tailnet while it runs, and print the page's address. |
 | `--timeout` | option | number | no | 60 |  | –86400 | Seconds --wait waits, at most 86400. Defaults to 60. |
 | `--wait` | flag | boolean | no | false |  |  | Wait until a process listens on the port, or the url answers HTTP with any status (exit 0), its command exits non-zero (9), or it stops, exits 0 or --timeout passes (10); the reply's waitResult says which. |
 
@@ -766,6 +772,7 @@ Hints: read-only, idempotent
 |---|---|---|---|---|---|---|---|
 | `--json` | flag | boolean | no | false |  |  | Emit JSON ({ servers: [...] }) instead of lines. |
 | `--name` | option | string | no |  |  |  | Only the servers with exactly this name. |
+| `--on` | option | string | no |  | client, host |  | Only in a remote terminal: which Batty to use. client (the default) is the one showing the terminal; host is the one on the server the terminal runs on, which is never started for you. |
 | `--self` | flag | boolean | no | false |  |  | Only the Session this command runs in (BATTY_SESSION_ID). |
 | `--session` | option | string | no |  |  |  | Only the servers in this session. |
 
@@ -784,6 +791,7 @@ Hints: destructive, idempotent
 | `--close-terminal` | flag | boolean | no | false |  |  | Also close the server's terminal Tab. |
 | `<id>` | positional | string | no |  |  |  | Server id. Omit to name it by --port. |
 | `--json` | flag | boolean | no | false |  |  | Emit JSON (closedPaneIDs, closedTabIDs, state, exitCode, signal, ...) instead of the id. |
+| `--on` | option | string | no |  | client, host |  | Only in a remote terminal: which Batty to use. client (the default) is the one showing the terminal; host is the one on the server the terminal runs on, which is never started for you. |
 | `--pane` | option | string | no |  |  |  | Accepted for compatibility; has no effect. |
 | `--port` | option | integer | no |  |  |  | Port of the server. |
 
@@ -799,6 +807,7 @@ Hints: destructive
 |---|---|---|---|---|---|---|---|
 | `<id>` | positional | string | no |  |  |  | Server id. Omit to name it by --port. |
 | `--json` | flag | boolean | no | false |  |  | Emit JSON (serverID, port, command, cwd, state, signal, waitResult, ...) instead of the id. |
+| `--on` | option | string | no |  | client, host |  | Only in a remote terminal: which Batty to use. client (the default) is the one showing the terminal; host is the one on the server the terminal runs on, which is never started for you. |
 | `--pane` | option | string | no |  |  |  | Accepted for compatibility; has no effect. |
 | `--port` | option | integer | no |  |  |  | Port of the server. |
 | `--timeout` | option | number | no | 60 |  | –86400 | Seconds --wait waits, at most 86400. Defaults to 60. |
@@ -816,6 +825,7 @@ Hints: none
 |---|---|---|---|---|---|---|---|
 | `<id>` | positional | string | no |  |  |  | Server id. Omit to name it by --port. |
 | `--json` | flag | boolean | no | false |  |  | Emit JSON instead of the id. |
+| `--on` | option | string | no |  | client, host |  | Only in a remote terminal: which Batty to use. client (the default) is the one showing the terminal; host is the one on the server the terminal runs on, which is never started for you. |
 | `--pane` | option | string | no |  |  |  | Accepted for compatibility; has no effect. |
 | `--port` | option | integer | no |  |  |  | Port of the server. |
 
@@ -832,6 +842,7 @@ Hints: idempotent, open-world
 | `<id>` | positional | string | no |  |  |  | Server id. Omit to name it by --port. |
 | `--json` | flag | boolean | no | false |  |  | Emit JSON (serverID, url, tailnetURL, state) instead of the id. |
 | `--off` | flag | boolean | no | false |  |  | Stop sharing the server on the tailnet. |
+| `--on` | option | string | no |  | client, host |  | Only in a remote terminal: which Batty to use. client (the default) is the one showing the terminal; host is the one on the server the terminal runs on, which is never started for you. |
 | `--pane` | option | string | no |  |  |  | Accepted for compatibility; has no effect. |
 | `--port` | option | integer | no |  |  |  | Port of the server. |
 
@@ -848,6 +859,7 @@ Hints: read-only, idempotent
 | `<id>` | positional | string | no |  |  |  | Server id. |
 | `--json` | flag | boolean | no | false |  |  | Emit JSON (waitResult, exitCode, server) instead of a line. |
 | `--name` | option | string | no |  |  |  | Name of the server, as server list shows it. |
+| `--on` | option | string | no |  | client, host |  | Only in a remote terminal: which Batty to use. client (the default) is the one showing the terminal; host is the one on the server the terminal runs on, which is never started for you. |
 | `--port` | option | integer | no |  |  |  | Port of the server. |
 | `--timeout` | option | number | no | 60 |  | –86400 | Seconds to wait, at most 86400. Defaults to 60. |
 

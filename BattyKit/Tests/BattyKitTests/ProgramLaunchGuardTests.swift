@@ -82,6 +82,6 @@ import Testing
             guard source.contains("posix_spawn") || source.contains("popen") else { continue }
             if source.contains(/\b(posix_spawnp?|popen)\(/) { found.insert(url.lastPathComponent) }
         }
-        #expect(found == ["HostRelauncher.swift", "HostHandoffProbe.swift"])
+        #expect(found == ["HostRelauncher.swift", "HostHandoffProbe.swift", "ServerRun.swift"])
     }
 }

@@ -7,6 +7,7 @@ import GatewayProtocol
 import SwiftUI
 import Testing
 @testable import BattyKit
+@testable import BattyServe
 
 /// What Settings draws, with defaults, gates and models of the test's own.
 /// Texts are told apart by their number of characters.

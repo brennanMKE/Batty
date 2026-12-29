@@ -1,5 +1,6 @@
 // InAppStaticServerBackend.swift
 
+import BattyServe
 import Foundation
 import OSLog
 

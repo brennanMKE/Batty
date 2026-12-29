@@ -107,7 +107,7 @@ struct MCPToolCatalogTests {
 
     @Test func toolPropertiesMatchVerbPropertiesExceptHidden() {
         for tool in catalog().tools {
-            let hidden = MCPToolCatalog.hiddenKeys(tool.verb)
+            let hidden = MCPToolCatalog.hiddenKeys(tool.verb).union(MCPRemoteTools.remoteOnly[tool.verb.name] ?? [])
             let verbProperties = tool.verb.inputSchema.properties.filter { !hidden.contains($0.key) }
             let toolProperties = properties(tool)
             #expect(Set(toolProperties.keys) == Set(verbProperties.keys), "\(tool.name)")

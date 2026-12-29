@@ -100,7 +100,7 @@ pane_id=$("$BATTY" pane split --horizontal --cwd ./web --command "npm run dev") 
 
 Batty has no web view or in-app browser. To look at or test a page, use the webdriver the developer has told you about (for example `safaridriver`, after they run `safaridriver --enable` once) against the URL from `"$BATTY" server list --json`.
 Batty never launches a browser or a browser automation tool, and you don't open a browser yourself unless asked.
-Share a server on the tailnet (`server tailnet`) only when the user asks. Remote terminals: in builds that list `remote` in `batty capabilities`, see its verbs.
+Share a server on the tailnet (`server tailnet`) only when the user asks. Remote terminals: in builds that list `remote` in `batty capabilities`, see its verbs. **In a remote terminal** `server start`, `serve`, `list`, `wait` and `stop` run on that server without a Batty there, in a Pane beside the user's. When the user should see the page, use `"$BATTY" server serve <dir> --open` or `server start … --open`: it shares the port on their tailnet while the server runs and opens it on their Mac. Give them `pageURL`, never `serverURL` (`127.0.0.1` is the server); when `opened` is false, `message` says why.
 Stop or unshare only the servers you started or shared.
 
 ## 8. Close what you open
@@ -148,7 +148,7 @@ At the start of a session, run `env | grep -E '^(BATTY_|BELFRY_HOST=|BELFRY_TERM
 - Run a command that needs the user's input (y/N, sudo, a password, a login) with `batty pane split --command <cmd>` (not `--wait`): tell the user which Pane and what to answer, then `batty pane wait --pane <id>`; never answer it for them.
 - Close the Panes and Sessions you open when done, by the id `batty pane split` or `batty new` printed (`batty pane close --pane <id>`).
 
-In a remote terminal (`BELFRY_TERMINAL_ID` set, no `BATTY_PANE_ID`) the user is looking at it in Batty on another Mac. `batty pane split --command <cmd>` opens a Pane beside it and runs the command on this computer: tell the user which Pane and what to answer, never answer for them; then `batty pane wait --pane <id>`. With `--view git-status` it shows this repository. Don't use the other commands in these rules there: `batty capabilities` says which `batty` and `batty-beta` commands are refused. Those it marks `client` go to that Mac's Batty, for this terminal's own Session only, without a question. `batty notify --title <text>` reaches the user's Mac. The `server` commands use the Batty on the terminal's computer: only when the user asks. `belfry context` (`belfry-beta context`) says what you can do there.
+In a remote terminal (`BELFRY_TERMINAL_ID` set, no `BATTY_PANE_ID`) the user is looking at it in Batty on another Mac. `batty pane split --command <cmd>` opens a Pane beside it and runs the command on this computer: tell the user which Pane and what to answer, never answer for them; then `batty pane wait --pane <id>`. With `--view git-status` it shows this repository. Don't use the other commands in these rules there: `batty capabilities` says which `batty` and `batty-beta` commands are refused. Those it marks `client` go to that Mac's Batty, for this terminal's own Session only, without a question. `batty server start` and `server serve` run there too; `--open` shows the user the page. `batty notify --title <text>` reaches the user's Mac. `belfry context` (`belfry-beta context`) says what you can do there.
 If neither `BATTY_PANE_ID` nor `BELFRY_TERMINAL_ID` is set, you are not in Batty; ignore this section.
 ```
 ````

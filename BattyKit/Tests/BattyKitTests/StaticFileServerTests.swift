@@ -5,6 +5,7 @@ import Foundation
 import Testing
 import os
 @testable import BattyKit
+@testable import BattyServe
 
 /// A real loopback listener per test. Every await is bounded by the hang
 /// guard; each test stops its server in a `defer`, so a failed

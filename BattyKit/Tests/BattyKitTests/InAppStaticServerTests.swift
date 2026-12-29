@@ -5,6 +5,7 @@ import Foundation
 import os
 import Testing
 @testable import BattyKit
+@testable import BattyServe
 
 /// A server that never binds. `start` can be held open on a gate so a test
 /// can act while the store is suspended in the bind.

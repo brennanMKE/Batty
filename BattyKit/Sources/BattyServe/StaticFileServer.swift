@@ -1,5 +1,6 @@
 // StaticFileServer.swift
 
+import BattyXPCCore
 import Foundation
 import os
 

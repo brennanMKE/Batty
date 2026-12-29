@@ -1,5 +1,6 @@
 // ServerBackend.swift
 
+import BattyServe
 import Foundation
 
 public nonisolated enum ServerBackendEvent: Equatable, Sendable {

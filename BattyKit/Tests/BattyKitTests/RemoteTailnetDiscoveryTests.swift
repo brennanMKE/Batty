@@ -1,6 +1,7 @@
 // RemoteTailnetDiscoveryTests.swift
 
 @testable import BattyKit
+@testable import BattyServe
 import Foundation
 import GatewayProtocol
 import Testing

@@ -1,6 +1,7 @@
 // RemoteLocalhostResolverTests.swift
 
 @testable import BattyKit
+@testable import BattyServe
 import BelfryProtocol
 import Foundation
 import GatewayProtocol

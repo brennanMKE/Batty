@@ -4,6 +4,7 @@ import CoreServices
 import Foundation
 import Testing
 @testable import BattyKit
+@testable import BattyServe
 
 nonisolated struct HTTPRequestHeadTests {
     @Test func parsesGetWithHeaders() throws {

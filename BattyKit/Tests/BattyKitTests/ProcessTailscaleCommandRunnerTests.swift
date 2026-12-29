@@ -1,6 +1,7 @@
 // ProcessTailscaleCommandRunnerTests.swift
 
 @testable import BattyKit
+@testable import BattyServe
 import Darwin
 import Foundation
 import Testing

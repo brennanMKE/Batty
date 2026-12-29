@@ -250,7 +250,7 @@ struct CapabilitiesCommandTests {
         #expect(lines.contains { $0.hasPrefix("  remote list (refused here) — ") })
         #expect(lines.contains { $0.hasPrefix("  id (alias: whoami) (client: the user's Batty) — ") })
         #expect(lines.contains { $0.hasPrefix("  status (client: the user's Batty) — ") })
-        #expect(lines.contains { $0.hasPrefix("  server list (acts on Batty Beta on cameron) — ") })
+        #expect(lines.contains { $0.hasPrefix("  server share (acts on Batty Beta on cameron) — ") })
         #expect(lines.contains { $0.hasPrefix("  notify (client: the user's Batty) — ") })
         #expect(lines.contains { $0.hasPrefix("  capabilities — ") })
         #expect(remote.replacingOccurrences(of: " (refused here)", with: "").replacingOccurrences(of: " (client: the user's Batty)", with: "").replacingOccurrences(of: " (acts on Batty Beta on cameron)", with: "") == usual)

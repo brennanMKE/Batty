@@ -1,5 +1,6 @@
 // GitStatusPaneContent.swift
 
+import BattyServe
 import BelfryProtocol
 import CoreServices
 import Darwin

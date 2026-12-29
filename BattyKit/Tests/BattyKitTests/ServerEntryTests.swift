@@ -4,6 +4,7 @@ import Darwin
 import Foundation
 import Testing
 @testable import BattyKit
+@testable import BattyServe
 
 final class FakePortScanner: PortListenerScanning, @unchecked Sendable {
     var listeners: [pid_t] = []

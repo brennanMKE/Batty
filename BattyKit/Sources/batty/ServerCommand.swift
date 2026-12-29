@@ -194,6 +194,16 @@ private nonisolated let tailnetTimeout: TimeInterval = 60
 /// including PhotonHTTP's drain of up to 10 s after the first signal.
 private nonisolated let serverStopTimeout: TimeInterval = 20
 
+private nonisolated let remoteOpenHelp = "Only in a remote terminal: share the server on your tailnet while it runs, and open its page in the browser of the Mac showing the terminal."
+private nonisolated let remoteTailnetHelp = "Only in a remote terminal: share the server on your tailnet while it runs, and print the page's address."
+
+/// These share for as long as the server's terminal runs, which only a remote terminal's server does.
+private nonisolated func refuseRemoteOnly(_ flags: [(isOn: Bool, name: String)], port: Int?) throws {
+    guard let flag = flags.first(where: \.isOn) else { return }
+    fputs("batty: \(flag.name) is only for a server that a remote terminal runs itself, not for one of Batty on this Mac. Use `\(ServiceNames.current.cliCommandName) server tailnet --port \(port.map(String.init) ?? "<port>")` once it runs.\n", stderr)
+    throw ExitCode.failure
+}
+
 private nonisolated func validatePort(_ port: Int) throws {
     guard (1...65535).contains(port) else { throw ValidationError("--port must be between 1 and 65535") }
 }
@@ -240,11 +250,20 @@ struct ServerStartCommand: ParsableCommand {
     @Flag(name: .long, help: "Don't open a Process Status Pane on the server's process.")
     var noProcessView = false
 
+    @Flag(name: .long, help: ArgumentHelp(stringLiteral: remoteOpenHelp))
+    var open = false
+
+    @Flag(name: .long, help: ArgumentHelp(stringLiteral: remoteTailnetHelp))
+    var tailnet = false
+
     @Flag(name: .long, help: waitHelp)
     var wait = false
 
     @Option(name: .long, help: "Seconds --wait waits, at most 86400. Defaults to 60.")
     var timeout: Double = 60
+
+    @Option(name: .long, help: ArgumentHelp(RemoteTargetOption.help, visibility: ProjectWriteOptions.remoteOptionVisibility))
+    var on: RemoteTargetOption?
 
     @Flag(name: .long, help: "Emit JSON (serverID, name, kind, terminalPaneID, terminalTabID, processPaneID or processPanePending, url, pid, state) instead of the id.")
     var json = false
@@ -281,6 +300,7 @@ struct ServerStartCommand: ParsableCommand {
     }
 
     nonisolated func run() throws {
+        try refuseRemoteOnly([(open, "--open"), (tailnet, "--tailnet")], port: port)
         try sendWaitedServer(verb: XPCVerb.serverStart, request: try request(), json: json, timeout: (wait ? timeout : 0) + serverStopTimeout, wait: wait, waitSeconds: timeout, result: ServerWaitCLI.startWaitResult)
     }
 }
@@ -334,6 +354,9 @@ struct ServerShareCommand: ParsableCommand {
     @Option(name: .long, help: "Seconds --wait waits, at most 86400. Defaults to 60.")
     var timeout: Double?
 
+    @Option(name: .long, help: ArgumentHelp(RemoteTargetOption.help, visibility: ProjectWriteOptions.remoteOptionVisibility))
+    var on: RemoteTargetOption?
+
     @Flag(name: .long, help: "Emit JSON (serverID, name, kind, processPaneID, url, tailnetURL, pid, state) instead of the id.")
     var json = false
 
@@ -379,6 +402,9 @@ struct ServerListCommand: ParsableCommand {
 
     @Flag(name: .customLong("self"), help: ArgumentHelp(stringLiteral: ListCommand.selfHelp))
     var `self` = false
+
+    @Option(name: .long, help: ArgumentHelp(RemoteTargetOption.help, visibility: ProjectWriteOptions.remoteOptionVisibility))
+    var on: RemoteTargetOption?
 
     @Flag(name: .long, help: "Emit JSON ({ servers: [...] }) instead of lines.")
     var json = false
@@ -443,6 +469,9 @@ struct ServerServeCommand: ParsableCommand {
     @Flag(name: .long, help: "Also open the site in the default browser; only when the user is watching.")
     var open = false
 
+    @Flag(name: .long, help: ArgumentHelp(stringLiteral: remoteTailnetHelp))
+    var tailnet = false
+
     @Flag(name: .long, help: "Built-in server only: serve files byte-for-byte, with no live-reload script in HTML.")
     var noInject = false
 
@@ -463,6 +492,9 @@ struct ServerServeCommand: ParsableCommand {
 
     @Option(name: .long, help: "Seconds --wait waits, at most 86400. Defaults to 60.")
     var timeout: Double?
+
+    @Option(name: .long, help: ArgumentHelp(RemoteTargetOption.help, visibility: ProjectWriteOptions.remoteOptionVisibility))
+    var on: RemoteTargetOption?
 
     @Flag(name: .long, help: "Emit JSON (serverID, url, root, kind, engine, terminalPaneID, terminalTabID, processPaneID or processPanePending, state) instead of the id.")
     var json = false
@@ -485,6 +517,7 @@ struct ServerServeCommand: ParsableCommand {
     }
 
     nonisolated func run() throws {
+        try refuseRemoteOnly([(tailnet, "--tailnet")], port: port)
         try sendWaitedServer(verb: XPCVerb.serverServe, request: try request(), json: json, timeout: (wait ? timeout ?? 60 : 0) + serverStopTimeout, wait: wait, waitSeconds: timeout ?? 60)
     }
 }
@@ -530,6 +563,9 @@ struct ServerStopCommand: ParsableCommand {
     @Flag(name: .long, help: "Also close the server's terminal Tab.")
     var closeTerminal = false
 
+    @Option(name: .long, help: ArgumentHelp(RemoteTargetOption.help, visibility: ProjectWriteOptions.remoteOptionVisibility))
+    var on: RemoteTargetOption?
+
     @Flag(name: .long, help: "Emit JSON (closedPaneIDs, closedTabIDs, state, exitCode, signal, ...) instead of the id.")
     var json = false
 
@@ -567,6 +603,9 @@ struct ServerRestartCommand: ParsableCommand {
 
     @Option(name: .long, help: "Seconds --wait waits, at most 86400. Defaults to 60.")
     var timeout: Double?
+
+    @Option(name: .long, help: ArgumentHelp(RemoteTargetOption.help, visibility: ProjectWriteOptions.remoteOptionVisibility))
+    var on: RemoteTargetOption?
 
     @Flag(name: .long, help: "Emit JSON (serverID, port, command, cwd, state, signal, waitResult, ...) instead of the id.")
     var json = false
@@ -625,6 +664,9 @@ struct ServerWaitCommand: ParsableCommand {
     @Option(name: .long, help: "Seconds to wait, at most 86400. Defaults to 60.")
     var timeout: Double = 60
 
+    @Option(name: .long, help: ArgumentHelp(RemoteTargetOption.help, visibility: ProjectWriteOptions.remoteOptionVisibility))
+    var on: RemoteTargetOption?
+
     @Flag(name: .long, help: "Emit JSON (waitResult, exitCode, server) instead of a line.")
     var json = false
 
@@ -681,6 +723,9 @@ struct ServerUnshareCommand: ParsableCommand {
     @Option(name: .long, help: "Accepted for compatibility; has no effect.")
     var pane: String?
 
+    @Option(name: .long, help: ArgumentHelp(RemoteTargetOption.help, visibility: ProjectWriteOptions.remoteOptionVisibility))
+    var on: RemoteTargetOption?
+
     @Flag(name: .long, help: "Emit JSON instead of the id.")
     var json = false
 
@@ -721,6 +766,9 @@ struct ServerTailnetCommand: ParsableCommand {
     @Option(name: .long, help: "Accepted for compatibility; has no effect.")
     var pane: String?
 
+    @Option(name: .long, help: ArgumentHelp(RemoteTargetOption.help, visibility: ProjectWriteOptions.remoteOptionVisibility))
+    var on: RemoteTargetOption?
+
     @Flag(name: .long, help: "Emit JSON (serverID, url, tailnetURL, state) instead of the id.")
     var json = false
 
@@ -760,11 +808,17 @@ extension ServerStartCommand: CapabilitiesDescribable {
             "pane": paneProperty,
             "cwd": CapabilitiesPropertyPayload(cliKind: .option, names: ["--cwd"], type: "string", description: "Directory the command runs in, absolute or relative to this one. Defaults to this command's working directory. Must be an existing directory.", required: false),
             "no-process-view": noProcessViewProperty,
+            "open": CapabilitiesPropertyPayload(cliKind: .flag, names: ["--open"], type: "boolean", description: remoteOpenHelp, required: false, defaultValue: "false"),
+            "tailnet": CapabilitiesPropertyPayload(cliKind: .flag, names: ["--tailnet"], type: "boolean", description: remoteTailnetHelp, required: false, defaultValue: "false"),
             "wait": waitProperty,
             "timeout": timeoutProperty,
             "json": CapabilitiesPropertyPayload(cliKind: .flag, names: ["--json"], type: "boolean", description: "Emit JSON (serverID, name, kind, terminalPaneID, terminalTabID, processPaneID or processPanePending, url, pid, state) instead of the id.", required: false, defaultValue: "false"),
             "command": CapabilitiesPropertyPayload(cliKind: .positional, type: "array", description: "The server command, after --.", required: true),
         ], required: ["port", "command"])
+    }
+
+    nonisolated static func capabilitiesInputSchema(flags: FeatureFlags) -> CapabilitiesInputSchemaPayload {
+        capabilitiesInputSchema.addingRemoteTarget(flags: flags)
     }
 }
 
@@ -785,6 +839,10 @@ extension ServerShareCommand: CapabilitiesDescribable {
             "json": CapabilitiesPropertyPayload(cliKind: .flag, names: ["--json"], type: "boolean", description: "Emit JSON (serverID, name, kind, processPaneID, url, tailnetURL, pid, state) instead of the id.", required: false, defaultValue: "false"),
         ], required: ["port"])
     }
+
+    nonisolated static func capabilitiesInputSchema(flags: FeatureFlags) -> CapabilitiesInputSchemaPayload {
+        capabilitiesInputSchema.addingRemoteTarget(flags: flags)
+    }
 }
 
 private nonisolated let waitProperty = CapabilitiesPropertyPayload(cliKind: .flag, names: ["--wait"], type: "boolean", description: "Wait until a process listens on the port, or the url answers HTTP with any status (exit 0), its command exits non-zero (9), or it stops, exits 0 or --timeout passes (10); the reply's waitResult says which.", required: false, defaultValue: "false")
@@ -802,6 +860,10 @@ extension ServerListCommand: CapabilitiesDescribable {
             .mutuallyExclusive(["session", "self"], description: ListCommand.bothMessage),
         ])
     }
+
+    nonisolated static func capabilitiesInputSchema(flags: FeatureFlags) -> CapabilitiesInputSchemaPayload {
+        capabilitiesInputSchema.addingRemoteTarget(flags: flags)
+    }
 }
 
 extension ServerServeCommand: CapabilitiesDescribable {
@@ -812,6 +874,7 @@ extension ServerServeCommand: CapabilitiesDescribable {
             "dir": CapabilitiesPropertyPayload(cliKind: .positional, type: "string", description: "Folder to serve. Defaults to this directory.", required: false),
             "port": CapabilitiesPropertyPayload(cliKind: .option, names: ["--port"], type: "integer", description: "Port to listen on (1-65535). Defaults to a free port.", required: false),
             "open": CapabilitiesPropertyPayload(cliKind: .flag, names: ["--open"], type: "boolean", description: "Also open the site in the default browser; only when the user is watching.", required: false, defaultValue: "false"),
+            "tailnet": CapabilitiesPropertyPayload(cliKind: .flag, names: ["--tailnet"], type: "boolean", description: remoteTailnetHelp, required: false, defaultValue: "false"),
             "no-inject": CapabilitiesPropertyPayload(cliKind: .flag, names: ["--no-inject"], type: "boolean", description: "Built-in server only: serve files byte-for-byte, with no live-reload script in HTML.", required: false, defaultValue: "false"),
             "engine": CapabilitiesPropertyPayload(cliKind: .option, names: ["--engine"], type: "string", description: "builtin or photon. Defaults to photon when PhotonHTTP's photon is installed, else builtin. photon fails when it isn't installed.", required: false, enumValues: ServeEngine.allCases.map(\.rawValue)),
             "split": CapabilitiesPropertyPayload(cliKind: .option, names: ["--split"], type: "string", description: "photon only: where its terminal Pane goes: right (default) or down.", required: false, enumValues: ServerSplit.allCases.map(\.rawValue)),
@@ -821,6 +884,10 @@ extension ServerServeCommand: CapabilitiesDescribable {
             "timeout": timeoutProperty,
             "json": CapabilitiesPropertyPayload(cliKind: .flag, names: ["--json"], type: "boolean", description: "Emit JSON (serverID, url, root, kind, engine, terminalPaneID, terminalTabID, processPaneID or processPanePending, state) instead of the id.", required: false, defaultValue: "false"),
         ])
+    }
+
+    nonisolated static func capabilitiesInputSchema(flags: FeatureFlags) -> CapabilitiesInputSchemaPayload {
+        capabilitiesInputSchema.addingRemoteTarget(flags: flags)
     }
 }
 
@@ -842,6 +909,10 @@ extension ServerStopCommand: CapabilitiesDescribable {
             "json": CapabilitiesPropertyPayload(cliKind: .flag, names: ["--json"], type: "boolean", description: "Emit JSON (closedPaneIDs, closedTabIDs, state, exitCode, signal, ...) instead of the id.", required: false, defaultValue: "false"),
         ])
     }
+
+    nonisolated static func capabilitiesInputSchema(flags: FeatureFlags) -> CapabilitiesInputSchemaPayload {
+        capabilitiesInputSchema.addingRemoteTarget(flags: flags)
+    }
 }
 
 extension ServerRestartCommand: CapabilitiesDescribable {
@@ -853,6 +924,10 @@ extension ServerRestartCommand: CapabilitiesDescribable {
             "timeout": timeoutProperty,
             "json": CapabilitiesPropertyPayload(cliKind: .flag, names: ["--json"], type: "boolean", description: "Emit JSON (serverID, port, command, cwd, state, signal, waitResult, ...) instead of the id.", required: false, defaultValue: "false"),
         ])
+    }
+
+    nonisolated static func capabilitiesInputSchema(flags: FeatureFlags) -> CapabilitiesInputSchemaPayload {
+        capabilitiesInputSchema.addingRemoteTarget(flags: flags)
     }
 }
 
@@ -870,12 +945,20 @@ extension ServerWaitCommand: CapabilitiesDescribable {
             .exactlyOne(["id", "port", "name"], description: missingTargetMessage),
         ])
     }
+
+    nonisolated static func capabilitiesInputSchema(flags: FeatureFlags) -> CapabilitiesInputSchemaPayload {
+        capabilitiesInputSchema.addingRemoteTarget(flags: flags)
+    }
 }
 
 extension ServerUnshareCommand: CapabilitiesDescribable {
     nonisolated static var agentNotes: String? { "Closes its Process Status Pane unless that watches another process or is the Session's only Pane." }
 
     nonisolated static var capabilitiesInputSchema: CapabilitiesInputSchemaPayload { controlSchema() }
+
+    nonisolated static func capabilitiesInputSchema(flags: FeatureFlags) -> CapabilitiesInputSchemaPayload {
+        capabilitiesInputSchema.addingRemoteTarget(flags: flags)
+    }
 }
 
 extension ServerTailnetCommand: CapabilitiesDescribable {
@@ -889,5 +972,9 @@ extension ServerTailnetCommand: CapabilitiesDescribable {
             "pane": CapabilitiesPropertyPayload(cliKind: .option, names: ["--pane"], type: "string", description: "Accepted for compatibility; has no effect.", required: false, deprecated: true),
             "json": CapabilitiesPropertyPayload(cliKind: .flag, names: ["--json"], type: "boolean", description: "Emit JSON (serverID, url, tailnetURL, state) instead of the id.", required: false, defaultValue: "false"),
         ])
+    }
+
+    nonisolated static func capabilitiesInputSchema(flags: FeatureFlags) -> CapabilitiesInputSchemaPayload {
+        capabilitiesInputSchema.addingRemoteTarget(flags: flags)
     }
 }

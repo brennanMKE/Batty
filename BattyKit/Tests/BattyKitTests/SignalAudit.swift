@@ -1,5 +1,6 @@
 // SignalAudit.swift
 
+import BattyServe
 import Darwin
 import Foundation
 import OSLog
@@ -56,6 +57,9 @@ nonisolated enum SignalAudit {
         var group: @Sendable (pid_t) -> pid_t?
         var selfPid: pid_t
         var runnerGroup: pid_t
+        /// Whether `pid` is our own child that led its group and has ended but isn't reaped, so that
+        /// its number is still the group's. `parent` and `group` say nothing about such a process.
+        var isEndedLeader: @Sendable (pid_t) -> Bool = { _ in false }
 
         static let live = World(
             entry: { SpawnedProcessRegistry.entry($0) },
@@ -65,7 +69,14 @@ nonisolated enum SignalAudit {
                 return pgid < 0 ? nil : pgid
             },
             selfPid: getpid(),
-            runnerGroup: getpgrp()
+            runnerGroup: getpgrp(),
+            isEndedLeader: { pid in
+                var name = [CTL_KERN, KERN_PROC, KERN_PROC_PID, pid]
+                var info = kinfo_proc()
+                var size = MemoryLayout<kinfo_proc>.stride
+                guard sysctl(&name, 4, &info, &size, nil, 0) == 0, size > 0 else { return false }
+                return info.kp_proc.p_stat == CChar(SZOMB) && info.kp_eproc.e_ppid == getpid() && info.kp_eproc.e_pgid == pid
+            }
         )
     }
 
@@ -138,6 +149,7 @@ nonisolated enum SignalAudit {
                 return .permitted
             }
             if world.parent(pgid) == world.selfPid, world.group(pgid) == pgid { return .permitted }
+            if world.isEndedLeader(pgid) { return .permitted }
             return .refused("process group \(pgid) was not created by this run")
         }
     }

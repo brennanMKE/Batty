@@ -1,6 +1,7 @@
 // RemoteDiscoveryModelTests.swift
 
 @testable import BattyKit
+@testable import BattyServe
 import BattyXPCCore
 import BelfryProtocol
 import Foundation

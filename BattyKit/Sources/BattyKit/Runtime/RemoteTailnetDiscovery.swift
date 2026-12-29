@@ -1,5 +1,6 @@
 // RemoteTailnetDiscovery.swift
 
+import BattyServe
 import Foundation
 import GatewayProtocol
 

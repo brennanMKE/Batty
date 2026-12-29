@@ -44,8 +44,8 @@ public nonisolated enum RemoteVerbRule: Equatable, Sendable {
         /// `without` ends the message when Belfry or that Batty is too old for one.
         case channel(RemoteRefusal, without: String)
         /// A Pane or Tab beside the terminal, which shows another terminal of the server. The refusal is
-        /// for when there is no channel.
-        case pane(RemoteRefusal)
+        /// for when there is no channel; without one the verb is then as `host`.
+        case pane(RemoteRefusal?)
         /// Sent to that Batty when there is a channel, otherwise through the terminal's output.
         case terminalOutput
         /// The command itself asks whether that Batty answers, and also says so when nothing can be
@@ -116,15 +116,15 @@ public nonisolated enum RemoteVerbTable {
 
         "status": .client(.hello),
         "ping": .client(.hello),
-        "server start": .host,
+        "server start": .client(.pane(nil)),
         "server share": .host,
-        "server serve": .host,
-        "server list": .host,
-        "server stop": .host,
+        "server serve": .client(.pane(nil)),
+        "server list": .client(.pane(nil)),
+        "server stop": .client(.pane(nil)),
         "server restart": .host,
         "server unshare": .host,
         "server tailnet": .host,
-        "server wait": .host,
+        "server wait": .client(.pane(nil)),
 
         "capabilities": .local,
         "mcp": .local,
@@ -203,7 +203,8 @@ public nonisolated enum RemoteVerbTable {
     private static func refusal(for path: String) -> RemoteRefusal? {
         switch rules[path] {
         case .host, .local, .client(.terminalOutput), .client(.hello): nil
-        case let .refused(refusal), let .client(.notBuilt(refusal)), let .client(.pane(refusal)), let .client(.channel(refusal, _)): refusal
+        case let .client(.pane(refusal)): refusal
+        case let .refused(refusal), let .client(.notBuilt(refusal)), let .client(.channel(refusal, _)): refusal
         case nil: noRule
         }
     }
@@ -216,6 +217,7 @@ public nonisolated enum RemoteVerbTable {
     /// What the verb does today, so a `client` verb that isn't built is `refused`.
     public static func place(for path: String, channelIsBuilt: Bool = channelIsBuilt) -> RemoteTerminalPlace {
         switch rules[path] {
+        case .client(.pane(nil)): channelIsBuilt ? .client : .host
         case .client(.channel), .client(.pane): channelIsBuilt ? .client : .refused
         case .client(.terminalOutput), .client(.hello): .client
         case .host: .host

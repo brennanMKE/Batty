@@ -3,6 +3,7 @@
 import Foundation
 import Testing
 @testable import BattyKit
+@testable import BattyServe
 
 nonisolated enum TailscaleFixtures {
     static let dnsName = "host.tailnet.ts.net"

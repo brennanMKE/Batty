@@ -3,6 +3,7 @@
 import ArgumentParser
 import BattyChannelCore
 import BattyCLICore
+import BattyServe
 import Foundation
 import os
 import Testing
@@ -11,7 +12,7 @@ import Testing
 /// A Belfry whose answers a test sets, and what was asked of it.
 nonisolated final class FakeBelfryClient: BelfryLocalClient {
     enum Call: Equatable {
-        case capabilities, controller(String), terminals, output(String, lines: Int), create(BelfryCreate), end(String)
+        case capabilities, controller(String), terminals, output(String, lines: Int), create(BelfryCreate), end(String), open(String, from: String)
     }
 
     struct State {
@@ -23,6 +24,7 @@ nonisolated final class FakeBelfryClient: BelfryLocalClient {
         var output: Result<BelfryOutput, BelfryCallFailure> = .success(BelfryOutput(truncated: false, text: ""))
         var create: Result<Void, BelfryCallFailure> = .success(())
         var end: Result<Void, BelfryCallFailure> = .success(())
+        var open: Result<BelfryOpened, BelfryCallFailure> = .success(BelfryOpened(answer: "opened", client: nil))
         /// Runs while the create is under way.
         var onCreate: (@Sendable () -> Void)?
     }
@@ -56,6 +58,44 @@ nonisolated final class FakeBelfryClient: BelfryLocalClient {
         return now.create
     }
     func end(_ terminalID: String) -> Result<Void, BelfryCallFailure> { note(.end(terminalID)).end }
+    func open(_ url: String, from terminalID: String) -> Result<BelfryOpened, BelfryCallFailure> { note(.open(url, from: terminalID)).open }
+}
+
+/// The ports and Tailscale of a server. No test runs the real `tailscale`.
+final class FakeServerTools {
+    nonisolated static let dnsName = "mini.tail1234.ts.net"
+
+    /// Ports that something answers on.
+    var answering: Set<UInt16> = []
+    /// Nil when it isn't installed.
+    var tailscale: URL? = URL(fileURLWithPath: "/fake/tailscale")
+    var status = #"{"BackendState":"Running","Self":{"DNSName":"mini.tail1234.ts.net."},"CertDomains":["mini.tail1234.ts.net"]}"#
+    /// One for each time it is asked; the last one stays.
+    var serveStatus = ["{}"]
+    private(set) var ran: [[String]] = []
+    private(set) var requested: [String] = []
+
+    /// What `tailscale serve status --json` says while a command without `--bg` shares `port`.
+    nonisolated static func sharing(_ port: UInt16, host: String = "127.0.0.1") -> String {
+        let mapping = TailscaleServeConfig.json(mappings: [port: "http://\(host):\(port)"], dnsName: dnsName)
+        return #"{"Foreground":{"5f2c":\#(mapping)}}"#
+    }
+
+    var tools: RemoteServerTools {
+        RemoteServerTools(
+            isAnswering: { self.answering.contains($0) }, freePort: { 49_200 },
+            tailnet: RemoteTailnet(
+                locate: { self.tailscale },
+                run: { _, arguments in
+                    self.ran.append(arguments)
+                    if arguments == TailscaleArgs.status { return TailscaleCommandResult(exitCode: 0, stdout: self.status) }
+                    return TailscaleCommandResult(exitCode: 0, stdout: self.serveStatus.count > 1 ? self.serveStatus.removeFirst() : self.serveStatus[0])
+                },
+                requestPage: {
+                    self.requested.append($0.absoluteString)
+                    return true
+                }))
+    }
 }
 
 /// `batty <arguments>` in the remote terminal of `ChannelDispatch.belfry`, over a fake Belfry.
@@ -64,6 +104,9 @@ final class RemotePaneFixture {
     nonisolated static let asking = "t-0996abcd"
 
     let belfry = FakeBelfryClient()
+    let servers = FakeServerTools()
+    /// Instead of those of `servers`.
+    var serverTools: RemoteServerTools?
     var channel: ScriptedChannelTransport
     private(set) var output: [String] = []
     private(set) var reports: [String] = []
@@ -118,7 +161,8 @@ final class RemotePaneFixture {
                     self.interrupt.withLock { $0 = handler }
                     return { self.interrupt.withLock { $0 = nil } }
                 },
-                exit: { code in self.exits.withLock { $0.append(code) } }))
+                exit: { code in self.exits.withLock { $0.append(code) } }),
+            servers: serverTools ?? servers.tools)
         do {
             try BattyCLI.dispatch(
                 arguments, environment: ChannelDispatch.belfry, channel: channel, terminal: ChannelDispatch.noTerminal, panes: tools,

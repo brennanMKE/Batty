@@ -7,7 +7,7 @@ import Foundation
 /// refuses every port in the kernel's port table, also those that a virtual
 /// machine's network address translation or a closed connection still has
 /// there, with no program listening. `bind` doesn't.
-nonisolated enum LoopbackListener {
+public nonisolated enum LoopbackListener {
     /// A non-blocking socket that listens on `127.0.0.1:requested`, or on a
     /// free port when nil. May wait up to a second for a listener that
     /// doesn't answer, so not for the main actor.
@@ -60,9 +60,12 @@ nonisolated enum LoopbackListener {
     /// Whether something accepts connections on the port at 127.0.0.1 or
     /// `::1`, where a browser may look first for `localhost`. A listener
     /// that doesn't answer within a second counts.
-    static func isAnswering(on port: UInt16) -> Bool {
+    public static func isAnswering(on port: UInt16) -> Bool {
         accepts(AF_INET, port: port) || accepts(AF_INET6, port: port)
     }
+
+    /// Only 127.0.0.1. A dev server that listens on `localhost` may have just `::1`.
+    public static func isAnsweringOnIPv4(on port: UInt16) -> Bool { accepts(AF_INET, port: port) }
 
     private static func accepts(_ family: Int32, port: UInt16) -> Bool {
         let descriptor = socket(family, SOCK_STREAM, 0)

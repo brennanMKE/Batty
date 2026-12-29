@@ -1,18 +1,19 @@
 // ProcessSignal.swift
 
+import BattyXPCCore
 import Darwin
 import Foundation
 import os
 
 nonisolated private let logger = Logger(subsystem: Logging.subsystem, category: "ProcessSignal")
 
-/// The one place BattyKit sends a real signal. Every send returns 0 or an
+/// The one place BattyKit and BattyServe send a real signal. Every send returns 0 or an
 /// errno. `kill(pid, 0)` liveness probes are not signals and don't come here.
 ///
 /// Hard refusals, in production too, return `EINVAL` without sending: a pid
 /// of 0 or less, a group of 1 or less, and Batty's own group.
-nonisolated enum ProcessSignal {
-    enum Target: Equatable, Sendable {
+public nonisolated enum ProcessSignal {
+    public enum Target: Equatable, Sendable {
         case pid(pid_t)
         /// A child `send(_:to:)` has just checked. It may still end before the send.
         case ownChild(pid_t)
@@ -22,7 +23,7 @@ nonisolated enum ProcessSignal {
     /// Test-only hook, consulted after the hard refusals and before the real
     /// send. Returning `false` refuses the send with `EPERM`. Nil in
     /// production: nothing under `Sources/` sets it.
-    static var audit: (@Sendable (Target, Int32) -> Bool)? {
+    public static var audit: (@Sendable (Target, Int32) -> Bool)? {
         get { auditLock.withLock { auditHook } }
         set { auditLock.withLock { auditHook = newValue } }
     }
@@ -30,7 +31,7 @@ nonisolated enum ProcessSignal {
     private static let auditLock = NSLock()
     nonisolated(unsafe) private static var auditHook: (@Sendable (Target, Int32) -> Bool)?
 
-    static func refusal(for target: Target) -> String? {
+    public static func refusal(for target: Target) -> String? {
         switch target {
         case .pid(let pid), .ownChild(let pid):
             if pid <= 0 { return "pid \(pid) names a group, not a process" }
@@ -42,12 +43,12 @@ nonisolated enum ProcessSignal {
     }
 
     @discardableResult
-    static func send(_ sig: Int32, toPid pid: pid_t) -> Int32 {
+    public static func send(_ sig: Int32, toPid pid: pid_t) -> Int32 {
         deliver(sig, to: .pid(pid))
     }
 
     @discardableResult
-    static func send(_ sig: Int32, toGroup pgid: pid_t) -> Int32 {
+    public static func send(_ sig: Int32, toGroup pgid: pid_t) -> Int32 {
         deliver(sig, to: .group(pgid))
     }
 
@@ -57,14 +58,14 @@ nonisolated enum ProcessSignal {
     /// remaining window is the pid being reused by another of our own
     /// children between the check and the send, which needs a full pid wrap.
     @discardableResult
-    static func send(_ sig: Int32, to process: Process) -> Int32 {
+    public static func send(_ sig: Int32, to process: Process) -> Int32 {
         guard process.isRunning else { return ESRCH }
         let pid = process.processIdentifier
         guard parent(of: pid) == getpid() else { return ESRCH }
         return deliver(sig, to: .ownChild(pid))
     }
 
-    static func parent(of pid: pid_t) -> pid_t? {
+    public static func parent(of pid: pid_t) -> pid_t? {
         var info = proc_bsdinfo()
         let size = Int32(MemoryLayout<proc_bsdinfo>.stride)
         guard proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &info, size) == size else { return nil }

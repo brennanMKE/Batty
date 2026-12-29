@@ -1,6 +1,7 @@
 // AppStateStore.swift
 
 import AppKit
+import BattyServe
 import BattyXPCCore
 import Foundation
 import GatewayProtocol

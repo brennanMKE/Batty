@@ -1,5 +1,6 @@
 // DirectoryChangeWatcher.swift
 
+import BattyXPCCore
 import CoreServices
 import Foundation
 import os

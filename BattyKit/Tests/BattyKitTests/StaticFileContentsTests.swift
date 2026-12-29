@@ -3,6 +3,7 @@
 import Foundation
 import Testing
 @testable import BattyKit
+@testable import BattyServe
 
 nonisolated struct StaticFileContentsTests {
     private static let port: UInt16 = 4000

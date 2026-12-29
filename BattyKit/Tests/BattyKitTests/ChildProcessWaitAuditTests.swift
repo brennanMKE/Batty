@@ -34,6 +34,7 @@ nonisolated enum ChildProcessWaitAudit {
         "ChildLifetimeTests.swift": "tests the lifeline; its children use announce and attach",
         "LMStudioSIGTERMIgnoringFixture.swift": "its child uses announce and holds its stdin",
         "ProcessTailscaleCommandRunnerTests.swift": "its scripts use attach and announce",
+        "ServerRunCommandTests.swift": "its children use announce and attach",
         "StandInParent.swift": "makes the FIFO its shell opens read-write",
         "TemporaryFolderGuardTests.swift": "no child",
         "StaticServerFixture.swift": "no child",

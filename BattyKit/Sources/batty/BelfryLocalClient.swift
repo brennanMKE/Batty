@@ -96,6 +96,14 @@ nonisolated struct BelfryOutput: Decodable, Equatable, Sendable {
     var text: String
 }
 
+/// What became of a link that a client was asked to open.
+nonisolated struct BelfryOpened: Decodable, Equatable, Sendable {
+    /// `opened`, `declined`, `unsupported`, `noClient`, `noAnswer`, or one from a newer Belfry.
+    var answer: String
+    /// The app that can't open links.
+    var client: String?
+}
+
 /// A terminal to start as the Mac that opened the calling one (`belfry create --as-parent`).
 nonisolated struct BelfryCreate: Encodable, Equatable, Sendable {
     var id: String
@@ -115,7 +123,7 @@ nonisolated struct BelfryCreate: Encodable, Equatable, Sendable {
     var asParent = true
 }
 
-/// The calls of `pane split`, `pane wait`, `pane state`, `pane output` and `pane close` to the Belfry that runs the
+/// The calls of the `pane` verbs and the `server` verbs to the Belfry that runs the
 /// calling terminal. Each is made once.
 nonisolated protocol BelfryLocalClient: Sendable {
     /// What this Belfry can do.
@@ -126,6 +134,8 @@ nonisolated protocol BelfryLocalClient: Sendable {
     /// The last `lines` lines, also of a terminal that has ended.
     func output(of terminalID: String, lines: Int) -> Result<BelfryOutput, BelfryCallFailure>
     func create(_ terminal: BelfryCreate) -> Result<Void, BelfryCallFailure>
+    /// Asks the client that controls the calling terminal to open a link, as `belfry open` does.
+    func open(_ url: String, from terminalID: String) -> Result<BelfryOpened, BelfryCallFailure>
     /// Ends a running terminal. One that isn't there counts as ended.
     func end(_ terminalID: String) -> Result<Void, BelfryCallFailure>
 }
@@ -134,6 +144,8 @@ nonisolated protocol BelfryLocalClient: Sendable {
 /// leaves this type only in its header.
 nonisolated struct BelfryLocalSocket: BelfryLocalClient, CustomStringConvertible {
     static let limit = Duration.seconds(10)
+    /// Belfry gives the client 10 s to answer.
+    static let openLimit = Duration.seconds(15)
 
     private let secret: String
     private let connect: @Sendable () -> Result<any BelfryConnection, BelfrySocketConnection.Failure>
@@ -183,6 +195,13 @@ nonisolated struct BelfryLocalSocket: BelfryLocalClient, CustomStringConvertible
         return call("POST", "/v1/local/terminals", body: body).map { _ in }
     }
 
+    func open(_ url: String, from terminalID: String) -> Result<BelfryOpened, BelfryCallFailure> {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = .withoutEscapingSlashes
+        let body = (try? encoder.encode(["url": url])) ?? Data()
+        return Self.decoded(call("POST", "/v1/local/terminals/\(Self.pathPart(terminalID))/open", body: body, limit: Self.openLimit))
+    }
+
     func end(_ terminalID: String) -> Result<Void, BelfryCallFailure> {
         let result = call("DELETE", "/v1/terminals/\(Self.pathPart(terminalID))").map { _ in }
         if case .failure(.refused(status: 404, _, _, _)) = result { return .success(()) }
@@ -190,7 +209,11 @@ nonisolated struct BelfryLocalSocket: BelfryLocalClient, CustomStringConvertible
     }
 
     private func read<Value: Decodable>(_ path: String, maxBytes: Int = BelfryHTTPReply.maxBytes) -> Result<Value, BelfryCallFailure> {
-        call("GET", path, maxBytes: maxBytes).flatMap { data in
+        Self.decoded(call("GET", path, maxBytes: maxBytes))
+    }
+
+    private static func decoded<Value: Decodable>(_ answer: Result<Data, BelfryCallFailure>) -> Result<Value, BelfryCallFailure> {
+        answer.flatMap { data in
             guard let value = try? JSONDecoder().decode(Value.self, from: data) else {
                 logger.notice("unreadable answer, \(data.count, privacy: .public) bytes")
                 return .failure(.noReply)
@@ -204,8 +227,8 @@ nonisolated struct BelfryLocalSocket: BelfryLocalClient, CustomStringConvertible
         let limit: Int?
     }
 
-    private func call(_ method: String, _ path: String, body: Data? = nil, maxBytes: Int = BelfryHTTPReply.maxBytes) -> Result<Data, BelfryCallFailure> {
-        let deadline = ContinuousClock.now + Self.limit
+    private func call(_ method: String, _ path: String, body: Data? = nil, maxBytes: Int = BelfryHTTPReply.maxBytes, limit: Duration = Self.limit) -> Result<Data, BelfryCallFailure> {
+        let deadline = ContinuousClock.now + limit
         let connection: any BelfryConnection
         switch connect() {
         case .success(let opened): connection = opened

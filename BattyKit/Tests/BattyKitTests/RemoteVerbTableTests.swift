@@ -19,15 +19,18 @@ nonisolated struct RemoteVerbTableTests {
     static let helloClient: Set<String> = ["status", "ping"]
     static let unbuiltClient: Set<String> = []
     /// Done with the server's Belfry, and shown by the Batty that controls the terminal.
-    static let paneClient: Set<String> = ["pane split", "tab new", "new", "pane close", "tab close", "pane wait", "pane state", "pane output"]
+    static let paneClient: Set<String> = ["pane split", "tab new", "new", "pane close", "tab close", "pane wait", "pane state", "pane output",
+                                          "server start", "server serve", "server list", "server wait", "server stop"]
     static let host: Set<String> = [
-        "server start", "server share", "server serve", "server list", "server stop",
-        "server restart", "server unshare", "server tailnet", "server wait",
+        "server restart", "server share", "server unshare", "server tailnet",
     ]
     static let local: Set<String> = ["capabilities", "mcp", "agent install", "agent context"]
     static let refused: Set<String> = [
         "remote servers", "remote list", "remote output", "remote usage", "remote open", "remote attach", "remote set", "remote terminate",
     ]
+    /// These act on the server's Batty when there is no channel, so nothing ever refuses them.
+    static let hostWithoutAChannel: Set<String> = ["server start", "server serve", "server list", "server wait", "server stop"]
+    static let refusable = channelClient.union(paneClient).union(unbuiltClient).union(refused).subtracting(hostWithoutAChannel)
 
     static func capabilitiesVerbs() async -> Set<String> {
         await MainActor.run { Set(CapabilitiesCommand.verbs(flags: MCPToolGroupsTests.remoteOn).map(\.name)) }
@@ -58,7 +61,7 @@ nonisolated struct RemoteVerbTableTests {
     @Test(arguments: [(ServiceNames.Variant.prod, "batty", "Batty"), (.beta, "batty-beta", "Batty Beta")])
     func everyRefusalNamesTheVerbTheHostAndTheApp(own: ServiceNames.Variant, cli: String, app: String) throws {
         let leavesOutTheApp: Set<String> = ["terminal show", "id", "background list", "background apply"]
-        for path in Self.channelClient.union(Self.paneClient).union(Self.unbuiltClient).union(Self.refused).sorted() {
+        for path in Self.refusable.sorted() {
             let message = try #require(RemoteVerbTable.refusalMessage(path: path, context: Self.context, own: own))
             #expect(message.hasPrefix("batty: `\(cli) \(path)` is refused in a remote terminal on cameron: "))
             #expect(message.hasSuffix("."), "\(message)")
@@ -85,7 +88,7 @@ nonisolated struct RemoteVerbTableTests {
 
     @Test func refusalsSayThisServerWithoutAHost() throws {
         let unnamed = BelfryTerminalContext(terminalID: "t-0996abcd", host: nil)
-        for path in Self.channelClient.union(Self.paneClient).union(Self.unbuiltClient).union(Self.refused).sorted() {
+        for path in Self.refusable.sorted() {
             let message = try #require(RemoteVerbTable.refusalMessage(path: path, context: unnamed))
             #expect(message.contains("in a remote terminal on this server: "))
         }
@@ -156,7 +159,7 @@ nonisolated struct RemoteVerbTableTests {
             "remote terminate": "\(servers) To end a terminal on this server, use `belfry close <id>`; without an id it ends this one.",
         ]
         // `projectTextsAreUnchanged` has the other two.
-        #expect(Set(expected.keys) == Self.channelClient.union(Self.paneClient).union(Self.unbuiltClient).union(Self.refused).subtracting(["project create", "project edit"]))
+        #expect(Set(expected.keys) == Self.refusable.subtracting(["project create", "project edit"]))
         for (path, text) in expected {
             #expect(RemoteVerbTable.refusalMessage(path: path, context: Self.context, own: own)
                 == "batty: `\(cli) \(path)` is refused in a remote terminal on cameron: \(text)")
@@ -171,6 +174,13 @@ nonisolated struct RemoteVerbTableTests {
                 continue
             }
             #expect(without.hasSuffix(".") && !without.contains("{"), "\(path): \(without)")
+        }
+    }
+
+    @Test func theServersOfThatBattyStayInReachWithoutAChannel() {
+        for path in Self.hostWithoutAChannel {
+            #expect(RemoteVerbTable.place(for: path) == .client && RemoteVerbTable.place(for: path, channelIsBuilt: false) == .host)
+            #expect(RemoteVerbTable.refusalMessage(path: path, context: Self.context) == nil)
         }
     }
 
@@ -190,14 +200,14 @@ nonisolated struct RemoteVerbTableTests {
                 #expect(RemoteVerbTable.place(for: path) == place, "\(path)")
                 #expect(RemoteVerbTable.works(path) == (place != .refused), "\(path)")
                 // A channel verb has one for a terminal without a channel.
-                #expect((RemoteVerbTable.refusalMessage(path: path, context: Self.context) == nil) == (place != .refused && !Self.channelClient.union(Self.paneClient).contains(path)), "\(path)")
+                #expect((RemoteVerbTable.refusalMessage(path: path, context: Self.context) == nil) == (place != .refused && !Self.refusable.contains(path)), "\(path)")
             }
         }
     }
 
     @Test func withoutTheChannelOnlyItsOwnVerbsAreRefused() {
         for path in RemoteVerbTable.rules.keys {
-            let place = Self.channelClient.union(Self.paneClient).contains(path) ? RemoteTerminalPlace.refused : RemoteVerbTable.place(for: path)
+            let place = Self.hostWithoutAChannel.contains(path) ? RemoteTerminalPlace.host : Self.refusable.contains(path) ? .refused : RemoteVerbTable.place(for: path)
             #expect(RemoteVerbTable.place(for: path, channelIsBuilt: false) == place, "\(path)")
             #expect(RemoteVerbTable.works(path, channelIsBuilt: false) == (place != .refused), "\(path)")
         }

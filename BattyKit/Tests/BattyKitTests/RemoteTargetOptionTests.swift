@@ -8,7 +8,9 @@ import Testing
 @testable import batty
 
 struct RemoteTargetOptionTests {
-    private static let verbs = ["new", "project list", "project open", "project create", "project edit"]
+    private static let verbs = ["new", "project list", "project open", "project create", "project edit",
+                                "server start", "server serve", "server list", "server wait", "server stop",
+                                "server restart", "server share", "server unshare", "server tailnet"]
     /// Not in `verbs`, which are refused without a channel.
     private static let asking = ["status", "ping"]
     private nonisolated static let session = "11111111-1111-1111-1111-111111111111"
@@ -33,10 +35,10 @@ struct RemoteTargetOptionTests {
     }
 
     private func line(_ path: String, on target: String?) -> [String] {
-        path.split(separator: " ").map(String.init) + (RemoteTerminalRouterTests.arguments[path] ?? []) + (target.map { ["--on", $0] } ?? [])
+        path.split(separator: " ").map(String.init) + (target.map { ["--on", $0] } ?? []) + (RemoteTerminalRouterTests.arguments[path] ?? [])
     }
 
-    @Test func onlySevenVerbsTakeOnAndOnlyWithTheRemoteVerbs() throws {
+    @Test func onlyTheseVerbsTakeOnAndOnlyWithTheRemoteVerbs() throws {
         let listed = CapabilitiesCommand.verbs(flags: MCPToolGroupsTests.remoteOn).filter { $0.inputSchema.properties["on"] != nil }
         #expect(Set(listed.map(\.name)) == Set(Self.verbs + Self.asking))
         #expect(listed.allSatisfy { $0.inputSchema.properties["on"]?.enumValues == ["client", "host"] })
@@ -56,9 +58,13 @@ struct RemoteTargetOptionTests {
         for path in Self.verbs {
             let explicit = try dispatch(line(path, on: "client"))
             let plain = try dispatch(line(path, on: nil))
-            #expect(explicit.ran.isEmpty)
-            #expect(explicit.exitCode == 1)
-            #expect(explicit.reports == plain.reports)
+            #expect(explicit.ran == plain.ran && explicit.reports == plain.reports)
+            // The `server` verbs have nothing but the server's Batty without a channel.
+            guard !path.hasPrefix("server ") else {
+                #expect(explicit.ran == [path] && explicit.reports.isEmpty)
+                continue
+            }
+            #expect(explicit.ran.isEmpty && explicit.exitCode == 1)
             #expect(explicit.reports == [RemoteVerbTable.refusalMessage(path: path, context: RemoteChannelClientTests.context)])
         }
     }

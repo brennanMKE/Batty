@@ -55,6 +55,13 @@
                 <li><strong><code>batty pane output</code> works in a remote terminal.</strong> An agent can read the last
                 lines of a Pane or Tab that it opened there, also after the command has ended, as in a local terminal. Any
                 other terminal is refused. It needs Batty 1.6.11 on the server only. (#1339)</li>
+                <li><strong>An agent in a remote terminal can show you a web page.</strong> <code>batty server serve
+                &lt;folder&gt; --open</code> and <code>batty server start --port &lt;n&gt; --open -- &lt;command&gt;</code>
+                run a server in a Pane beside the terminal, share its port on your tailnet for as long as it runs, and open
+                the page in your Mac&rsquo;s browser. Without <code>--open</code> or <code>--tailnet</code> nothing is
+                shared. <code>batty server list</code>, <code>wait</code> and <code>stop</code> work too. It needs Batty
+                1.6.11 on the server, which doesn&rsquo;t have to be open, and Tailscale on both computers for the page.
+                <code>--on host</code> uses the Batty on the server instead. (#0992)</li>
                 <li><strong>Programs in a remote terminal list and open your Projects on that server.</strong> <code>batty
                 project list</code> shows only the Projects that open on it, and <code>batty project open</code> opens one
                 without a question. A Project whose startup commands you haven&rsquo;t approved, or that has views of your Mac,

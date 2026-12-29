@@ -314,7 +314,8 @@ extension AgentContextNoteTests {
         #expect(note.contains("To save this Session as a Project, use `batty project create --from-session`. It is saved at once."))
         #expect(!note.contains("Save Session as Project…"))
         #expect(!note.contains("s3cret"))
-        #expect(note.count < 1_100, "\(note.count) characters")
+        #expect(note.contains("`batty server start --port <n> -- <cmd>` and `server serve <dir>` run a server in a Pane; only `--open` shows the user its page (tailnet)."))
+        #expect(note.count < 1_250, "\(note.count) characters")
     }
 
     @Test func remoteLinesTellTheAgentNeverToAnswerForTheUser() {
@@ -354,9 +355,9 @@ extension AgentContextNoteTests {
         for verb in verbs {
             #expect(RemoteVerbTable.rules[verb] != nil, "\(verb) isn't in the table")
             let expected: RemoteTerminalPlace = switch verb {
-            case "notify", "session remind", "pane split", "pane wait", "pane close", "new": .client
+            case "notify", "session remind", "pane split", "pane wait", "pane close", "new", "server start", "server serve": .client
             case "capabilities": .local
-            case _ where verb.hasPrefix("server "): .host
+            case "server share": .host
             default: .refused
             }
             #expect(RemoteVerbTable.place(for: verb) == expected, "\(verb)")

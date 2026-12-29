@@ -694,7 +694,7 @@ At the start of a session, run `env | grep -E '^(BATTY_|BELFRY_HOST=|BELFRY_TERM
 - Run a command that needs the user's input (y/N, sudo, a password, a login) with `batty pane split --command <cmd>` (not `--wait`): tell the user which Pane and what to answer, then `batty pane wait --pane <id>`; never answer it for them.
 - Close the Panes and Sessions you open when done, by the id `batty pane split` or `batty new` printed (`batty pane close --pane <id>`).
 
-In a remote terminal (`BELFRY_TERMINAL_ID` set, no `BATTY_PANE_ID`) the user is looking at it in Batty on another Mac. `batty pane split --command <cmd>` opens a Pane beside it and runs the command on this computer: tell the user which Pane and what to answer, never answer for them; then `batty pane wait --pane <id>`. With `--view git-status` it shows this repository. Don't use the other commands in these rules there: `batty capabilities` says which `batty` and `batty-beta` commands are refused. Those it marks `client` go to that Mac's Batty, for this terminal's own Session only, without a question. `batty notify --title <text>` reaches the user's Mac. The `server` commands use the Batty on the terminal's computer: only when the user asks. `belfry context` (`belfry-beta context`) says what you can do there.
+In a remote terminal (`BELFRY_TERMINAL_ID` set, no `BATTY_PANE_ID`) the user is looking at it in Batty on another Mac. `batty pane split --command <cmd>` opens a Pane beside it and runs the command on this computer: tell the user which Pane and what to answer, never answer for them; then `batty pane wait --pane <id>`. With `--view git-status` it shows this repository. Don't use the other commands in these rules there: `batty capabilities` says which `batty` and `batty-beta` commands are refused. Those it marks `client` go to that Mac's Batty, for this terminal's own Session only, without a question. `batty server start` and `server serve` run there too; `--open` shows the user the page. `batty notify --title <text>` reaches the user's Mac. `belfry context` (`belfry-beta context`) says what you can do there.
 If neither `BATTY_PANE_ID` nor `BELFRY_TERMINAL_ID` is set, you are not in Batty; ignore this section.
 ```
 ````
@@ -716,6 +716,33 @@ batty server serve ./dist --open --json
   reload by hand).
 - Running `serve` again on the same folder reuses its server.
   `batty server stop <serverID>` stops it.
+
+### In a remote terminal
+
+`server serve`, `start`, `list`, `wait` and `stop` work there without a Batty
+on the server (1.6.11 on the server). The server runs in a Pane beside the
+terminal the user is looking at, and ends when that Pane is closed.
+
+```bash
+batty server serve ./dist --open --json
+batty server start --port 3000 --open --wait --json -- npm run dev
+```
+
+- `--open` shares that port on the user's tailnet for as long as the server
+  runs and opens the page on their Mac. `--tailnet` shares without opening.
+  Without either nothing is shared, and the user can't see the page.
+- `serverURL` (`http://127.0.0.1:…`) is for your own requests on the server.
+  Never give it to the user; `pageURL` is theirs. When it is null, `message`
+  says why, for example that Tailscale isn't running there.
+- Exit 0 means that the server runs, also when the page can't be shown: read
+  `opened`. `--wait` exits 0, 9 or 10 as usual.
+- `server list` has only servers that were started this way.
+- A dev server that checks the host name (Vite: `server.allowedHosts`) has to
+  allow the tailnet name, or its page says that the host is blocked.
+- `serve` always uses Batty's built-in server there, never `photon`.
+- `restart`, `share`, `unshare` and `tailnet` are for a Batty that is open on
+  the server and its own Servers, only when the user asks for it. For the
+  other five, `--on host` uses that Batty.
 
 ## Dev servers: `server start` and `server share`
 

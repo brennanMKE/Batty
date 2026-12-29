@@ -166,7 +166,7 @@ With Remote Terminals on and a server paired, the Project Editor shows a **Serve
 
 - **⌘-click a web link** to open it on this Mac. Batty opens it, not the server.
 - **⌘-click a file link or a path** to copy the path. The file is on the server, so Batty never opens it on this Mac. A label at the bottom of the Pane says "Path on cameron copied".
-- **A `localhost` link means the server**, so Batty never opens this Mac's `localhost` for it. It looks for the same port at the server's own Tailscale address and opens the page there, with the same path. If the port isn't shared, nothing opens, and a label at the bottom of the Pane says so. To share it, run `batty server share --port 3000 --tailnet` in the remote terminal. Batty can take up to 3 seconds to look, and longer the first time a port is shared: click again. When the server is this Mac, the link opens as it is.
+- **A `localhost` link means the server**, so Batty never opens this Mac's `localhost` for it. It looks for the same port at the server's own Tailscale address and opens the page there, with the same path. If the port isn't shared, nothing opens, and a label at the bottom of the Pane says so. To have it shared for as long as it runs, start the server with `batty server start --port 3000 --tailnet -- <command>` in the remote terminal. A server that already runs can be shared by a Batty that is open on the server: `batty server share --port 3000 --tailnet`. Batty can take up to 3 seconds to look, and longer the first time a port is shared: click again. When the server is this Mac, the link opens as it is.
 - **Dev servers at a Tailscale address** can need a setting first. Vite refuses names it doesn't know: add `.ts.net` to `server.allowedHosts`. Next.js in development can refuse its own files until the server's Tailscale name is in `allowedDevOrigins`. If the label says that nothing usable answers, start the dev server with `--host 127.0.0.1`.
 - Inside a program that captures the mouse (Claude Code, Codex, vim with the mouse on), hold **Shift** so the click stays with Batty instead of going to the program.
 - With a server whose Belfry supports it, links a program opens itself, through `belfry open` or `$BROWSER`, open in this Mac's browser. Each server's setting in Settings → Remote Terminals chooses **Open Automatically** (the default), **Ask First** or **Never**. Only web links (`http` and `https`) open, and only from a terminal this Mac controls; a burst of links opens only the first few.
@@ -280,7 +280,6 @@ These commands need Belfry with request support on the server, and this version 
 | Command | In a remote terminal | Instead |
 |---|---|---|
 | `batty notify` | Reaches your Mac | |
-| `batty server` | Acts on the server | |
 | `batty status`, `batty ping` | Reaches your Mac | They say whether your Batty takes requests from the terminal, or why not |
 | `batty capabilities`, `batty mcp`, `batty agent install`, `batty agent context` | Works as usual | |
 | `batty id`, `batty list`, `batty session info` | Reaches your Mac | Only the terminal's own Session. A program isn't told about your other Sessions |
@@ -293,6 +292,9 @@ These commands need Belfry with request support on the server, and this version 
 | `batty pane wait`, `batty pane state`, `batty pane close` | Reaches your Mac | Only for what `batty pane split` or `batty tab new` opened from this terminal, and not with `--self` |
 | `batty tab close` | Reaches your Mac | It ends and closes what this terminal opened. It disconnects another Tab of this server in the terminal's Session, and with `--self` the terminal's own |
 | `batty pane output` | Reaches your Mac | The same Panes and Tabs only. The server's Belfry answers this one |
+| `batty server start`, `batty server serve` | Reaches your Mac | They run the server in a Pane beside this one, on this server and without a Batty there. `--open` also shares the port on your tailnet while it runs and opens the page in your browser; `--tailnet` only shares it. Without them nothing is shared. `serve` always uses Batty's built-in server there. `--url` and `--engine photon` are refused there |
+| `batty server list`, `batty server wait`, `batty server stop` | Reaches your Mac | Only servers started that way, from any remote terminal of this server. The server's Belfry answers these; `stop` also closes the Pane if this terminal opened it |
+| `batty server restart`, `batty server share`, `batty server unshare`, `batty server tailnet` | Acts on the server | Only for a Batty that is open there and its own Servers, not for servers started in a remote terminal |
 | `batty new` | Reaches your Mac | It opens a new Session with a shell of the same server, in a folder there. `--no-wait` is refused there |
 | `batty background list`, `batty background apply` | Reaches your Mac | |
 | `batty project create` | Reaches your Mac | Only with `--from-session`, which saves the terminal's Session. For any other Project, **File > Open Project > Projects…** on your Mac |
@@ -305,7 +307,7 @@ These commands need Belfry with request support on the server, and this version 
 | `batty bell list`, `batty bell clear`, `batty bell jump` | Reaches your Mac | Only rows of this server's Tabs in the terminal's own Session. `--all` is refused there |
 | `batty remote servers`, `batty remote list`, `batty remote output`, `batty remote usage`, `batty remote open`, `batty remote attach`, `batty remote set`, `batty remote terminate` | Refused | `belfry list`, `belfry output`, `belfry limits`, `belfry create`, `belfry tag`, `belfry describe` and `belfry close` on the server; **Window > Show Remote Terminals** on your Mac to open a terminal in a Tab |
 
-`batty new`, `batty project list`, `batty project open`, `batty project create`, `batty project edit`, `batty status` and `batty ping` take `--on host`, which uses the server's Batty on purpose; the command says so, and doesn't start Batty there if it isn't running. With `--from-session` it also needs `--session` and the id of a Session in that Batty, because a remote terminal isn't in one.
+`batty new`, `batty project list`, `batty project open`, `batty project create`, `batty project edit`, `batty status`, `batty ping` and the `batty server` commands take `--on host`, which uses the server's Batty on purpose; the command says so, and doesn't start Batty there if it isn't running. With `--from-session` it also needs `--session` and the id of a Session in that Batty, because a remote terminal isn't in one.
 
 From a remote terminal, `batty project create --from-session` and `batty project edit` take the name, color, symbol, Themes, **Shared**, opacity, a picture by `--background-set` and `--background-image`, and `--remote`, `--remote-root` and `--opens-on remote` for the terminal's own server. They refuse `--path`, `--no-path`, `--startup-command`, `--layout`, `--layout-json`, `--preset`, `--background-id`, `--background-digest`, `--background-file`, `--no-remote` and `--opens-on this-mac`, and say why. Set those in the Project Editor. `batty background list --set <name> --json` adds a description of each picture, for an agent to choose by.
 

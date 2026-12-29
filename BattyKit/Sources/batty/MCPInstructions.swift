@@ -51,6 +51,10 @@ nonisolated enum MCPInstructions {
              line: "Attention: `notify` with `title`; it rings on the Mac showing this terminal. Leave `tab` out for this Tab."),
         Hint(tools: ["project_create", "background_list"], arguments: ["from-session", "name", "color", "symbol"], value: nil,
              line: "Save this Session as a Project: `project_create` with `from-session`, `name`, `color`, `symbol` and a `background_list` picture; it is saved at once."),
+        Hint(tools: ["server_start", "server_serve"], arguments: ["open"], value: nil,
+             line: "Servers: `server_start` (`command`, `port`), `server_serve` for a folder, never `python3 -m http.server`; `open` shows the user the page."),
+        Hint(tools: ["server_start", "server_list", "server_stop"], arguments: ["open"], value: nil,
+             line: "What runs: `server_list`; `server_stop` also ends its sharing."),
     ]
 
     static func applicableHints(catalog: MCPToolCatalog, remoteTerminal: Bool = false) -> [Hint] {
@@ -69,7 +73,12 @@ nonisolated enum MCPInstructions {
     /// Hints whose tools are all listed, so a group's lines arrive with the
     /// group (`groupHints`) instead of at start-up.
     static func applicableHints(listing: MCPToolListing, remoteTerminal: Bool = false) -> [Hint] {
-        applicableHints(catalog: listing.catalog, remoteTerminal: remoteTerminal).filter { $0.tools.allSatisfy(listing.isListed) }
+        applicableHints(catalog: listing.catalog, remoteTerminal: remoteTerminal).filter { hint in
+            guard hint.tools.allSatisfy(listing.isListed) else { return false }
+            // A tool can be listed without some of its verb's parameters.
+            guard let tool = hint.tools.first.flatMap(listing.catalog.tool).map(listing.shown) else { return true }
+            return hint.arguments.allSatisfy { tool.inputSchema["properties"]?[$0] != nil }
+        }
     }
 
     /// The hints that loading `group` adds to `listing`'s.

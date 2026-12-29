@@ -1,8 +1,11 @@
 // ProcessGroupStopper.swift
 
+import BattyServe
 import Darwin
 import Foundation
 import OSLog
+
+typealias ProcessSignal = BattyServe.ProcessSignal
 
 nonisolated private let logger = Logger(subsystem: Logging.subsystem, category: "ProcessGroupStopper")
 

@@ -1,5 +1,6 @@
 // TailscaleCLI.swift
 
+import BattyXPCCore
 import Darwin
 import Foundation
 import OSLog
@@ -20,7 +21,7 @@ public nonisolated struct TailscaleCommandResult: Sendable, Equatable {
     }
 
     /// The tool's own words, stderr first, trimmed to 400 characters.
-    var message: String {
+    public var message: String {
         let err = stderr.trimmingCharacters(in: .whitespacesAndNewlines)
         let text = err.isEmpty ? stdout.trimmingCharacters(in: .whitespacesAndNewlines) : err
         return String(text.prefix(400))
@@ -45,28 +46,28 @@ public nonisolated protocol TailscaleCommandRunning: Sendable {
 /// for it that is sure to be still its own.
 public nonisolated struct ProcessTailscaleCommandRunner: TailscaleCommandRunning {
     /// Between SIGTERM and SIGKILL, and after SIGKILL.
-    static let grace: Duration = .seconds(1)
-    private let clock: any SchedulingClock
+    public static let grace: Duration = .seconds(1)
+    private let sleep: @Sendable (Duration) async -> Void
 
     public init() {
-        self.init(clock: SystemClock())
+        self.init(sleep: { try? await Task.sleep(for: $0) })
     }
 
-    init(clock: any SchedulingClock) {
-        self.clock = clock
+    public init(sleep: @escaping @Sendable (Duration) async -> Void) {
+        self.sleep = sleep
     }
 
     public func run(executable: URL, arguments: [String], timeout: Duration) async -> TailscaleCommandResult {
         guard !Task.isCancelled else { return TailscaleCommandResult(exitCode: -1, timedOut: true) }
-        let run = TailscaleRun(clock: clock)
+        let run = TailscaleRun(sleep: sleep)
         do {
             try run.start(executable: executable, arguments: arguments)
         } catch {
             logger.error("tailscale launch failed: \(error.localizedDescription, privacy: .public)")
             return TailscaleCommandResult(exitCode: -1, stderr: error.localizedDescription)
         }
-        let limit = Task.detached { [clock] in
-            await clock.sleep(for: timeout)
+        let limit = Task.detached { [sleep] in
+            await sleep(timeout)
             guard !Task.isCancelled else { return }
             run.end()
         }
@@ -84,7 +85,7 @@ public nonisolated struct ProcessTailscaleCommandRunner: TailscaleCommandRunning
 nonisolated private final class TailscaleRun: @unchecked Sendable {
     private static let maxOutputBytes = 16 * 1024 * 1024
 
-    private let clock: any SchedulingClock
+    private let sleep: @Sendable (Duration) async -> Void
     private let queue = DispatchQueue(label: "co.sstools.batty.tailscale-run", qos: .userInitiated)
     private let process = Process()
     private var readers: [DispatchSourceRead] = []
@@ -95,8 +96,8 @@ nonisolated private final class TailscaleRun: @unchecked Sendable {
     private var finished: TailscaleCommandResult?
     private var waiter: CheckedContinuation<TailscaleCommandResult, Never>?
 
-    init(clock: any SchedulingClock) {
-        self.clock = clock
+    init(sleep: @escaping @Sendable (Duration) async -> Void) {
+        self.sleep = sleep
     }
 
     func start(executable: URL, arguments: [String]) throws {
@@ -141,12 +142,12 @@ nonisolated private final class TailscaleRun: @unchecked Sendable {
             logger.notice("tailscale \(self.process.processIdentifier, privacy: .public) didn't finish; ending it")
             ProcessSignal.send(SIGTERM, to: process)
             ending = Task.detached { [self] in
-                await clock.sleep(for: ProcessTailscaleCommandRunner.grace)
+                await sleep(ProcessTailscaleCommandRunner.grace)
                 guard !Task.isCancelled else { return }
                 queue.async { [self] in
                     if finished == nil { ProcessSignal.send(SIGKILL, to: process) }
                 }
-                await clock.sleep(for: ProcessTailscaleCommandRunner.grace)
+                await sleep(ProcessTailscaleCommandRunner.grace)
                 guard !Task.isCancelled else { return }
                 queue.async { [self] in finish() }
             }
@@ -210,7 +211,7 @@ public nonisolated enum TailscaleExecutableLocator {
     }
 }
 
-/// The only argvs Batty ever passes to `tailscale`.
+/// The only arguments Batty ever passes to `tailscale`.
 public nonisolated enum TailscaleArgs {
     public static let status = ["status", "--json"]
     public static let serveStatus = ["serve", "status", "--json"]
@@ -224,8 +225,14 @@ public nonisolated enum TailscaleArgs {
         serveOn(port: port) + ["off"]
     }
 
-    static func localTarget(port: UInt16) -> String {
-        "http://127.0.0.1:\(port)"
+    /// Without `--bg` the mapping lasts only as long as this command: Tailscale drops it when the
+    /// command's connection ends, however that happens, and refuses a port that has a mapping.
+    public static func serveInForeground(port: UInt16, host: String) -> [String] {
+        ["serve", "--https=\(port)", localTarget(port: port, host: host)]
+    }
+
+    public static func localTarget(port: UInt16, host: String = "127.0.0.1") -> String {
+        "http://\(host):\(port)"
     }
 }
 
@@ -265,29 +272,48 @@ public nonisolated struct TailscaleServeConfig: Decodable, Sendable, Equatable {
 
     let TCP: [String: TCPHandler]?
     let Web: [String: WebServer]?
+    /// Those of commands that run without `--bg`, by session.
+    let Foreground: [String: TailscaleServeConfig]?
+    /// By name and port. It can outlast the mapping it was made for, and then holds for the next.
+    let AllowFunnel: [String: Bool]?
 
-    static func parse(_ data: Data) -> TailscaleServeConfig? {
+    public static func parse(_ data: Data) -> TailscaleServeConfig? {
         try? JSONDecoder().decode(TailscaleServeConfig.self, from: data)
     }
 
     /// Exactly Batty's form: HTTPS on `port`, one `/` handler proxying to
     /// `http://127.0.0.1:<port>`.
-    func isOurs(port: UInt16, dnsName: String) -> Bool {
+    public func isOurs(port: UInt16, dnsName: String) -> Bool {
+        maps(port: port, dnsName: dnsName, to: ["127.0.0.1"])
+    }
+
+    /// Whether a command without `--bg` shares `port` as `serveInForeground` does.
+    public func isSharedInForeground(port: UInt16, dnsName: String) -> Bool {
+        (Foreground ?? [:]).values.contains { $0.maps(port: port, dnsName: dnsName, to: ["127.0.0.1", "localhost"]) }
+    }
+
+    private func maps(port: UInt16, dnsName: String, to hosts: [String]) -> Bool {
         guard TCP?["\(port)"]?.HTTPS == true, TCP?["\(port)"]?.TCPForward == nil else { return false }
         let webKeys = (Web ?? [:]).keys.filter { $0.hasSuffix(":\(port)") }
         guard webKeys == ["\(dnsName):\(port)"], let handlers = Web?["\(dnsName):\(port)"]?.Handlers,
               handlers.count == 1, var proxy = handlers["/"]?.Proxy else { return false }
         while proxy.hasSuffix("/") { proxy.removeLast() }
-        return proxy == TailscaleArgs.localTarget(port: port)
+        return hosts.contains { proxy == TailscaleArgs.localTarget(port: port, host: $0) }
     }
 
-    func hasAnyMapping(port: UInt16) -> Bool {
+    public func hasAnyMapping(port: UInt16) -> Bool {
         TCP?["\(port)"] != nil || (Web ?? [:]).keys.contains { $0.hasSuffix(":\(port)") }
+            || (Foreground ?? [:]).values.contains { $0.hasAnyMapping(port: port) }
+    }
+
+    public func allowsFunnel(port: UInt16) -> Bool {
+        (AllowFunnel ?? [:]).contains { $0.value && $0.key.hasSuffix(":\(port)") }
+            || (Foreground ?? [:]).values.contains { $0.allowsFunnel(port: port) }
     }
 
     /// The JSON Tailscale prints for `mappings` (port → proxy target), each
     /// on HTTPS with a single `/` handler. For the fakes.
-    static func json(mappings: [UInt16: String], dnsName: String) -> String {
+    public static func json(mappings: [UInt16: String], dnsName: String) -> String {
         guard !mappings.isEmpty else { return "{}" }
         let ports = mappings.keys.sorted()
         let tcp = ports.map { "\"\($0)\":{\"HTTPS\":true}" }.joined(separator: ",")

@@ -911,7 +911,7 @@ struct ServerCapabilitiesTests {
 
     @Test func serveHasAFullInputSchema() throws {
         let schema = ServerServeCommand.capabilitiesInputSchema
-        #expect(Set(schema.properties.keys) == ["dir", "port", "open", "no-inject", "engine", "split", "pane", "no-process-view", "wait", "timeout", "json"])
+        #expect(Set(schema.properties.keys) == ["dir", "port", "open", "tailnet", "no-inject", "engine", "split", "pane", "no-process-view", "wait", "timeout", "json"])
         #expect(schema.properties["engine"]?.enumValues == ["builtin", "photon"])
         #expect(schema.required.isEmpty)
     }
@@ -929,37 +929,37 @@ struct ServerCapabilitiesTests {
 extension CapabilitiesInputSchemaTests {
     @Test func serverStartCommandSchemaMatchesStoredProperties() throws {
         let instance = try ServerStartCommand.parse(["--port", "1", "--", "x"])
-        assertSchemaMatchesStoredProperties(instance, schema: ServerStartCommand.capabilitiesInputSchema)
+        assertSchemaMatchesStoredProperties(instance, schema: ServerStartCommand.capabilitiesInputSchema(flags: Self.remoteFlagsOn))
         assertNamesAreInvocable(ServerStartCommand.capabilitiesInputSchema, helpMessage: ServerStartCommand.helpMessage())
     }
 
     @Test func serverShareCommandSchemaMatchesStoredProperties() throws {
         let instance = try ServerShareCommand.parse(["--port", "1"])
-        assertSchemaMatchesStoredProperties(instance, schema: ServerShareCommand.capabilitiesInputSchema)
+        assertSchemaMatchesStoredProperties(instance, schema: ServerShareCommand.capabilitiesInputSchema(flags: Self.remoteFlagsOn))
         assertNamesAreInvocable(ServerShareCommand.capabilitiesInputSchema, helpMessage: ServerShareCommand.helpMessage())
     }
 
     @Test func serverListAndUnshareSchemasMatchStoredProperties() throws {
-        assertSchemaMatchesStoredProperties(try ServerListCommand.parse([]), schema: ServerListCommand.capabilitiesInputSchema)
+        assertSchemaMatchesStoredProperties(try ServerListCommand.parse([]), schema: ServerListCommand.capabilitiesInputSchema(flags: Self.remoteFlagsOn))
         assertNamesAreInvocable(ServerListCommand.capabilitiesInputSchema, helpMessage: ServerListCommand.helpMessage())
-        assertSchemaMatchesStoredProperties(try ServerUnshareCommand.parse(["--port", "1"]), schema: ServerUnshareCommand.capabilitiesInputSchema)
+        assertSchemaMatchesStoredProperties(try ServerUnshareCommand.parse(["--port", "1"]), schema: ServerUnshareCommand.capabilitiesInputSchema(flags: Self.remoteFlagsOn))
         assertNamesAreInvocable(ServerUnshareCommand.capabilitiesInputSchema, helpMessage: ServerUnshareCommand.helpMessage())
     }
 
     @Test func serverTailnetCommandSchemaMatchesStoredProperties() throws {
-        assertSchemaMatchesStoredProperties(try ServerTailnetCommand.parse(["--port", "1"]), schema: ServerTailnetCommand.capabilitiesInputSchema)
+        assertSchemaMatchesStoredProperties(try ServerTailnetCommand.parse(["--port", "1"]), schema: ServerTailnetCommand.capabilitiesInputSchema(flags: Self.remoteFlagsOn))
         assertNamesAreInvocable(ServerTailnetCommand.capabilitiesInputSchema, helpMessage: ServerTailnetCommand.helpMessage())
     }
 
     @Test func serverServeCommandSchemaMatchesStoredProperties() throws {
-        assertSchemaMatchesStoredProperties(try ServerServeCommand.parse([]), schema: ServerServeCommand.capabilitiesInputSchema)
+        assertSchemaMatchesStoredProperties(try ServerServeCommand.parse([]), schema: ServerServeCommand.capabilitiesInputSchema(flags: Self.remoteFlagsOn))
         assertNamesAreInvocable(ServerServeCommand.capabilitiesInputSchema, helpMessage: ServerServeCommand.helpMessage())
     }
 
     @Test func serverStopAndRestartSchemasMatchStoredProperties() throws {
-        assertSchemaMatchesStoredProperties(try ServerStopCommand.parse(["--port", "1"]), schema: ServerStopCommand.capabilitiesInputSchema)
+        assertSchemaMatchesStoredProperties(try ServerStopCommand.parse(["--port", "1"]), schema: ServerStopCommand.capabilitiesInputSchema(flags: Self.remoteFlagsOn))
         assertNamesAreInvocable(ServerStopCommand.capabilitiesInputSchema, helpMessage: ServerStopCommand.helpMessage())
-        assertSchemaMatchesStoredProperties(try ServerRestartCommand.parse(["--port", "1"]), schema: ServerRestartCommand.capabilitiesInputSchema)
+        assertSchemaMatchesStoredProperties(try ServerRestartCommand.parse(["--port", "1"]), schema: ServerRestartCommand.capabilitiesInputSchema(flags: Self.remoteFlagsOn))
         assertNamesAreInvocable(ServerRestartCommand.capabilitiesInputSchema, helpMessage: ServerRestartCommand.helpMessage())
     }
 

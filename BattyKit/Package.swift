@@ -102,6 +102,14 @@ let package = Package(
             dependencies: ["BattyXPCCore", "HostProtocol", "PTYShim"],
             swiftSettings: swiftSettings
         ),
+        // The static file server, the port picker and the `tailscale` command, for the app and for
+        // `batty server` in a remote terminal (#0992), and the app's `photon`. System frameworks and BattyXPCCore only,
+        // because the CLI links it.
+        .target(
+            name: "BattyServe",
+            dependencies: ["BattyXPCCore"],
+            swiftSettings: swiftSettings
+        ),
         // The app/BattyGateway wire types (#0827). Foundation and the dependency-free
         // BelfryProtocol only, so the app links it without any Belfry identity or client code.
         .target(
@@ -132,6 +140,7 @@ let package = Package(
                 "BattyCLICore",
                 "BattyChannelCore",
                 "GatewayProtocol",
+                "BattyServe",
                 "BattyXPCCore",
                 "HostProtocol",
                 .product(name: "GhosttyKit", package: "libghostty-spm"),
@@ -153,6 +162,7 @@ let package = Package(
             dependencies: [
                 "BattyCLICore",
                 "BattyChannelCore",
+                "BattyServe",
                 "BattyXPCCore",
                 "PTYShim",
                 .product(name: "ArgumentParser", package: "swift-argument-parser"),
@@ -207,7 +217,7 @@ let package = Package(
             name: "BattyKitTests",
             dependencies: [
                 "BattyKit", "batty", "BattyHostCore", "HostProtocol", "PTYShim", "BattyTestBootstrap",
-                "BattyGatewayCore", "GatewayProtocol", "BattyChannelCore",
+                "BattyGatewayCore", "GatewayProtocol", "BattyChannelCore", "BattyServe",
                 .product(name: "ArgumentParser", package: "swift-argument-parser"),
                 .product(name: "BelfryProtocol", package: "Belfry"),
                 .product(name: "BelfryIdentity", package: "Belfry"),

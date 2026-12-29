@@ -101,10 +101,19 @@ struct PaneGateCommand: ParsableCommand {
     @Flag(name: .long)
     var notify = false
 
+    /// A `ServerRun` as JSON. `command` is then only shown.
+    @Option(name: .long)
+    var server: String?
+
     nonisolated func run() throws {
         let environment = ProcessInfo.processInfo.environment
         guard let id = BelfryTerminalContext.detect(in: environment)?.terminalID, let client = BelfryLocalSocket.make(environment: environment) else {
             fputs("batty: `\(Self.name)` works only in a terminal that `pane split` opened\n", stderr)
+            throw ExitCode.failure
+        }
+        let serverRun = server.flatMap(ServerRun.parse)
+        guard server == nil || serverRun != nil else {
+            fputs("batty: `--server` can't be read\n", stderr)
             throw ExitCode.failure
         }
         let gate = PaneGate(
@@ -112,6 +121,7 @@ struct PaneGateCommand: ParsableCommand {
             size: PaneGate.terminalSize, pause: RemotePaneTools.pauseThread, now: { .now },
             write: { FileHandle.standardOutput.write(Data($0.utf8)) })
         guard gate.open(for: command) else { throw ExitCode.failure }
+        if let serverRun { throw ExitCode(ServerRunner().run(serverRun, shell: PaneGate.shell(environment: environment))) }
         let launch = CommandShell.launch(command, shell: PaneGate.shell(environment: environment), notice: notify)
         let error = PaneGate.become(launch.path, launch.arguments)
         fputs("batty: \(launch.path) can't be started: \(String(cString: strerror(error)))\n", stderr)

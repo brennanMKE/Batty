@@ -4,6 +4,7 @@ import Darwin
 import Foundation
 import Testing
 @testable import BattyKit
+@testable import BattyServe
 
 nonisolated struct LoopbackListenerTests {
     /// Returns once the listener has the connection to hand over, which is

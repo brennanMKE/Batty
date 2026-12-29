@@ -32,6 +32,7 @@ BattyKit/Sources/BattyCLICore
 BattyKit/Sources/BattyChannelCore
 BattyKit/Sources/BattyBroker
 BattyKit/Sources/BattyXPCCore
+BattyKit/Sources/BattyServe
 BattyKit/Sources/BattyKit/XPC
 
 # The gateway

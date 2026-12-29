@@ -5,6 +5,7 @@ import Darwin
 import Foundation
 import Testing
 @testable import BattyKit
+@testable import BattyServe
 
 /// Real, end-to-end tests against `ProcessGitStatusScanner` — spawning the
 /// actual `git` binary against real temporary repositories on disk. Filed

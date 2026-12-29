@@ -55,7 +55,7 @@ public nonisolated struct TerminalNotification: Equatable, Sendable {
         return String(result)
     }
 
-    static func cut(_ text: String, toBytes limit: Int) -> String {
+    public static func cut(_ text: String, toBytes limit: Int) -> String {
         guard text.utf8.count > limit else { return text }
         let ellipsis = "…"
         var kept = ""

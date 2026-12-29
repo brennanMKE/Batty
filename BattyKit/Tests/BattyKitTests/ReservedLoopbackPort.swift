@@ -4,6 +4,7 @@ import Darwin
 import Foundation
 import Testing
 @testable import BattyKit
+@testable import BattyServe
 
 /// A TCP port on 127.0.0.1 for a test that frees a port and binds it again.
 /// It is below the kernel's ephemeral range (49152-65535), so no `bind(0)`

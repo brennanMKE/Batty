@@ -945,6 +945,18 @@ nonisolated extension MCPServerTests {
         }
     }
 
+    @Test func theServersGroupLoadsInARemoteTerminalWithAChannel() async throws {
+        let environment = AgentContextNoteRemoteRefusalTests.belfry.merging(["BELFRY_SOCKET": "/nowhere/s", "BELFRY_STATUS_SECRET": "s3cret"]) { $1 }
+        try await MCPHarness.withHarness(runner: ScriptedRunner(result: Self.ok), environment: environment) { harness in
+            callBattyTools(harness, id: 1, #"{"enable":["servers"]}"#)
+            _ = try await harness.reply("list_changed")
+            let body = try json(try await harness.reply("enable servers"))
+            #expect(Set(names(body["tools"])) == Set(MCPToolGroup.membership[.servers] ?? []))
+            guard case let .array(hints)? = body["hints"] else { throw CancellationError() }
+            #expect(hints.first?.stringValue?.contains("`open` shows the user the page") == true)
+        }
+    }
+
     @Test func anUnlistedToolStillRunsAndReturnsItsRefusal() async throws {
         let refusal = try #require(RemoteVerbTable.refusalMessage(path: "list", context: RemoteVerbTableTests.context))
         let runner = ScriptedRunner(result: MCPToolRunResult(exitCode: 1, stdout: "", stderr: refusal + "\n"))

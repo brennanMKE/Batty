@@ -409,18 +409,26 @@ extension MCPInstructionsTests {
         #expect(text.contains("`batty-beta pane split --command <cmd>`"))
         #expect(!MCPInstructions.text(environment: Self.belfry, listing: Self.remote(catalog(MCPToolGroupsTests.remoteOn), all: allGroups), cliName: "batty-beta", own: .beta).contains("terminal show"))
         #expect(listing.unloadedGroups == (allGroups ? [] : MCPToolGroup.allCases))
-        #expect(text.count <= (allGroups ? 1_600 : 1_710), "\(text.count) characters")
+        #expect(text.count <= (allGroups ? 1_810 : 1_710), "\(text.count) characters")
     }
 
     /// The hint comes with the group its tools are in.
     @Test func remoteTerminalHintsProjectCreateWithAChannel() {
         let project = ["project_create", "background_list"]
-        #expect(MCPInstructions.applicableHints(listing: Self.remote(catalog(), all: true, channel: true), remoteTerminal: true).map(\.tools) == [["notify"], project])
+        #expect(MCPInstructions.applicableHints(listing: Self.remote(catalog(), all: true, channel: true), remoteTerminal: true).map(\.tools)
+            == [["notify"], project, ["server_start", "server_serve"], ["server_start", "server_list", "server_stop"]])
         let core = Self.remote(catalog(), all: false, channel: true)
         #expect(MCPInstructions.applicableHints(listing: core, remoteTerminal: true).map(\.tools) == [["notify"]])
         let added = MCPInstructions.groupHints(for: .projects, listing: core, remoteTerminal: true)
         #expect(added.map(\.tools) == [project])
         #expect(added.first?.line.hasPrefix("Save this Session as a Project: `project_create` with `from-session`") == true)
+    }
+
+    @Test func remoteTerminalHintsServersWithAChannel() {
+        let core = Self.remote(catalog(MCPToolGroupsTests.remoteOn), all: false, channel: true)
+        let added = MCPInstructions.groupHints(for: .servers, listing: core, remoteTerminal: true)
+        #expect(added.map(\.tools) == [["server_start", "server_serve"], ["server_start", "server_list", "server_stop"]])
+        #expect(added.first?.line.contains("`open` shows the user the page") == true)
     }
 
     @Test func remoteTerminalInstructionsPointAtBelfryContext() {

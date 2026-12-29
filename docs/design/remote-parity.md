@@ -36,7 +36,7 @@ Acting on the host's own Batty is still possible, but only when asked for by nam
 | Save or change a Project from this Session | Client (which writes to wherever the Project is stored) | The channel, at once |
 | Show something: a status view, a new Pane or Tab for a terminal | Client shows it; the data or the terminal stays on the host | The channel; views read the host through Belfry's data services (#0972), terminals are created on the host |
 | Open a link | Client's browser | `open/1` (done, #1000) |
-| Run something: dev servers, commands, files, `agent install` | Host | Nothing to relay. Replies name the host. |
+| Run something: dev servers, commands, files, `agent install` | Host | Nothing to relay. Replies name the host. A server started with `batty server start` or `serve` runs in a Pane the user sees, and `--open` shows its page on their Mac (#0992). |
 | Batty's own state on the host (its Projects, its Sessions). The client's Projects that open on the host are the client's: `project list` and `open` (#1339) | Host, only with `--on host` | The host's Batty, as today |
 | Close a Tab of the same host, or this Session; its Bell Feed rows | Client | The channel, at once |
 | Read other terminals, Settings, pairing | Nobody from a remote terminal | Refused with one sentence naming what to use |
@@ -295,7 +295,8 @@ MCP tool names are the verb paths with underscores and behave as their verbs. "R
 | `pane hide`, `pane show` | Warns, host | Client hides or shows a Pane of this Session. Needs 1.6.11 on both Macs | #1339 |
 | `session close` | Warns, host | Client, at once: this Session, if all of it is of this host. Disconnects | #1339 |
 | `new`, bare `batty <path>` | **No warning; starts Batty on the host** | 1.6.x: warned, then refused, with `--on host`. From 1.6.11: the client opens a Session with a new terminal created on the host, at once. Needs 1.6.11 on both Macs | #1036, #1039, #1339 |
-| `server …` | Warns, host's Batty | Host (the process belongs there). The reply gives a URL the client can open. | #0992 |
+| `server start`, `serve`, `list`, `wait`, `stop` | **Built** (#0992): a terminal of the host in a Pane beside the asking one, without a Batty there. `--open` and `--tailnet` share the port on the user's tailnet with a foreground `tailscale serve`, as long as the server runs; `--open` opens the page through `open/1` | The same | #0992 |
+| `server restart`, `share`, `unshare`, `tailnet` | The host's Batty, if it is open there | As on this Mac | #0992, phase 2 |
 | `remote …` | Warns, the host Batty's own Paired Servers | Refused, naming the `belfry` verb | #1039, #0997 |
 | `status`, `ping` | Labeled as the host's | Client, by `hello`: whether it takes requests, or why not, with that failure's exit code; also without a channel. The host's Batty only with `--on host` | #1045, #1346 |
 | `capabilities` | Local | Local; marks each verb `client`, `host` or `refused` in a remote terminal | #1039 |
@@ -326,7 +327,7 @@ MCP tool names are the verb paths with underscores and behave as their verbs. "R
 | Bell, OSC 9 and OSC 777 notifications | Reach the client's Tab and Bell Feed like a local Tab's | Right; `batty notify` uses this in 1.6.x | #1037, #1008 |
 | Title, working folder (OSC 7) | Applied to the Tab; the folder is the host's path, never looked up or remembered on this Mac (#1060) | Right. Used to fill in the server's folder when saving a Project. | #1038 |
 | Drop a file from this Mac on a remote Tab | Pastes this Mac's path, which doesn't exist on the host | Insert the path as the server knows it. The user's own sync brings the file; copying it through Belfry was declined | #1055 |
-| Dev server started in the terminal | Runs on the host; this Mac has no list and often no route | Host; the client can open a tailnet or LAN URL. Listing on the client is later. | #0992 |
+| Dev server started in the terminal | With `batty server start` in a Pane, and with `--open` its page on this Mac; this Mac has no list | Listing on the client is later. | #0992 |
 | Save Session as Project from the menu | Right Session, but no server filled in, so the Project opens local shells | Fills in Remote, Remote folder and Open on | #1038 |
 
 ## 5. What ships when

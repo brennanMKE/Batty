@@ -1,6 +1,7 @@
 // RemoteServersModel.swift
 
 import BattyChannelCore
+import BattyServe
 import BattyXPCCore
 import BelfryProtocol
 import Foundation

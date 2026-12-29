@@ -5,6 +5,7 @@ import BattyXPCCore
 import Foundation
 import Testing
 @testable import BattyKit
+@testable import BattyServe
 
 /// A store whose servers use fakes: no real scans, probes or signals.
 @MainActor

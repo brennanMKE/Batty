@@ -210,7 +210,7 @@ nonisolated struct SignalCallSiteAuditTests {
         let allowed: Set<String> = ["ProcessSignal.swift", "SignalAudit.swift", "ProcessSignalTests.swift"]
         var offenders: [String] = []
         // Sources/batty is the CLI target, which no BattyKitTests test reaches.
-        for directory in ["Sources/BattyKit", "Tests/BattyKitTests"] {
+        for directory in ["Sources/BattyKit", "Sources/BattyServe", "Tests/BattyKitTests"] {
             let root = packageRoot.appendingPathComponent(directory)
             guard let enumerator = FileManager.default.enumerator(at: root, includingPropertiesForKeys: nil) else { continue }
             for case let url as URL in enumerator where url.pathExtension == "swift" && !allowed.contains(url.lastPathComponent) {

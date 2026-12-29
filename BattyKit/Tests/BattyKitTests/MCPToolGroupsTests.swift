@@ -169,8 +169,9 @@ struct MCPToolGroupsTests {
     @Test func aChannelListsItsOwnTools() {
         let all = Set(MCPToolGroup.allCases)
         func names(_ listing: MCPToolListing) -> Set<String> { Set(listing.listedTools.map(\.name)) }
-        let own = Set(RemoteVerbTableTests.channelClient.union(RemoteVerbTableTests.paneClient).map { $0.replacingOccurrences(of: " ", with: "_") })
+        let own = Set(RemoteVerbTableTests.channelClient.union(RemoteVerbTableTests.paneClient).map { $0.replacingOccurrences(of: " ", with: "_") }).subtracting(Self.serverTools)
         #expect(names(remoteListing(all, channel: true)).subtracting(names(remoteListing(all))) == own)
+        #expect(names(remoteListing(all, channel: true)).isSuperset(of: Self.serverTools))
         let core: Set<String> = ["id", "list", "session_info", "session_rename", "session_set", "tab_rename",
                                  "pane_split", "pane_close", "pane_wait", "pane_state", "pane_output", "tab_new", "tab_close", "new", "session_close", "bell_list",
                                  "pane_focus", "tab_focus", "session_focus", "pane_hide", "pane_show"]
@@ -299,6 +300,23 @@ struct MCPToolGroupsTests {
         for group in MCPToolGroup.allCases where group != .servers {
             #expect(listing.toolNames(in: group).isEmpty)
         }
+    }
+
+    /// What shares for as long as the server runs is offered only where it works.
+    @Test func sharingWithTheServerIsOfferedOnlyInARemoteTerminal() throws {
+        func options(_ name: String, _ listing: MCPToolListing) throws -> Set<String> {
+            let tool = try #require(listing.listedTools.first { $0.name == name })
+            guard case let .object(schema) = tool.inputSchema, case let .object(properties)? = schema["properties"] else { return [] }
+            return Set(properties.keys)
+        }
+        let remote = remoteListing([.servers], channel: true)
+        let local = MCPToolListing(catalog: catalog(Self.remoteOn), loaded: [.servers])
+        #expect(try options("server_start", remote).isSuperset(of: ["open", "tailnet"]))
+        #expect(try options("server_serve", remote).isSuperset(of: ["open", "tailnet"]))
+        #expect(try options("server_start", remote).isDisjoint(with: ["url", "on", "no-process-view"]))
+        #expect(try !options("server_serve", remote).contains("engine"))
+        #expect(try options("server_start", local).isDisjoint(with: ["open", "tailnet", "on"]))
+        #expect(try options("server_serve", local).contains("open") && !options("server_serve", local).contains("tailnet"))
     }
 
     /// Measured about 14,910 and 35,260 bytes. The five `pane_…` tools for a command take about 5,390 of them, `tab_new` 830, `tab_close` 440, `new` 500, `session_close` and `bell_list` 660, focus, hide and show 1,690, and with every group `terminal_show` 1,134, and `project_list` and `project_open` 700.

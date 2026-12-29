@@ -1,5 +1,6 @@
 // AppStateStore+StaticServer.swift
 
+import BattyServe
 import BattyXPCCore
 import Foundation
 import OSLog
