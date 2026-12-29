@@ -551,7 +551,8 @@ def outcome(record):
 # Words that Batty's own answers use. A Session or Tab of the user's can have such a
 # name ("Batty"), which then says nothing; its ids and folders still do.
 OWN_WORDS = ("Batty on refused `session`. invalid session recorded terminal "
-             "Batty hasn't loaded its Background Sets. They load when the user opens Background Sets in Batty on their Mac.")
+             "Batty hasn't loaded its Background Sets. They load when the user opens Background Sets in Batty on their Mac. "
+             "Only this terminal's Session is listed. The user's other Sessions aren't available from here, by any route.")
 
 
 def leaves(value):
@@ -611,6 +612,16 @@ def requests(s):
     where = {"sessionID": asking.get("id"), "paneID": pane_of(here, tab), "tabID": tab}
     s.check("id", {key: answers["id"].get(key) for key in where}, where)
     s.check("id-server", answers["id"].get("server", MISSING), Scenario(s.root, "server", {}).load("ready.json").get("instance"))
+    # About the Batty here, not one on the server.
+    status, client = inside(s, "status"), {}
+    if isinstance(status.get("client"), dict):
+        client = status["client"]
+    s.check("status", [status.get("state"), status.get("exitCode"), "status" in status], ["ok", 0, False])
+    s.check("status-client", [client.get(key) for key in ("answers", "mac", "app")], [True, mac.get("mac"), mac.get("app")])
+    s.check("status-verbs", "session info" in (client.get("verbs") or []), True)
+    ping = s.load("ping.json")
+    version = str(mac.get("app")).partition("/")[2]
+    s.check("ping", [ping.get("exit"), str(ping.get("stdout")).strip()], [0, f"batty: Batty {version} on {mac.get('mac')} takes requests from this terminal"])
     pane = next(p for p in panes({"windows": [asking]}) if p.get("id") == where["paneID"])
     others = len(rows(pane.get("tabs"))) - 1
     for stem in ("list", "info"):
@@ -618,6 +629,12 @@ def requests(s):
         s.check(f"{stem}-panes", [p.get("id") for p in rows(answers[stem].get("panes"))], [p.get("id") for p in panes({"windows": [asking]})])
         s.check(f"{stem}-tabs", [t.get("id") for p in rows(answers[stem].get("panes")) for t in rows(p.get("tabs"))], [tab])
         s.check(f"{stem}-other-tabs", next((p.get("otherTabs") for p in rows(answers[stem].get("panes")) if p.get("id") == where["paneID"]), MISSING), others)
+
+    s.check("list-says-only-this-session", "other Sessions aren't available" in str(answers["list"].get("note")), True)
+
+    # Refused before anything is sent, so the server's list of requests has none for it.
+    attach_ = s.load("belfry-attach.json")
+    s.check("belfry-attach", [attach_.get("exit"), attach_.get("stdout"), "terminal show <id> --split right" in str(attach_.get("stderr"))], [1, "", True])
 
     # Batty's own pictures, once Background Sets was opened there; never My Images.
     pictures = pictures_here(s)
@@ -639,19 +656,20 @@ def requests(s):
     other, nowhere = refused_inside(s, "other", "invalid", 4), refused_inside(s, "nowhere", "invalid", 4)
     s.check("another-session-is-no-session", other, nowhere)
     tab_title = next((t.get("title") for p in panes({"windows": [asking]}) for t in rows(p.get("tabs")) if t.get("id") == tab), None)
-    own_words = [OWN_WORDS, *leaves([mac, own, asking.get("name"), tab_title, answers["id"].get("server")])]
+    own_words = [OWN_WORDS, *leaves([mac, own, asking.get("name"), tab_title, answers["id"].get("server"), client.get("verbs")])]
     secret = strings_of_others(here, tab, own_words, [i for i in rows(pictures.get("images")) if i.get("source") == "myImages"])
     secret |= {ids.get("folder"), ids.get("otherTab")}
     s.check("knows-what-to-look-for", ids.get("folder") in json.dumps(here) and ids.get("otherTab") in json.dumps(here), True)
     # Values only, since a key such as `title` can be a name too. The terminal's own
     # folder is the server's, and can lie below a folder of this Mac.
-    raw = [s.load(f"{stem}.json") for stem in (*answers, "other", "nowhere")]
+    raw = [s.load(f"{stem}.json") for stem in (*answers, "status", "other", "nowhere")]
     said = [text for one in raw for text in (*leaves(json.loads(one["stdout"])), str(one.get("stderr")).replace("\\/", "/"))]
     said = [text.replace(ids.get("work") or "no folder", "") for text in said]
     s.check("tells-nothing-of-others", sorted(text for text in secret if text and any(text in one for one in said)), [])
 
     state = requests_on_server(s, "server")
     s.check("server-controller", ["batty/1" in ((state.get("controller") or {}).get("accepts") or []), (state.get("controller") or {}).get("app")], [True, mac.get("app")])
+    # The last eight of ten.
     s.check("server-saw", [[r.get("kind"), *outcome(r)] for r in rows(state.get("requests"))], [["batty/1", "answered", "done", None]] * 8)
     s.reply("close")
     after = s.reply("after")
@@ -798,12 +816,16 @@ def no_client(s):
     s.check("shown", inside(s, "shown").get("tabID", MISSING), s.reply("open").get("tabID"))
     s.reply("close")
     nobody(s, "unshown")
+    status = inside(s, "unshown-status", 3)
+    s.check("unshown-status-says-why", [status.get("state"), status.get("exitCode"), status.get("message")], ["noClient", 3, f"batty: {NO_CLIENT}"])
+    ping = s.load("unshown-ping.json")
+    s.check("unshown-ping", [ping.get("exit"), ping.get("stdout"), str(ping.get("stderr")).strip()], [3, "", f"batty: {NO_CLIENT}"])
     s.check("role", s.reply("attach").get("role", MISSING), "observer")
     nobody(s, "observed")
     nobody(s, "observed-change")
     state = requests_on_server(s, "server")
     s.check("server-controller", (state.get("controller") or {}).get("controlled", MISSING), False)
-    s.check("server-saw", [outcome(r) for r in rows(state.get("requests"))], [["answered", "done", None]] + [["notSent", "noClient", None]] * 3)
+    s.check("server-saw", [outcome(r) for r in rows(state.get("requests"))], [["answered", "done", None]] + [["notSent", "noClient", None]] * 5)
     s.reply("close-observer")
     s.check("back", inside(s, "back").get("tabID", MISSING), s.reply("again").get("tabID"))
     s.reply("close-again")

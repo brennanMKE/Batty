@@ -22,6 +22,9 @@ struct StatusCommand: ParsableCommand {
     @Flag(name: .long, help: "Emit JSON instead of a plain-text summary. Reports failure states as JSON too, so a script never sees empty stdout.")
     var json = false
 
+    @Option(name: .long, help: ArgumentHelp(RemoteTargetOption.help, visibility: ProjectWriteOptions.remoteOptionVisibility))
+    var on: RemoteTargetOption?
+
     nonisolated func run() throws {
         let environment = ProcessInfo.processInfo.environment
         try run(environment: environment, channel: RemoteChannel.live(environment: environment))
@@ -34,31 +37,30 @@ struct StatusCommand: ParsableCommand {
         output: (String) -> Void = { print($0) },
         report: (String) -> Void = { fputs($0 + "\n", stderr) }
     ) throws {
-        let client = RemoteClientStatus.ask(environment: environment, channel: channel)
-        if let client { report(client.line) }
+        if on != .host, let client = RemoteClientStatus.report(environment: environment, channel: channel) {
+            guard client.answers else { try fail(client.payload, line: client.line, output: output, report: report) }
+            guard json else { return output(client.line) }
+            return try printJSON(client.payload, output: output, report: report)
+        }
 
-        func fail(state: String, exitCode: Int32, message: String) throws -> Never {
-            try self.fail(state: state, exitCode: exitCode, message: message, client: client?.payload, output: output, report: report)
+        func failLocally(state: String, exitCode: Int32, message: String) throws -> Never {
+            try fail(.failure(state: state, exitCode: exitCode, message: message), line: message, output: output, report: report)
         }
 
         switch connect() {
         case .failure(.brokerUnreachable):
-            try fail(state: "brokerUnreachable", exitCode: XPCExitCode.brokerUnreachable, message: "batty: broker unreachable")
+            try failLocally(state: "brokerUnreachable", exitCode: XPCExitCode.brokerUnreachable, message: "batty: broker unreachable")
         case .failure(.appUnavailable):
-            try fail(state: "appUnavailable", exitCode: XPCExitCode.appUnavailable, message: "batty: app unavailable")
+            try failLocally(state: "appUnavailable", exitCode: XPCExitCode.appUnavailable, message: "batty: app unavailable")
         case .failure(.appRunningUnregistered):
-            try fail(state: "appRunningUnregistered", exitCode: XPCExitCode.appRunningUnregistered, message: "batty: Batty is running but isn't responding to the broker — try relaunching it")
+            try failLocally(state: "appRunningUnregistered", exitCode: XPCExitCode.appRunningUnregistered, message: "batty: Batty is running but isn't responding to the broker — try relaunching it")
         case .failure(.appBundleUnresolved(let message)):
-            try fail(state: "appBundleUnresolved", exitCode: XPCExitCode.appBundleUnresolved, message: "batty: \(message)")
+            try failLocally(state: "appBundleUnresolved", exitCode: XPCExitCode.appBundleUnresolved, message: "batty: \(message)")
         case .success(let endpoint):
             switch AppServiceClient.status(endpoint: endpoint, timeout: 3.0) {
             case .success(let payload):
                 if json {
-                    guard let text = Self.encodeJSON(.ok(payload, client: client?.payload)) else {
-                        report("batty: failed to encode status as JSON")
-                        throw ExitCode.failure
-                    }
-                    output(text)
+                    try printJSON(.ok(payload), output: output, report: report)
                 } else {
                     // #0361: `path=`/`version=` is the diagnostic this issue
                     // was missing entirely — which on-disk app bundle actually
@@ -67,15 +69,15 @@ struct StatusCommand: ParsableCommand {
                     output("batty: pid \(payload.pid) uptime \(Self.formatUptime(payload.uptimeSeconds))s windows \(payload.windowCount) sessions \(payload.sessionCount) tabs \(payload.tabCount) path=\(payload.bundlePath) version=\(payload.appVersion)")
                 }
             case .unreachable:
-                try fail(state: "appUnavailable", exitCode: XPCExitCode.appUnavailable, message: "batty: app unavailable")
+                try failLocally(state: "appUnavailable", exitCode: XPCExitCode.appUnavailable, message: "batty: app unavailable")
             case .requestFailed(let message):
-                try fail(state: "requestFailed", exitCode: XPCExitCode.requestFailed, message: "batty: request failed — \(message)")
+                try failLocally(state: "requestFailed", exitCode: XPCExitCode.requestFailed, message: "batty: request failed — \(message)")
             case .appTerminated:
-                try fail(state: "sessionTerminated", exitCode: XPCExitCode.sessionTerminated, message: "batty: app terminated")
+                try failLocally(state: "sessionTerminated", exitCode: XPCExitCode.sessionTerminated, message: "batty: app terminated")
             case .noAnswer(let verb):
-                try fail(state: "noAnswer", exitCode: XPCExitCode.sessionTerminated, message: "batty: \(UnansweredText.noAnswer(verb: verb))")
+                try failLocally(state: "noAnswer", exitCode: XPCExitCode.sessionTerminated, message: "batty: \(UnansweredText.noAnswer(verb: verb))")
             case .notStarted:
-                try fail(state: "notStarted", exitCode: XPCExitCode.notStarted, message: "batty: \(UnansweredText.notStarted)")
+                try failLocally(state: "notStarted", exitCode: XPCExitCode.notStarted, message: "batty: \(UnansweredText.notStarted)")
             }
         }
     }
@@ -85,16 +87,24 @@ struct StatusCommand: ParsableCommand {
     /// readable `StatusJSONPayload` to stdout whose `state`/`exitCode`
     /// name the exact failure the process is about to exit with — never a
     /// generic `ExitCode.failure` that would disagree with the JSON.
-    private nonisolated func fail(state: String, exitCode: Int32, message: String, client: StatusClientPayload?, output: (String) -> Void, report: (String) -> Void) throws -> Never {
-        report(message)
+    private nonisolated func fail(_ payload: StatusJSONPayload, line: String, output: (String) -> Void, report: (String) -> Void) throws -> Never {
+        report(line)
         if json {
-            if let text = Self.encodeJSON(.failure(state: state, exitCode: exitCode, message: message, client: client)) {
+            if let text = Self.encodeJSON(payload) {
                 output(text)
             } else {
                 report("batty: failed to encode status as JSON")
             }
         }
-        throw ExitCode(exitCode)
+        throw ExitCode(payload.exitCode)
+    }
+
+    private nonisolated func printJSON(_ payload: StatusJSONPayload, output: (String) -> Void, report: (String) -> Void) throws {
+        guard let text = Self.encodeJSON(payload) else {
+            report("batty: failed to encode status as JSON")
+            throw ExitCode.failure
+        }
+        output(text)
     }
 
     private static func encodeJSON(_ payload: StatusJSONPayload) -> String? {
@@ -109,10 +119,16 @@ struct StatusCommand: ParsableCommand {
     }
 }
 
+extension StatusCommand: RemoteTargetCommand {}
+
 extension StatusCommand: CapabilitiesDescribable {
     nonisolated static var capabilitiesInputSchema: CapabilitiesInputSchemaPayload {
         CapabilitiesInputSchemaPayload(properties: [
             "json": CapabilitiesPropertyPayload(cliKind: .flag, names: ["--json"], type: "boolean", description: "Emit JSON instead of a plain-text summary. Reports failure states as JSON too, so a script never sees empty stdout.", required: false, defaultValue: "false"),
         ])
+    }
+
+    nonisolated static func capabilitiesInputSchema(flags: FeatureFlags) -> CapabilitiesInputSchemaPayload {
+        capabilitiesInputSchema.addingRemoteTarget(flags: flags)
     }
 }

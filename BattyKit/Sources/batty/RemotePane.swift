@@ -185,8 +185,19 @@ nonisolated struct RemotePane {
     static func commandProblem(_ command: String?) -> String? {
         guard let command else { return nil }
         if let refusal = LaunchCommandRule.refusal(command) { return refusal }
+        if startsBelfryAttach(command) {
+            return "`belfry attach` only starts a terminal on another machine, with `--new`. To show one that already runs on this server, use `\(ServiceNames.current.cliCommandName) terminal show <id> --split right`, or without `--split` for a Tab; `belfry list` has the ids."
+        }
         guard command.unicodeScalars.count > ChannelPane.commandLimit else { return nil }
         return "--command can have \(ChannelPane.commandLimit) characters in a remote terminal; put it in a script file and run that"
+    }
+
+    /// Only as the command itself: in a longer line it may be meant. With `--new` it is: that starts
+    /// a terminal on another machine, and without it Belfry refuses the command anyway.
+    private static func startsBelfryAttach(_ command: String) -> Bool {
+        let words = command.split(whereSeparator: \.isWhitespace)
+        guard words.count > 1, words[1] == "attach", !words.contains("--new"), let program = words[0].split(separator: "/").last else { return false }
+        return program == "belfry" || program == "belfry-beta"
     }
 
     func split(_ split: Split) throws {

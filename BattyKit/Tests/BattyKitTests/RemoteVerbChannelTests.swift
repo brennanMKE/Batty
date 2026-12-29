@@ -22,8 +22,8 @@ nonisolated struct RemoteVerbChannelTests {
         for (path, rule) in RemoteVerbTable.rules {
             guard case let .client(route) = rule, !channel.contains(path) else { continue }
             switch route {
-            // `pane split` sends `terminal.show`, `tab close` the verb of `pane close`; the others ask only the server.
-            case .notBuilt, .pane: continue
+            // `pane split` sends `terminal.show`, `tab close` the verb of `pane close`; the others ask only the server. `status` and `ping` send `hello`.
+            case .notBuilt, .pane, .hello: continue
             default: Issue.record("\(path) is built without a channel verb")
             }
         }

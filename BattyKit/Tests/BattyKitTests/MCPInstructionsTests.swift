@@ -213,6 +213,14 @@ struct MCPInstructionsTests {
         }
     }
 
+    @Test(arguments: [false, true])
+    func inARemoteTerminalTheAgentNeverAnswersEither(allGroups: Bool) {
+        let environment = Self.belfry.merging(["BELFRY_STATUS_SECRET": "s3cret"]) { $1 }
+        let text = MCPInstructions.text(environment: environment, listing: Self.remote(catalog(), all: allGroups, channel: true), cliName: "batty")
+        let split = line(containing: "pane split", in: text)
+        #expect(split.contains("Tell the user which Pane and what to answer; never type or pipe it."))
+    }
+
     @Test func inputHintDropsWithoutPaneWait() {
         let reduced = catalog(withoutVerb: "pane wait")
         #expect(!MCPInstructions.applicableHints(catalog: reduced).contains { $0.line.contains("user's input") })

@@ -2133,8 +2133,11 @@ real_scenario() {
     print -r -- "{\"terminal\": \"$term\", \"tab\": \"$tab\", \"otherTab\": \"$elsewhere_tab\", \"folder\": \"${elsewhere:t}\", \"work\": \"$dir/work\"}" > "$D/ids.json"
     print -r -- "{\"app\": \"Batty/$(tmo 20 "$CLI" --version < /dev/null)\", \"mac\": \"$(/usr/sbin/scutil --get ComputerName)\"}" > "$D/this-mac.json"
     inside id "$dir" id --json
+    inside status "$dir" status --json
+    inside ping "$dir" ping
     inside list "$dir" list --json
     inside info "$dir" session info --json
+    inside belfry-attach "$dir" pane split --command "belfry attach nowhere"
     inside backgrounds "$dir" background list --set "Deep Space" --json
     inside reminders "$dir" reminder list --json
     inside notify "$dir" notify --title "Remote loop" --body "from a remote terminal" --json
@@ -2159,6 +2162,8 @@ print(next(w["selectedSessionID"] for w in json.load(open(sys.argv[1]))["windows
     record close tab close --tab "$tab" --json
     wait_detached closed
     inside unshown "$dir" id --json
+    inside unshown-status "$dir" status --json
+    inside unshown-ping "$dir" ping
     record attach remote attach "$term" --observe --json
     tab=$(field attach tabID)
     [[ -n "$tab" ]] || return 0

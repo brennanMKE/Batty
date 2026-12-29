@@ -48,6 +48,9 @@ public nonisolated enum RemoteVerbRule: Equatable, Sendable {
         case pane(RemoteRefusal)
         /// Sent to that Batty when there is a channel, otherwise through the terminal's output.
         case terminalOutput
+        /// The command itself asks whether that Batty answers, and also says so when nothing can be
+        /// asked, so it is never refused.
+        case hello
     }
 }
 
@@ -111,8 +114,8 @@ public nonisolated enum RemoteVerbTable {
             "this terminal has no way to reach the Batty the user is looking at",
             instead: "Ask the user to choose Window > Show Remote Terminals in Batty on their Mac.")),
 
-        "status": .host,
-        "ping": .host,
+        "status": .client(.hello),
+        "ping": .client(.hello),
         "server start": .host,
         "server share": .host,
         "server serve": .host,
@@ -199,7 +202,7 @@ public nonisolated enum RemoteVerbTable {
     /// The rule's refusal, also for a channel verb; nil when it has none.
     private static func refusal(for path: String) -> RemoteRefusal? {
         switch rules[path] {
-        case .host, .local, .client(.terminalOutput): nil
+        case .host, .local, .client(.terminalOutput), .client(.hello): nil
         case let .refused(refusal), let .client(.notBuilt(refusal)), let .client(.pane(refusal)), let .client(.channel(refusal, _)): refusal
         case nil: noRule
         }
@@ -214,7 +217,7 @@ public nonisolated enum RemoteVerbTable {
     public static func place(for path: String, channelIsBuilt: Bool = channelIsBuilt) -> RemoteTerminalPlace {
         switch rules[path] {
         case .client(.channel), .client(.pane): channelIsBuilt ? .client : .refused
-        case .client(.terminalOutput): .client
+        case .client(.terminalOutput), .client(.hello): .client
         case .host: .host
         case .local: .local
         case .refused, .client(.notBuilt), nil: .refused

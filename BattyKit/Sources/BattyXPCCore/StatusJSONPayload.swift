@@ -39,7 +39,8 @@ public nonisolated struct StatusJSONPayload: Codable, Sendable, Equatable {
     public let exitCode: Int32
     public let message: String?
     public let status: StatusPayload?
-    /// Only in a remote terminal that has a way to reach the Batty showing it.
+    /// Only in a remote terminal that has a way to reach the Batty showing it. The rest is then
+    /// about that Batty too, and there is no `status`.
     public let client: StatusClientPayload?
 
     public init(state: String, exitCode: Int32, message: String?, status: StatusPayload?, client: StatusClientPayload? = nil) {
@@ -50,8 +51,13 @@ public nonisolated struct StatusJSONPayload: Codable, Sendable, Equatable {
         self.client = client
     }
 
-    public static func ok(_ status: StatusPayload, client: StatusClientPayload? = nil) -> StatusJSONPayload {
-        StatusJSONPayload(state: "ok", exitCode: 0, message: nil, status: status, client: client)
+    public static func ok(_ status: StatusPayload) -> StatusJSONPayload {
+        StatusJSONPayload(state: "ok", exitCode: 0, message: nil, status: status)
+    }
+
+    /// The Batty showing a remote terminal answers; it doesn't tell its pid or counts.
+    public static func ok(client: StatusClientPayload) -> StatusJSONPayload {
+        StatusJSONPayload(state: "ok", exitCode: 0, message: nil, status: nil, client: client)
     }
 
     public static func failure(state: String, exitCode: Int32, message: String, client: StatusClientPayload? = nil) -> StatusJSONPayload {

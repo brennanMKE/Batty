@@ -296,7 +296,7 @@ MCP tool names are the verb paths with underscores and behave as their verbs. "R
 | `new`, bare `batty <path>` | **No warning; starts Batty on the host** | 1.6.x: warned, then refused, with `--on host`. From 1.6.11: the client opens a Session with a new terminal created on the host, at once. Needs 1.6.11 on both Macs | #1036, #1039, #1339 |
 | `server …` | Warns, host's Batty | Host (the process belongs there). The reply gives a URL the client can open. | #0992 |
 | `remote …` | Warns, the host Batty's own Paired Servers | Refused, naming the `belfry` verb | #1039, #0997 |
-| `status`, `ping` | Labeled as the host's | Host; with the channel they also say whether a client answers | #1045 |
+| `status`, `ping` | Labeled as the host's | Client, by `hello`: whether it takes requests, or why not, with that failure's exit code; also without a channel. The host's Batty only with `--on host` | #1045, #1346 |
 | `capabilities` | Local | Local; marks each verb `client`, `host` or `refused` in a remote terminal | #1039 |
 | `agent context`, `agent install`, `mcp` | Local | Local; texts follow the table | #1039, #1052 |
 

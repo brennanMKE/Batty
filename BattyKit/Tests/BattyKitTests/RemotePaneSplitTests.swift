@@ -311,6 +311,23 @@ struct RemotePaneSplitTests {
         #expect(unreadable.exitCode == 5 && unreadable.output.isEmpty)
     }
 
+    @Test(arguments: ["belfry attach mini", "belfry-beta attach", "/opt/homebrew/bin/belfry  attach mini -- claude"])
+    func belfryAttachIsRefusedAndNamesTerminalShow(command: String) throws {
+        for verb in [["pane", "split"], ["tab", "new"]] {
+            let f = try RemotePaneFixture(channel: RemotePaneFixture.shown()).run(verb + ["--command", command])
+            #expect(f.exitCode == 1 && f.output.isEmpty)
+            #expect(f.belfry.calls.isEmpty && f.channel.sent.isEmpty)
+            let report = try #require(f.reports.first)
+            #expect(report.contains("terminal show <id> --split right`") && report.contains("`belfry list`"), "\(report)")
+        }
+    }
+
+    @Test(arguments: ["echo belfry attach", "belfry list", "belfry", "mybelfry attach x", "cd /tmp && belfry attach mini",
+                      "belfry attach --new --host mini", "belfry-beta attach --host mini --new -- claude"])
+    func aCommandThatOnlyMentionsAttachOrStartsATerminalRuns(command: String) throws {
+        #expect(try split(["--command", command]).exitCode == 0)
+    }
+
     @Test func aLongOrMultilineCommandIsRefused() throws {
         for command in [String(repeating: "x", count: 1_001), "a\nb"] {
             let f = try split(["--command", command])

@@ -18,6 +18,8 @@ protocol ChannelCommand: ParsableCommand {
     nonisolated func channelText(_ answer: ChannelAnswer) -> [String]?
     /// What the answer leaves out, one sentence each, without a final period.
     nonisolated func channelNotes(_ answer: ChannelAnswer) -> [String]
+    /// What to know about any answer, a whole sentence: `note` in the JSON, otherwise on stderr.
+    nonisolated var channelNote: String? { get }
     /// The exit code of an answer that is `ok`.
     nonisolated func channelExitCode(_ answer: ChannelAnswer) -> Int32
     /// What to do about a failure, a whole sentence; nil when there is nothing to add.
@@ -26,6 +28,7 @@ protocol ChannelCommand: ParsableCommand {
 
 extension ChannelCommand {
     nonisolated func channelNotes(_ answer: ChannelAnswer) -> [String] { [] }
+    nonisolated var channelNote: String? { nil }
     nonisolated func channelExitCode(_ answer: ChannelAnswer) -> Int32 { 0 }
     nonisolated func channelHint(_ failure: RemoteChannelClient.Failure) -> String? { nil }
 }
@@ -141,10 +144,17 @@ nonisolated enum RemoteChannelClient {
         }
 
         let result = answer.result ?? .object([:])
+        var note = command.channelNote
         let who = "answered by Batty on \(answer.mac ?? "the Mac showing this terminal")"
         if command.wantsJSON {
             let named = naming(answer, in: result)
-            output(jsonText(named ?? result))
+            var printed = named ?? result
+            if let text = note, case .object(var fields) = printed, fields["note"] == nil {
+                fields["note"] = .string(text)
+                printed = .object(fields)
+                note = nil
+            }
+            output(jsonText(printed))
             if named == nil || answer.mac == nil { report(prefix + who) }
         } else {
             if let lines = command.channelText(answer) {
@@ -155,6 +165,7 @@ nonisolated enum RemoteChannelClient {
             report(prefix + who)
         }
         for note in command.channelNotes(answer) { report(prefix + note) }
+        if let note { report(prefix + note) }
         if let ignored = answer.ignored, !ignored.isEmpty {
             let names = ignored.map { "`\($0)`" }.joined(separator: ", ")
             report("\(prefix)Batty on \(answer.mac ?? "the Mac showing this terminal") doesn't know \(names) and skipped \(ignored.count == 1 ? "it" : "them")")

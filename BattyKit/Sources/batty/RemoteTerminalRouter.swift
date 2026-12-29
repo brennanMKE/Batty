@@ -85,7 +85,7 @@ nonisolated enum RemoteTerminalRouter {
             switch route {
             case .channel(_, let without): return .send(sendable, remote, without: without)
             case .terminalOutput: return .send(sendable, remote, without: nil)
-            case .pane, .notBuilt: break
+            case .pane, .notBuilt, .hello: break
             }
         }
         if channel != nil, opensPanes, case .client(.pane) = RemoteVerbTable.rules[path], let pane = command as? any RemotePaneCommand {

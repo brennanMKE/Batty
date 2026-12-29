@@ -15,11 +15,13 @@ nonisolated struct RemoteVerbTableTests {
                                              "session remind", "reminder list", "reminder cancel", "session mute", "session unmute", "terminal show",
                                              "session focus", "pane focus", "tab focus", "pane hide", "pane show",
                                              "session close", "bell list", "bell clear", "bell jump"]
+    /// These ask whether that Batty answers, and are never refused.
+    static let helloClient: Set<String> = ["status", "ping"]
     static let unbuiltClient: Set<String> = []
     /// Done with the server's Belfry, and shown by the Batty that controls the terminal.
     static let paneClient: Set<String> = ["pane split", "tab new", "new", "pane close", "tab close", "pane wait", "pane state", "pane output"]
     static let host: Set<String> = [
-        "status", "ping", "server start", "server share", "server serve", "server list", "server stop",
+        "server start", "server share", "server serve", "server list", "server stop",
         "server restart", "server unshare", "server tailnet", "server wait",
     ]
     static let local: Set<String> = ["capabilities", "mcp", "agent install", "agent context"]
@@ -44,6 +46,7 @@ nonisolated struct RemoteVerbTableTests {
             Set(RemoteVerbTable.rules.filter { matches($0.value) }.keys)
         }
         #expect(paths { $0 == .client(.terminalOutput) } == Self.builtClient)
+        #expect(paths { $0 == .client(.hello) } == Self.helloClient)
         #expect(paths { if case .client(.notBuilt) = $0 { true } else { false } } == Self.unbuiltClient)
         #expect(paths { if case .client(.pane) = $0 { true } else { false } } == Self.paneClient)
         #expect(paths { if case .client(.channel) = $0 { true } else { false } } == Self.channelClient)
@@ -180,7 +183,7 @@ nonisolated struct RemoteVerbTableTests {
 
     @Test func eachVerbIsReportedWhereItWorks() {
         for (paths, place) in [
-            (Self.builtClient, RemoteTerminalPlace.client), (Self.channelClient, .client), (Self.paneClient, .client), (Self.unbuiltClient, .refused), (Self.host, .host),
+            (Self.builtClient, RemoteTerminalPlace.client), (Self.helloClient, .client), (Self.channelClient, .client), (Self.paneClient, .client), (Self.unbuiltClient, .refused), (Self.host, .host),
             (Self.local, .local), (Self.refused, .refused),
         ] {
             for path in paths {

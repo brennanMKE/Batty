@@ -7,6 +7,8 @@ import Foundation
 /// The answers of the Batty showing a remote terminal, in the form the local
 /// verbs print.
 nonisolated enum RemoteChannelText {
+    static let otherSessions = "Only this terminal's Session is listed. The user's other Sessions aren't available from here, by any route."
+
     static func lines(_ identity: ChannelIdentity) -> [String] {
         ["session \(identity.sessionID)", "pane \(identity.paneID)", "tab \(identity.tabID)"]
     }
@@ -88,6 +90,8 @@ extension ListCommand: ChannelCommand {
     nonisolated func channelNotes(_ answer: ChannelAnswer) -> [String] {
         RemoteChannelText.notes(answer, includeDimensions: includeDimensions, json: json)
     }
+
+    nonisolated var channelNote: String? { RemoteChannelText.otherSessions }
 }
 
 extension SessionInfoCommand: ChannelCommand {

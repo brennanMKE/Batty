@@ -68,7 +68,7 @@ struct RemoteTerminalRouterTests {
     }
 
     @Test func hostLocalAndNotifyRun() throws {
-        let paths = RemoteVerbTableTests.host.union(RemoteVerbTableTests.local).union(["notify"])
+        let paths = RemoteVerbTableTests.host.union(RemoteVerbTableTests.local).union(RemoteVerbTableTests.helloClient).union(["notify"])
         for path in paths.sorted() {
             let outcome = try dispatch(line(path), environment: Self.belfry)
             #expect(outcome.exitCode == nil, "\(path)")

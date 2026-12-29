@@ -324,7 +324,7 @@ struct TerminalShowCommandTests {
             AgentContextNote.remoteTerminalLines(
                 context: RemoteChannelClientTests.context, cliName: "batty", hasChannel: channel, own: .prod).joined(separator: "\n")
         }
-        #expect(text(channel: true).contains("`batty terminal show <id>` opens it beside this one; up to 8 ids."))
+        #expect(text(channel: true).contains("`batty terminal show <id>` shows up to 8 terminals you started here, beside this one; `belfry attach` can't."))
         #expect(!text(channel: false).contains("terminal show"))
     }
 }

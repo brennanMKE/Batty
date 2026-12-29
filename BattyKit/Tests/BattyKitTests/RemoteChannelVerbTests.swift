@@ -92,7 +92,33 @@ struct RemoteChannelVerbTests {
         let transport = ScriptedChannelTransport(result: try ChannelJSON(encoding: Self.answer))
         let whole = try ChannelDispatch(["list", "--json"], channel: transport)
         #expect(try ChannelDispatch(["list", "tabs", "--json"], channel: transport).output == whole.output)
-        #expect(try ChannelDispatch(["session", "info", "--json"], channel: transport).output == whole.output)
+        guard case .object(var fields) = try whole.json else { throw CancellationError() }
+        fields["note"] = nil
+        #expect(try ChannelDispatch(["session", "info", "--json"], channel: transport).json == .object(fields))
+    }
+
+    @Test func listSaysThatOtherSessionsArentTold() throws {
+        let transport = ScriptedChannelTransport(result: try ChannelJSON(encoding: Self.answer))
+        let note = "Only this terminal's Session is listed. The user's other Sessions aren't available from here, by any route."
+        for scope in [[], ["panes"], ["tabs"]] {
+            #expect(try ChannelDispatch(["list"] + scope, channel: transport).reports.last == "batty: remote terminal on cameron: \(note)")
+        }
+        let json = try ChannelDispatch(["list", "--json"], channel: transport)
+        guard case .object(let fields) = try json.json else { throw CancellationError() }
+        #expect(fields["note"] == .string(note))
+        #expect(json.reports.isEmpty)
+        // Without room for the key it is on stderr, and the answer is untouched.
+        let array = try ChannelDispatch(["list", "--json"], channel: ScriptedChannelTransport(result: .array([.int(1)])))
+        #expect(try array.json == .array([.int(1)]))
+        #expect(array.reports.last?.hasSuffix(note) == true)
+        #expect(try ChannelDispatch(["list"], channel: ScriptedChannelTransport(.noClient)).reports == ["batty: No Batty controls this terminal."])
+    }
+
+    @Test func sessionInfoDoesnt() throws {
+        let transport = ScriptedChannelTransport(result: try ChannelJSON(encoding: Self.answer))
+        #expect(try ChannelDispatch(["session", "info"], channel: transport).reports.count == 1)
+        guard case .object(let fields) = try ChannelDispatch(["session", "info", "--json"], channel: transport).json else { throw CancellationError() }
+        #expect(fields["note"] == nil)
     }
 
     @Test func dimensionsAndTrimmingAreSaid() throws {
@@ -107,11 +133,11 @@ struct RemoteChannelVerbTests {
         let folders = ScriptedChannelTransport(result: .object(fields))
         fields["omittedTabs"] = .int(3)
         let tabs = ScriptedChannelTransport(result: .object(fields))
-        for verb in [["list"], ["session", "info"]] {
+        for (verb, note) in [(["list"], [prefix + RemoteChannelText.otherSessions]), (["session", "info"], [])] {
             #expect(try ChannelDispatch(verb + ["--include-dimensions"], channel: folders).reports
-                == [who, dimensions, "\(prefix)the answer was too long, so some folders or titles were left out"])
+                == [who, dimensions, "\(prefix)the answer was too long, so some folders or titles were left out"] + note)
             #expect(try ChannelDispatch(verb, channel: tabs).reports
-                == [who, "\(prefix)the answer was too long, so some folders or titles, and 3 Tabs, were left out"])
+                == [who, "\(prefix)the answer was too long, so some folders or titles, and 3 Tabs, were left out"] + note)
             #expect(try ChannelDispatch(verb + ["--include-dimensions", "--json"], channel: tabs).reports == [dimensions])
         }
     }

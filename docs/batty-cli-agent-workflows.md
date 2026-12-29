@@ -40,6 +40,13 @@ the complete broker → app-endpoint connection. `capabilities` needs neither:
 it's a static, compiled-in description of this CLI binary's own verbs,
 parameters, and exit codes, so it works even when Batty isn't running.
 
+In a remote terminal `ping` and `status` are both about the Batty that shows the
+terminal: exit `0` and "Batty 1.6.11 on <Mac> takes requests from this terminal",
+or the reason why not, with the exit code that other commands have for it (`3`:
+nobody controls the terminal). `status --json` has `state` and `exitCode`, and in
+`client` the Mac, its `app` and the `verbs` it takes; it has no `status`. A Batty
+on the server is asked only with `--on host`.
+
 ## Target resolution: always know which Pane will change
 
 Commands that accept a target resolve it in this order:
@@ -490,7 +497,8 @@ Batty 1.6.11.
 
 Only when the user asks for
 the server's own Batty, add `--on host` (`new`, `project list`, `project open`,
-`project create` and `project edit`; `--from-session` then needs `--session`).
+`project create`, `project edit`, `status` and `ping`; `--from-session` then needs
+`--session`).
 
 - **The layout document** is either `{"preset", "panes", "focusedPane"}`,
   where `preset` is a `PaneLayout` name and `panes` fills its slots in order
@@ -684,7 +692,7 @@ At the start of a session, run `env | grep -E '^(BATTY_|BELFRY_HOST=|BELFRY_TERM
 - Run a command that needs the user's input (y/N, sudo, a password, a login) with `batty pane split --command <cmd>` (not `--wait`): tell the user which Pane and what to answer, then `batty pane wait --pane <id>`; never answer it for them.
 - Close the Panes and Sessions you open when done, by the id `batty pane split` or `batty new` printed (`batty pane close --pane <id>`).
 
-In a remote terminal (`BELFRY_TERMINAL_ID` set, no `BATTY_PANE_ID`) the user is looking at it in Batty on another Mac. `batty pane split --command <cmd>` opens a Pane beside it at once and runs the command on this computer; then `batty pane wait --pane <id>`. With `--view git-status` it shows this repository. Don't use the other commands in these rules there: `batty capabilities` says which `batty` and `batty-beta` commands are refused. Those it marks `client` go to that Mac's Batty, about this terminal's own Session only, which they change at once, without a question. `batty notify --title <text>` reaches the user's Mac. The `server` commands, only when the user asks for them, use the Batty on the terminal's computer. `belfry context` (`belfry-beta context`) says what you can do there.
+In a remote terminal (`BELFRY_TERMINAL_ID` set, no `BATTY_PANE_ID`) the user is looking at it in Batty on another Mac. `batty pane split --command <cmd>` opens a Pane beside it and runs the command on this computer: tell the user which Pane and what to answer, never answer for them; then `batty pane wait --pane <id>`. With `--view git-status` it shows this repository. Don't use the other commands in these rules there: `batty capabilities` says which `batty` and `batty-beta` commands are refused. Those it marks `client` go to that Mac's Batty, for this terminal's own Session only, without a question. `batty notify --title <text>` reaches the user's Mac. The `server` commands use the Batty on the terminal's computer: only when the user asks. `belfry context` (`belfry-beta context`) says what you can do there.
 If neither `BATTY_PANE_ID` nor `BELFRY_TERMINAL_ID` is set, you are not in Batty; ignore this section.
 ```
 ````
@@ -911,13 +919,21 @@ Tab) rather than `cd <dir> &&` inside `--command`; it works with `--wait`.
 
 **Never pipe or type an answer to a confirmation for the user**, and don't
 ask them to run the command somewhere they can't type, such as an agent
-host's `!` shell escape. When the user is done, close the Pane by its id:
+host's `!` shell escape. `pane output` returns what the user typed there too, unless
+the program hides it, such as a password: don't ask them to type a secret into a
+program that shows it. When the user is done, close the Pane by its id:
 
 ```bash
 batty pane close --pane "$pane_id"
 ```
 
-This works in a remote terminal too, for a Pane that `pane split` opened there
+In a remote terminal `batty list` has only that terminal's Session; the user's other
+Sessions aren't available from there by any route. To show the user another agent's
+terminal on the same server, use `batty terminal show <id> --split right`: `belfry
+attach` only starts a terminal on another machine, with `--new`; without it `pane split`
+and `tab new` refuse it as their `--command`.
+
+Closing works in a remote terminal too, for a Pane that `pane split` opened there
 (`tab close --tab` for a Tab): it ends the terminal and closes its Tab on the
 user's Mac. Exit `0` with a line on stderr means that the Pane stays, for
 example because Batty on that Mac is older than 1.6.11; the user closes it.

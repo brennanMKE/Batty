@@ -196,6 +196,9 @@ def showed(*entries, changed=False, code=0):
 
 
 NOBODY = no("noClient", 3, message="No Batty controls this terminal.")
+HERE_STATUS = {"state": "ok", "exitCode": 0, "client": {"answers": True, "status": "ok", **MAC, "verbs": ["id", "session info"]}}
+NO_STATUS = ran({"state": "noClient", "exitCode": 3, "message": "batty: No Batty controls this terminal.", "client": {"answers": False, "status": "noClient"}}, 3)
+NO_PING = {"exit": 3, "stdout": "", "stderr": "batty: No Batty controls this terminal.\n", "seconds": 0.1}
 BUSY = no("busy", 4, answeredBy=MAC)
 UNKNOWN = ("Batty on studio couldn't do it: there is no such terminal, or this Mac may not see it. "
            "Start it with `belfry create --as-parent`, so that it belongs to the Mac that opened this terminal.")
@@ -224,10 +227,13 @@ def elsewhere(asking=("T0", "T1")):
     return {"pid": 1, "windows": [{**window, "selectedSessionID": "local-session", "sessions": [*window["sessions"], other]}]}
 
 
-def told(**changed):
+NOTE = "Only this terminal's Session is listed. The user's other Sessions aren't available from here, by any route."
+
+
+def told(note=NOTE, **changed):
     """What `list` and `session info` say in the terminal."""
     pane = {"id": "P1", "kind": "terminal", "isHidden": False, "otherTabs": 1, "tabs": [{"id": "T1", "title": "Tab", "isActive": True}], **changed}
-    return ran({"id": "S1", "name": "Session", "panes": [pane], "answeredBy": MAC})
+    return ran({"id": "S1", "name": "Session", "panes": [pane], "note": note, "answeredBy": MAC})
 
 
 def edited(changed=True, **fields):
@@ -301,7 +307,9 @@ def asking():
     return {
         "requests": {
             "ids.json": {"terminal": "r1", "tab": "T1", "otherTab": "local-tab", "folder": "loop-elsewhere-1", "work": "/x/first/work"}, "this-mac.json": MAC,
-            "id.json": ident_, "list.json": told(), "info.json": told(), "other.json": invalid, "nowhere.json": invalid,
+            "id.json": ident_, "status.json": ran(HERE_STATUS), "ping.json": {"exit": 0, "stdout": "batty: Batty 1.7.0 on studio takes requests from this terminal\n", "stderr": "", "seconds": 0.1},
+            "belfry-attach.json": {"exit": 1, "stdout": "", "stderr": "batty: `belfry attach` starts a terminal on another machine. Use `batty terminal show <id> --split right`.\n", "seconds": 0.1},
+            "list.json": told(), "info.json": told(), "other.json": invalid, "nowhere.json": invalid,
             "backgrounds.json": ran({"images": [], "note": "Batty hasn't loaded its Background Sets.", "answeredBy": MAC}),
             "reminders.json": ran({"reminders": [], "answeredBy": MAC}), "notify.json": ran({**WHERE, "bellID": "B1", "result": "recorded", "answeredBy": MAC}),
             "here.json": elsewhere(), "here-reminders.json": {"reminders": [{"id": "M9", "sessionID": "local-session"}]},
@@ -312,7 +320,8 @@ def asking():
         "changes": changing(), "project-save": saving(),
         "no-client": {
             "open.json": opened, "shown.json": ident_, "close.json": {"tabID": "T1"}, "unshown.json": NOBODY, "attach.json": {**opened, "tabID": "T2", "role": "observer"},
-            "observed.json": NOBODY, "observed-change.json": NOBODY, "server.json": on_belfry(DONE, *[NOT_SENT] * 3, controlled=False),
+            "unshown-status.json": NO_STATUS, "unshown-ping.json": NO_PING,
+            "observed.json": NOBODY, "observed-change.json": NOBODY, "server.json": on_belfry(DONE, *[NOT_SENT] * 5, controlled=False),
             "close-observer.json": {"tabID": "T2"}, "again.json": {**opened, "tabID": "T3"}, "back.json": ran({**WHERE, "tabID": "T3", "answeredBy": MAC}),
             "close-again.json": {"tabID": "T3"}, "terminated.json": {"closedTabID": None}},
         "child-request": {
@@ -1099,6 +1108,16 @@ expect("a local Tab listed", change("requests/list.json", told(tabs=[{"id": "T0"
 expect("other Tabs not counted", change("requests/info.json", told(otherTabs=0)), 1, "requests/info-other-tabs: expected 1, got 0")
 expect("the Tab in front answered", change("requests/id.json", ran({"sessionID": "local-session", "paneID": "local-pane", "tabID": "local-tab", "server": "test-loop-loop", "answeredBy": MAC})),
        1, "requests/id: ")
+expect("a list that says nothing of the others", change("requests/list.json", told(note=None)), 1, "requests/list-says-only-this-session")
+expect("a Pane for belfry attach", change("requests/belfry-attach.json", {"exit": 0, "stdout": "P9\n", "stderr": ""}), 1, "requests/belfry-attach")
+server_batty = {"state": "appUnavailable", "exitCode": 3, "message": "batty: app unavailable"}
+expect("a status of the server's Batty", change("requests/status.json", ran(server_batty, 3)), 1, "requests/status-exit-code: expected 0, got 3")
+expect("a status with the server's own", change("requests/status.json", ran({**HERE_STATUS, "status": {"pid": 1}})), 1, "requests/status: ")
+expect("a status of another Mac", change("requests/status.json", ran({**HERE_STATUS, "client": {**HERE_STATUS["client"], "mac": "laptop"}})), 1, "requests/status-client")
+expect("a status without the verbs", change("requests/status.json", ran({**HERE_STATUS, "client": {**HERE_STATUS["client"], "verbs": None}})), 1, "requests/status-verbs")
+expect("a ping of the server's broker", change("requests/ping.json", {"exit": 0, "stdout": "batty: Batty Beta's broker on studio is reachable\n", "stderr": ""}), 1, "requests/ping")
+expect("a status without a client", change("no-client/unshown-status.json", ran(server_batty, 3)), 1, "no-client/unshown-status-says-why")
+expect("a ping without a client that exits 0", change("no-client/unshown-ping.json", {**NO_PING, "exit": 0}), 1, "no-client/unshown-ping")
 expect("nobody in front", change("requests/here.json", tree(["T0", "T1"])), 1, "requests/another-session-in-front")
 expect("another Mac answered", change("requests/list.json", ran({**json.loads(told()["stdout"]), "answeredBy": {**MAC, "mac": "laptop"}})), 1, "requests/list-answered-by")
 expect("an answer that exits 5", change("requests/id.json", {**good()["requests/id.json"], "exit": 5}), 1, "requests/id-exit-code: expected 0, got 5")

@@ -143,15 +143,15 @@ struct CapabilitiesInputSchemaTests {
         assertNamesAreInvocable(AgentContextCommand.capabilitiesInputSchema, helpMessage: AgentContextCommand.helpMessage())
     }
 
-    @Test func pingCommandHasNoParameters() throws {
+    @Test func pingCommandHasNoParametersButOn() throws {
         let instance = try PingCommand.parse([])
-        assertSchemaMatchesStoredProperties(instance, schema: PingCommand.capabilitiesInputSchema)
+        assertSchemaMatchesStoredProperties(instance, schema: PingCommand.capabilitiesInputSchema(flags: Self.remoteFlagsOn))
         #expect(PingCommand.capabilitiesInputSchema.properties.isEmpty)
     }
 
     @Test func statusCommandSchemaMatchesStoredProperties() throws {
         let instance = try StatusCommand.parse([])
-        assertSchemaMatchesStoredProperties(instance, schema: StatusCommand.capabilitiesInputSchema)
+        assertSchemaMatchesStoredProperties(instance, schema: StatusCommand.capabilitiesInputSchema(flags: Self.remoteFlagsOn))
         assertNamesAreInvocable(StatusCommand.capabilitiesInputSchema, helpMessage: StatusCommand.helpMessage())
     }
 

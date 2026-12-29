@@ -9,6 +9,8 @@ import Testing
 
 struct RemoteTargetOptionTests {
     private static let verbs = ["new", "project list", "project open", "project create", "project edit"]
+    /// Not in `verbs`, which are refused without a channel.
+    private static let asking = ["status", "ping"]
     private nonisolated static let session = "11111111-1111-1111-1111-111111111111"
 
     private struct Outcome {
@@ -34,9 +36,9 @@ struct RemoteTargetOptionTests {
         path.split(separator: " ").map(String.init) + (RemoteTerminalRouterTests.arguments[path] ?? []) + (target.map { ["--on", $0] } ?? [])
     }
 
-    @Test func onlyFiveVerbsTakeOnAndOnlyWithTheRemoteVerbs() throws {
+    @Test func onlySevenVerbsTakeOnAndOnlyWithTheRemoteVerbs() throws {
         let listed = CapabilitiesCommand.verbs(flags: MCPToolGroupsTests.remoteOn).filter { $0.inputSchema.properties["on"] != nil }
-        #expect(Set(listed.map(\.name)) == Set(Self.verbs))
+        #expect(Set(listed.map(\.name)) == Set(Self.verbs + Self.asking))
         #expect(listed.allSatisfy { $0.inputSchema.properties["on"]?.enumValues == ["client", "host"] })
         let off = CapabilitiesCommand.verbs(flags: FeatureFlags(sharedProjectImages: true))
         #expect(off.allSatisfy { $0.inputSchema.properties["on"] == nil })
@@ -118,6 +120,16 @@ struct RemoteTargetOptionTests {
         }
     }
 
+    @Test func statusAndPingRunWithEitherTarget() throws {
+        for path in Self.asking {
+            for target in [nil, "client", "host"] {
+                #expect(try dispatch(line(path, on: target)).ran == [path])
+                #expect(try dispatch(line(path, on: target), channel: ScriptedChannelTransport(.noClient)).ran == [path])
+            }
+            #expect(try dispatch(line(path, on: "host"), environment: [:]).reports == [RemoteTerminalRouter.onOutsideMessage(path: path)])
+        }
+    }
+
     @Test func bareBattyTakesOn() throws {
         #expect(try dispatch(["--on", "host", "/tmp"]).ran == ["new"])
         #expect(try dispatch(["/tmp"]).ran.isEmpty)
@@ -125,7 +137,7 @@ struct RemoteTargetOptionTests {
 
     @Test func mcpDoesNotOfferOn() throws {
         let catalog = MCPToolCatalog(payload: CapabilitiesCommand.buildPayload(flags: MCPToolGroupsTests.remoteOn))
-        for path in Self.verbs {
+        for path in Self.verbs + Self.asking {
             let name = path.replacingOccurrences(of: " ", with: "_")
             let tool = try #require(catalog.tool(named: name))
             guard case let .object(schema) = tool.inputSchema, case let .object(properties)? = schema["properties"] else {

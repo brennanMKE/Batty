@@ -227,7 +227,7 @@ struct RemoteChannelClientTests {
 
     @Test func jsonKeepsUnknownKeysAndNamesTheMac() throws {
         let result = ChannelJSON.object(["id": .string("x"), "newerKey": .object(["deep": .array([.int(1), .null, .double(1.5)])])])
-        let run = try ChannelDispatch(["list", "--json"], channel: ScriptedChannelTransport(result: result))
+        let run = try ChannelDispatch(["session", "info", "--json"], channel: ScriptedChannelTransport(result: result))
         #expect(try run.json == .object([
             "id": .string("x"),
             "newerKey": .object(["deep": .array([.int(1), .null, .double(1.5)])]),
@@ -239,7 +239,7 @@ struct RemoteChannelClientTests {
 
     @Test(arguments: [ChannelJSON.object(["answeredBy": .string("mine")]), .array([.int(1)])])
     func aResultWithoutRoomForTheMacIsUntouched(result: ChannelJSON) throws {
-        let run = try ChannelDispatch(["list", "--json"], channel: ScriptedChannelTransport(result: result))
+        let run = try ChannelDispatch(["session", "info", "--json"], channel: ScriptedChannelTransport(result: result))
         #expect(try run.json == result)
         #expect(run.reports == ["batty: remote terminal on cameron: answered by Batty on MacBook"])
     }
