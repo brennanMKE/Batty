@@ -1208,7 +1208,11 @@ def session_new(s):
     moved = [made.get("sessionID") if n == home else one for n, one in enumerate(fronts(before))]
     s.check("focused-is-true", front, moved if made.get("focused") is True else fronts(before))
     s.check("asked-nobody", [b for tab in (ids.get("tab"), ids.get("madeTab")) for b in bells_of(s, "bells", tab)], [])
-    s.check("closed", inside(s, "closed").get("closed"), True)
+    closed = inside(s, "closed")
+    # A shell's Pane goes with its shell, so it can be gone before the request to close it arrives.
+    # Then there was nothing left to close. A command's Pane stays, so other scenarios don't accept that.
+    went = closed.get("ended") is True and not inside_session(left, made.get("sessionID")) and ids.get("madeTab") not in tab_ids(left)
+    s.check("closed", closed.get("closed"), False if closed.get("closed") is False and went else True)
     s.check("session-gone", [of(left), tab_ids(left)], [of(before), tab_ids(before)])
     s.reply("close")
     s.reply("terminated")
@@ -1261,16 +1265,22 @@ def bells(s):
     ids = s.load("ids.json")
     made, tab = ids.get("madeTab"), ids.get("tab")
     s.check("one-id", inside(s, "created").get("paneID"), ids.get("made"), needed=True)
-    s.reply("during-remote")
+    remote = s.reply("during-remote")
     s.check("rang", inside(s, "notify").get("tabID"), made)
     listed, during = inside(s, "listed"), s.reply("during")
     mine = [b for b in rows(listed.get("entries")) if b.get("tabID") == made]
     s.check("listed", [[b.get("title"), b.get("body"), b.get("seen")] for b in mine], [["Remote loop", "first row", False]])
-    s.check("only-its-own-tabs", [b.get("tabID") for b in rows(listed.get("entries")) if b.get("tabID") not in (tab, made)], [])
     home = next((one.get("id") for w in rows(during.get("windows")) for one in rows(w.get("sessions"))
                  if tab in tab_ids({"windows": [{"sessions": [one]}]})), None)
+    # Tabs that earlier scenarios left in this Session count too, if they are on the asking terminal's server.
+    server = terminals(remote).get(ids.get("terminal"), {}).get("server")
+    in_session = tab_ids({"windows": [{"sessions": inside_session(during, home)}]})
+    own = [one.get("openTabID") for one in rows(remote.get("terminals")) if server and one.get("server") == server and one.get("openTabID") in in_session]
+    s.check("knows-its-own-tabs", [tab in own, made in own], [True, True], needed=True)
     of_session = [b for b in rows(s.reply("all").get("entries")) if b.get("sessionID") == home]
-    s.check("others-are-counted", listed.get("others"), len([b for b in of_session if b.get("tabID") not in (tab, made)]))
+    s.check("only-its-own-tabs", [b.get("tabID") for b in rows(listed.get("entries")) if b.get("tabID") not in own], [])
+    s.check("every-row-of-its-tabs", sorted(str(b.get("id")) for b in rows(listed.get("entries"))), sorted(str(b.get("id")) for b in of_session if b.get("tabID") in own))
+    s.check("others-are-counted", listed.get("others"), len([b for b in of_session if b.get("tabID") not in own]))
     refused_inside(s, "other-session", "invalid", 4)
     s.check("cleared", inside(s, "cleared").get("marked"), 1)
     unread = lambda stem: sorted(str(b.get("id")) for b in rows(s.reply(stem).get("entries")) if not b.get("seen"))

@@ -164,6 +164,11 @@ def mine(tab="T1", id="r1", **fields):
     return {"terminals": [{"id": id, "state": "running", "controlledHere": True, "own": True, "openTabID": tab, **fields}], "errors": []}
 
 
+def on_servers(*tabs, server="test-loop-loop", also=()):
+    """`remote list` with the terminals of `tabs` on the asking one's server, and `also` with a server each."""
+    return {"terminals": [mine(tab, id, server=on)["terminals"][0] for tab, id, on in [*((*one, server) for one in tabs), *also]], "errors": []}
+
+
 def belfry_list(*ids):
     return json.dumps([{"id": i} for i in ids])
 
@@ -431,7 +436,7 @@ def asking():
             "session-left.json": tree(["T0", "T1"]), "session-on-server.json": {"id": "r2", "state": {"running": {}}}},
         "bells": {
             "open.json": opened, "ids.json": {"terminal": "r1", "tab": "T1", "made": "S9", "madeTab": "T4"},
-            "created.json": ran(SPLIT_ID), "during-remote.json": {"terminals": []}, "notify.json": ran({"tabID": "T4", "result": "recorded"}),
+            "created.json": ran(SPLIT_ID), "during-remote.json": on_servers(("T1", "r1"), ("T4", "S9")), "notify.json": ran({"tabID": "T4", "result": "recorded"}),
             "listed.json": ran({"entries": [{"id": "B1", "tabID": "T4", "title": "Remote loop", "body": "first row", "seen": False}], "others": 1}),
             "all.json": {"entries": [{"id": "B1", "tabID": "T4", "sessionID": "S1", "seen": False}, {"id": "B0", "tabID": "T0", "sessionID": "S1", "seen": False},
                                      {"id": "B7", "tabID": "T7", "sessionID": "S7", "seen": False}]},
@@ -1416,11 +1421,52 @@ expect("a jump that goes elsewhere", several(BE, jump=ran({"jumped": True, "tabI
 expect("a refused jump that moves", several(BE, after_jump=tree(three, "T4")), 1, f"{BE}/jump-stays")
 expect("a local Tab's row", several(BE, listed=listed_({"id": "B0", "tabID": "T0"})), 1, f"{BE}/only-its-own-tabs")
 expect("a count of other Sessions", several(BE, listed=listed_(others=2)), 1, f"{BE}/others-are-counted")
+# Ids, Tabs and rows as a run of 2026-12-29 had them: a Tab that `requests` left is on the same server.
+LOCAL, LEFT, ASKED, MADE = "624DBC93-1C14-478F-9DB4-94A9830C548F", "F6939130-8E06-4355-8E2C-4FCD410FF622", "E667B9AD-A828-4368-831E-07F8AEE0ADD9", "B38C8371-46DF-4231-A6BB-8E70FD414CA1"
+NEW_ROW = {"id": "8ED9B969-459C-4360-92A1-D2DC6F727034", "tabID": MADE, "title": "Remote loop", "body": "first row", "seen": False}
+LEFT_ROW = {"id": "613E8659-B1D5-4D29-B9DF-2A606C96449D", "tabID": LEFT, "title": "Remote loop", "body": "from a remote terminal", "seen": True}
+LOCAL_ROW = {"id": "B0", "tabID": LOCAL, "title": "a local row", "seen": True}
+FOUR, MADE_ID = [LOCAL, LEFT, ASKED, MADE], "956500CC-6A73-4162-B0AF-D3184DD9CF84"
+
+
+def left_over(rows=(NEW_ROW, LEFT_ROW), others=0, feed=(NEW_ROW, LEFT_ROW), left_on="test-loop-loop", **files):
+    in_feed = [{**row, "sessionID": "S1"} for row in feed]
+    shown = tree(FOUR, ASKED)
+    return several(BE, **{
+        "ids": {"terminal": "1682f9a108e7", "tab": ASKED, "made": MADE_ID, "madeTab": MADE},
+        "created": ran({**SPLIT_ID, "paneID": MADE_ID}), "during_remote": on_servers((ASKED, "1682f9a108e7"), (MADE, MADE_ID), also=[(LEFT, "b157f63318ea", left_on)]),
+        "notify": ran({"tabID": MADE, "result": "recorded"}), "listed": ran({"entries": list(rows), "others": others}), "all": {"entries": in_feed},
+        "after_clear": {"entries": [{**row, "seen": True} for row in in_feed]}, "during": shown, "before_jump": shown, "after_jump": shown, **files})
+
+
+expect("a row of an earlier Tab on the same server", left_over(), 0, "PASSED (68 scenarios; ")
+expect("and a local Tab's row, counted", left_over(feed=(NEW_ROW, LEFT_ROW, LOCAL_ROW), others=1), 0, "PASSED (68 scenarios; ")
+expect("a local Tab's row beside it", left_over(rows=(NEW_ROW, LEFT_ROW, LOCAL_ROW), feed=(NEW_ROW, LEFT_ROW, LOCAL_ROW)), 1, f"{BE}/only-its-own-tabs")
+expect("a local Tab's row that isn't counted", left_over(feed=(NEW_ROW, LEFT_ROW, LOCAL_ROW)), 1, f"{BE}/others-are-counted: expected 1, got 0")
+expect("a row of a Tab on another server", left_over(left_on="another"), 1, f"{BE}/only-its-own-tabs")
+expect("that row, counted", left_over(rows=(NEW_ROW,), others=1, left_on="another"), 0, "PASSED (68 scenarios; ")
+expect("the earlier Tab's row left out", left_over(rows=(NEW_ROW,)), 1, f"{BE}/every-row-of-its-tabs")
+expect("the earlier Tab's row only counted", left_over(rows=(NEW_ROW,), others=1), 1, f"{BE}/every-row-of-its-tabs")
+expect("a row given twice", left_over(rows=(NEW_ROW, LEFT_ROW, LEFT_ROW)), 1, f"{BE}/every-row-of-its-tabs")
+elsewhere_ = split_tree(LEFT, session="S2")
+elsewhere_["windows"][0]["sessions"][0] = tree([LOCAL, ASKED, MADE], ASKED)["windows"][0]["sessions"][0]
+expect("a row of the server's Tab in another Session", left_over(during=elsewhere_, all={"entries": [{**NEW_ROW, "sessionID": "S1"}, {**LEFT_ROW, "sessionID": "S2"}]}), 1, f"{BE}/only-its-own-tabs")
+expect("an asking terminal that isn't in the list", left_over(during_remote=on_servers((MADE, MADE_ID))), 1, f"{BE}/knows-its-own-tabs")
+expect("a list that names no server", left_over(during_remote=on_servers((ASKED, "1682f9a108e7"), (MADE, MADE_ID), server=None)), 1, f"{BE}/knows-its-own-tabs")
+expect("a command's Pane that was gone already", several(BE, closed=ran({"ended": True, "closed": False})), 1, f"{BE}/closed: expected true, got false")
 expect("a clear that reads all", several(BE, after_clear={"entries": []}), 1, f"{BE}/only-that-row-is-read")
 expect("a Tab whose command still runs", several(BE, closed=no("running", 4)), 1, f"{BE}/closed-exit-code: expected 0, got 4")
 expect("another Session's bells", several(BE, other_session=ran({"entries": []})), 1, f"{BE}/other-session-exit-code")
 expect("a --no-wait that goes through", change(f"{SN}/no-wait.json", SAID), 1, f"{SN}/no-wait-refused")
 expect("a Session that is left", change(f"{SN}/left.json", split_tree(session="S2")), 1, f"{SN}/session-gone")
+# As in a run of 2026-12-29: the shell's Pane and Session went before the request to close them arrived.
+gone_already = ran({"closed": False, "ended": True, "paneID": "S9", "tabID": "S9", "terminalID": "S9"})
+expect("a shell whose Session went with it", several(SN, closed=gone_already), 0, "PASSED (68 scenarios; ")
+expect("a shell's Session that stays", several(SN, closed=gone_already, left=split_tree(session="S2")), 1, f"{SN}/closed: expected true, got false")
+expect("a shell's Tab that moved to another Session", several(SN, closed=gone_already, left=split_tree()), 1, f"{SN}/closed: expected true, got false")
+expect("the Session that stays without that Tab", several(SN, closed=gone_already, left=split_tree("T5", session="S2")), 1, f"{SN}/closed: expected true, got false")
+expect("gone, but the shell wasn't ended", several(SN, closed=ran({"closed": False, "ended": False})), 1, f"{SN}/closed: expected true, got false")
+expect("gone, and nobody knows", several(SN, closed=ran({"ended": True})), 1, f"{SN}/closed: expected true, got null")
 expect("a question for a Session", change(f"{SN}/bells.json", {"entries": [{"id": "B6", "tabID": "T4"}]}), 1, f"{SN}/asked-nobody")
 TN = "tab-new"
 expect("a Tab that waits for a click", change(f"{TN}/front.json", no("waiting", 12, 100)), 1, f"{TN}/front-exit-code: expected 0, got 12")
