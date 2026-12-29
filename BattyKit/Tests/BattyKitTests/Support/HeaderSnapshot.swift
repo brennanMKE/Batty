@@ -53,7 +53,7 @@ final class HeaderSnapshot {
                                 lines: item.layout.count, isTruncated: item.layout.isTruncated,
                                 characters: item.layout.reduce(0) { $0 + $1.reduce(0) { $0 + $1.characterIndices.count } })
                         })
-                        Color.clear
+                        Color.clear.allowsHitTesting(false)
                     }
                 },
             size: size, isDeferred: isDeferred)

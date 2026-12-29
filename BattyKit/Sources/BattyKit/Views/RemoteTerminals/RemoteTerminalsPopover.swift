@@ -200,7 +200,7 @@ struct RemoteTerminalsPopover: View {
                             }
                         }
                         .contentShape(Rectangle())
-                        .onTapGesture { focus = .list }
+                        .onTapGesture { click() }
                     }
                     .frame(maxHeight: Self.listMaxHeight)
                     .frame(height: isLong ? Self.listMaxHeight : nil)
@@ -209,11 +209,11 @@ struct RemoteTerminalsPopover: View {
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            // A click beside the buttons leaves the field. On the content, not behind
-            // it: a row's texts and its highlight can keep the click for themselves.
+            // On the content, not behind it: a row's texts and its highlight can
+            // keep the click for themselves.
             .contentShape(Rectangle())
-            .onTapGesture { focus = .list }
-            // Only the user's keys change these, never a refresh.
+            .onTapGesture { click() }
+            // Only the user's keys and clicks change these, never a refresh.
             .onChange(of: ScrollTarget(selection: selection, words: RemoteTerminalFilter.words(filter))) { _, target in
                 if let selection = target.selection { proxy.scrollTo(selection) }
             }
@@ -233,10 +233,21 @@ struct RemoteTerminalsPopover: View {
             if !isCollapsed {
                 ForEach(part.rows) { row in
                     RemoteTerminalRow(row: row, isSelected: selected == .row(row.id)) { run($0, row: row) }
+                        .contentShape(Rectangle())
+                        .onTapGesture { click(.row(row.id)) }
                         .id(Selection.row(row.id))
                 }
             }
         }
+    }
+
+    /// A click beside the buttons. It leaves the keyboard in the search field or
+    /// on the list, where it was: the arrows, Return and Escape work in both, and
+    /// Delete edits the text in one and forgets the clicked row in the other.
+    /// If neither had it, a search goes on in the field.
+    private func click(_ clicked: Selection? = nil) {
+        if let clicked { selection = clicked }
+        if focus == nil { focus = filter.isEmpty ? .list : .filter }
     }
 
     private var noMatches: some View {

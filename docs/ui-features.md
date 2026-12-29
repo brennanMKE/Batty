@@ -797,6 +797,9 @@ button can be hidden or in the overflow menu) and because a key can delete somet
 - Every command goes through `AppStateStore.togglePopover(_:isShown:on:)`, which begins the hold when the
   popover opens and none when it closes. What else closes one calls `popoverCloses(_:on:)`. The content has
   `.takesTypeAhead(popover:in:)`; only the popover that was asked for, on that Window, gets the keys.
+- On macOS 26 a key for a popover names the popover's Window, and that is also `NSApp.keyWindow`; the
+  popover's own `isKeyWindow` is true, also after it has closed (#1361). So `target(of:)` also checks that the
+  popover is visible and that no terminal of the Window has the keyboard. On macOS 27 the key names the popover. `target(of:)` knows both ways.
 - It gets arrows, then at most one Return, Enter, Escape or ⌘ chord. ⌘⌫ is not among them. The first other
   key, such as Delete, `e`, `r` or Space, ends the delivery, and the rest is dropped: nothing changes a row
   that the user hasn't seen.
@@ -813,7 +816,8 @@ button can be hidden or in the overflow menu) and because a key can delete somet
 - The Bell Feed and Reminders have their keys as key equivalents too, because the focus can be on a header
   button instead of the list.
 - Remote Terminals has a filter field (#1323). The list has the focus when the popover opens; ⌘F or a click
-  goes to the field, Tab back. The field and the list are siblings, each with its own `onKeyPress`: SwiftUI
+  goes to the field, Tab back. A click on a row selects it and leaves the keyboard where it is, in the field or on
+  the list (#1361). The field and the list are siblings, each with its own `onKeyPress`: SwiftUI
   hands a key that a focused view doesn't use to the views around it, and ⌫ and ⌘⌫ in the list forget and end
   a terminal. `RemoteTerminalsKey` says what a key means in each; in the field Delete never means anything.
   In the list only a fresh ⌫ or ⌘⌫ without other modifiers counts, no repeat, and none between ⌘F and the
