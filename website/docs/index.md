@@ -227,6 +227,7 @@ If neither `BATTY_PANE_ID` nor `BELFRY_TERMINAL_ID` is set, you are not in Batty
 
 ## Versions
 
+- 1.6.11: `tab new`, `new`, `server`, `project open`, `bell` and the focus commands in a remote terminal.
 - 1.6.0: `remote` (Remote Terminals, Preview).
 - 1.5.0: `agent context`, `agent install`, `mcp`, `tab new`, `--wait`, `server` and the Servers list.
 - 1.4.0: `session remind`.
