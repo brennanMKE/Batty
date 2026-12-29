@@ -24,6 +24,9 @@ enum KeyboardHolder: Equatable {
 /// the rest of a password typed for another terminal or app would go to it. So the focus of a Window
 /// moves only from the program's own server and only to something of that server, also while the user
 /// is in another Window or app. Batty never comes forward for it.
+///
+/// `terminal.show` is the exception (`bringForwardForProgram`): the user asked for that terminal, so it
+/// comes to the front whatever computer the keys go to now.
 extension AppStateStore {
     /// A Pane of the asking Tab's Session, and the Tab in it that something opens beside.
     struct ProgramPlace {
@@ -145,6 +148,48 @@ extension AppStateStore {
         case .none: pane.kind != .terminal
         }
     }
+
+    /// Brings a Tab that a program shows to the front of its Window, with the keys, as `batty tab focus`
+    /// does on this Mac, also from another Session or another computer's terminal. Returns why it isn't in
+    /// front, for the program, or nil when it is. It takes no keys from a text field, sheet, picker or
+    /// popover, nor from an input method that is composing, and Batty doesn't come forward over another
+    /// app. Event-origin only.
+    func bringForwardForProgram(tabID: UUID, pin: String, clock: any SchedulingClock) -> String? {
+        guard let window = window(holdingTab: tabID), let location = window.locate(tabID: tabID),
+              let nsWindow = nsWindow(for: window.id) else { return "its window isn't open" }
+        let holder = keyboardHolder(nsWindow)
+        if nsWindow.attachedSheet != nil { return "a dialog is open in Batty" }
+        if typeAhead.isHolding { return Self.pickerIsOpen }
+        if holder == .text { return "the user is typing in a text field of Batty" }
+        let isActive = isBattyActiveProvider()
+        // Behind another app no window is key, and the front one gets the keys when the user comes back.
+        let key = isActive ? keyWindowProvider() : frontWindowProvider() ?? nsWindow
+        if let key, key !== nsWindow, Self.topLevelWindow(from: key) === nsWindow { return Self.pickerIsOpen }
+
+        let isInFront = window.selectedSessionID == location.session.id && location.session.tree.focusedPaneID == location.pane.id
+            && !location.pane.isHidden && location.pane.activeTabID == tabID && holder == .terminal(tabID: tabID)
+        if isInFront, key === nsWindow { return nsWindow.isMiniaturized ? Self.windowIsMinimized : nil }
+        // Another first responder would throw away what is composed.
+        if isComposing(key ?? nsWindow) { return "the user is composing text with an input method" }
+        guard admitsProgramFocus(pin: pin, clock: clock) else { return "too many focus changes from this server; try again in a minute" }
+
+        _ = focusTab(id: tabID, activates: false)
+        // Asks again where the model had it in front already and something else had the keys.
+        window.focusSelectedTerminal()
+        logger.notice("program show: brought tab=\(tabID, privacy: .public) forward")
+        if key === nsWindow || !isActive {
+            return nsWindow.isMiniaturized ? Self.windowIsMinimized : key === nsWindow ? nil : Self.otherWindowIsInFront
+        }
+        if let key {
+            guard isContentWindow(key), key.attachedSheet == nil, keyboardHolder(key) != .text else { return Self.otherWindowIsInFront }
+        }
+        raiseWindow(window)
+        return nil
+    }
+
+    private static let pickerIsOpen = "a picker or popover is open in Batty"
+    private static let otherWindowIsInFront = "another window of Batty is in front of it"
+    private static let windowIsMinimized = "its window is minimized"
 
     static func keyboardHolder(in window: NSWindow) -> KeyboardHolder {
         var view = window.firstResponder as? NSView

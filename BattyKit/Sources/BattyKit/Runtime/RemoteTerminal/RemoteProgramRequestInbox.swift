@@ -9,6 +9,8 @@ nonisolated struct RemoteProgramRequest: Sendable {
     /// Made here, never the server's: a server can repeat an id.
     let key: UUID
     let message: Result<ValidatedChannelRequest, ChannelRefusal>
+    /// The program waits only seconds for its answer.
+    var isBrief = false
 }
 
 nonisolated enum RemoteProgramRequestEvent: Sendable {

@@ -26,6 +26,12 @@ protocol ChannelCommand: ParsableCommand {
     nonisolated func channelExitCode(_ answer: ChannelAnswer) -> Int32
     /// What to do about a failure, a whole sentence; nil when there is nothing to add.
     nonisolated func channelHint(_ failure: RemoteChannelClient.Failure) -> String?
+    /// The user waits for it, so it succeeds or fails in about three seconds. A Batty that takes the verb
+    /// must answer in less, except one that asks the user first.
+    nonisolated var isBrief: Bool { get }
+    /// What this server's own Belfry adds to an answer or a failure.
+    nonisolated func channelRefined(_ answer: ChannelAnswer, by belfry: any BelfryLocalClient) -> ChannelAnswer
+    nonisolated func channelRefined(_ failure: RemoteChannelClient.Failure, by belfry: any BelfryLocalClient) -> RemoteChannelClient.Failure
 }
 
 extension ChannelCommand {
@@ -34,6 +40,9 @@ extension ChannelCommand {
     nonisolated var channelNote: String? { nil }
     nonisolated func channelExitCode(_ answer: ChannelAnswer) -> Int32 { 0 }
     nonisolated func channelHint(_ failure: RemoteChannelClient.Failure) -> String? { nil }
+    nonisolated var isBrief: Bool { false }
+    nonisolated func channelRefined(_ answer: ChannelAnswer, by belfry: any BelfryLocalClient) -> ChannelAnswer { answer }
+    nonisolated func channelRefined(_ failure: RemoteChannelClient.Failure, by belfry: any BelfryLocalClient) -> RemoteChannelClient.Failure { failure }
 }
 
 /// A command whose own arguments can't be sent.
@@ -63,7 +72,7 @@ nonisolated struct RemoteChannelWaitNotice {
         },
         write: { fputs($0 + "\n", stderr) }) }
 
-    private static func text(for kind: ChannelVerb.Kind) -> String {
+    static func text(for kind: ChannelVerb.Kind) -> String {
         switch kind {
         case .tell: "batty: waiting for the Batty showing this terminal…"
         case .edit, .show: "batty: waiting for the Batty showing this terminal. An older version asks the user first, for up to 100 seconds. Ctrl-C withdraws the request."
@@ -105,14 +114,22 @@ nonisolated enum RemoteChannelClient {
     /// Beside the limit: the 10 s Belfry gives a client to receive the request, and 5 s for Belfry.
     static let receiveTime = Duration.seconds(15)
 
-    /// `otherRoute` runs instead of the report when the failure `allowsTerminalRoute`. It returns
-    /// false when the verb has no other route.
+    /// For a verb that is brief: what Belfry gives Batty after it took the request, and when `batty` hangs
+    /// up, which withdraws the request.
+    static let brief = (limit: Duration.seconds(4), total: Duration.milliseconds(3_500))
+    /// For each call to this server's own Belfry beside that.
+    static let belfryLimit = Duration.milliseconds(500)
+
+    /// `belfry`: this server's own, for the verbs that ask it. `otherRoute` runs instead of the report
+    /// when the failure `allowsTerminalRoute`. It returns false when the verb has no other route.
     static func run(
         _ command: any ChannelCommand,
         without: String?,
         context: BelfryTerminalContext,
         transport: any RemoteChannelTransport,
         wait: RemoteChannelWaitNotice,
+        belfry: (any BelfryLocalClient)? = nil,
+        brief: (limit: Duration, total: Duration) = brief,
         callerFolder: @autoclosure () -> String? = nil,
         otherRoute: (Failure) throws -> Bool = { _ in false },
         output: (String) -> Void,
@@ -136,11 +153,24 @@ nonisolated enum RemoteChannelClient {
             throw ExitCode.failure
         }
 
+        let belfry = command.isBrief ? belfry?.within(belfryLimit) : nil
+        var (limit, total) = (limit(for: verb), limit(for: verb) + receiveTime)
+        var waiting: String?
+        if command.isBrief {
+            if let version = askingVersion(context: context, belfry: belfry) {
+                report("batty: Batty \(version) on the user's Mac asks them first. \(ChannelAnswer.whereItAsks) \(ChannelAnswer.openedByHand) This waits up to 100 seconds.")
+            } else {
+                (limit, total) = brief
+                waiting = RemoteChannelWaitNotice.text(for: .tell)
+            }
+        }
+
         let answer: ChannelAnswer
-        switch wait.whileWaiting(for: verb, { send(body, id: request.id, verb: verb, limit: limit(for: verb), total: limit(for: verb) + receiveTime, context: context, transport: transport, without: without) }) {
+        switch wait.whileWaiting(for: verb, saying: waiting, { send(body, id: request.id, verb: verb, limit: limit, total: total, context: context, transport: transport, without: without) }) {
         case .success(let received):
-            answer = received
+            answer = belfry.map { command.channelRefined(received, by: $0) } ?? received
         case .failure(var failure):
+            if let belfry { failure = command.channelRefined(failure, by: belfry) }
             if let hint = command.channelHint(failure) { failure.message += " \(hint)" }
             if failure.allowsTerminalRoute, try otherRoute(failure) { return }
             report("batty: \(failure.message)")
@@ -178,6 +208,13 @@ nonisolated enum RemoteChannelClient {
         }
         let code = command.channelExitCode(answer)
         if code != 0 { throw ExitCode(code) }
+    }
+
+    /// The version of the Batty showing the terminal, when it asks the user before it shows one. Belfry
+    /// knows it, so no Mac is asked.
+    private static func askingVersion(context: BelfryTerminalContext, belfry: (any BelfryLocalClient)?) -> String? {
+        guard case .success(let controller)? = belfry?.controller(of: context.terminalID) else { return nil }
+        return ChannelAnswer.versionThatAsks(controller.app)
     }
 
     /// Sends one verb and returns its answer, for a command that does more than print it. The

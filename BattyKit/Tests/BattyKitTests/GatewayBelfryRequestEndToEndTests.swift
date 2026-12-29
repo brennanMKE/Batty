@@ -231,6 +231,8 @@ struct GatewayBelfryRequestEndToEndTests {
                 do {
                     try RemoteChannelClient.run(
                         command, without: without, context: context, transport: transport, wait: ChannelDispatch.quiet,
+                        // Real time, which a busy Mac can use up.
+                        brief: (.seconds(60), .seconds(60)),
                         output: { run.output.append($0) }, report: { run.reports.append($0) })
                 } catch {
                     run.exitCode = (error as? ExitCode)?.rawValue ?? -1
@@ -705,7 +707,7 @@ struct GatewayBelfryRequestEndToEndTests {
         let again = try #require(try await world.command(["terminal", "show", child.id, "--json"]).next())
         #expect(again.exitCode == 0)
         #expect(try JSONDecoder().decode(ChannelTerminalsShown.self, from: Data(again.output.joined(separator: "\n").utf8))
-            == ChannelTerminalsShown(terminals: [.init(terminalID: child.id, tabID: new.id, paneID: pane.id, role: "controller", isNew: false)]))
+            == ChannelTerminalsShown(terminals: [.init(terminalID: child.id, tabID: new.id, paneID: pane.id, role: "controller", isNew: false, focused: false, message: "its window isn't open")]))
         #expect(tab.remote?.notice == nil)
         new.remoteBridge?.close()
         tab.remoteBridge?.close()
@@ -717,7 +719,7 @@ struct GatewayBelfryRequestEndToEndTests {
         let (tab, session, _) = try await world.showingTab()
         let child = try await world.create()
         try await world.harness.provider.terminate(child.id, by: ClientIdentity(deviceName: "Batty", keyHash: world.harness.gateway.pin.hex))
-        try expectRefused(try await world.command(["terminal", "show", child.id]).next(), "that terminal has ended.")
+        try expectRefused(try await world.command(["terminal", "show", child.id]).next(), "that terminal has ended. \(RemoteChannelTerminal.endedHint)")
         #expect(tab.remote?.notice == nil)
         #expect(remoteTabs(session).map(\.id) == [tab.id])
         tab.remoteBridge?.close()
@@ -742,7 +744,7 @@ struct GatewayBelfryRequestEndToEndTests {
             await world.shutdown()
             return
         }
-        #expect(await runs.next()?.reports.last?.hasSuffix("it was opened only to watch") == true)
+        #expect(await runs.next()?.reports.contains { $0.hasSuffix("it was opened only to watch") } == true)
         let new = try #require(remoteTabs(session).last { $0.id != tab.id })
         new.remoteBridge?.start()
         new.remoteBridge?.handleResize(RemoteTerminalBridgeTests.grid)

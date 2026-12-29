@@ -16,8 +16,8 @@ struct TerminalShowCommandTests {
     private static let prefix = "batty: remote terminal on cameron: "
     private static let answered = "\(prefix)answered by Batty on MacBook"
 
-    private static func shown(_ id: String = "t-7", role: String = "controller", changed: Bool = true) throws -> ChannelJSON {
-        try ChannelJSON(encoding: ChannelTerminalsShown(terminals: [.init(terminalID: id, tabID: tab, paneID: pane, role: role, isNew: changed)]))
+    private static func shown(_ id: String = "t-7", role: String = "controller", changed: Bool = true, focused: Bool? = true, message: String? = nil) throws -> ChannelJSON {
+        try ChannelJSON(encoding: ChannelTerminalsShown(terminals: [.init(terminalID: id, tabID: tab, paneID: pane, role: role, isNew: changed, focused: focused, message: message)]))
     }
 
     private func show(_ arguments: [String], _ transport: ScriptedChannelTransport?) throws -> ChannelDispatch {
@@ -38,7 +38,7 @@ struct TerminalShowCommandTests {
             let transport = ScriptedChannelTransport(result: try Self.shown(expected.terminalIDs[0]))
             _ = try show(arguments, transport)
             #expect(transport.actions == [.terminalShow(expected)], "\(arguments)")
-            #expect(transport.sent.first?.limit == RemoteChannelClient.askLimit)
+            #expect(transport.sent.first?.limit == .seconds(4) && transport.sent.first?.total == .milliseconds(3_500))
         }
     }
 
@@ -90,7 +90,7 @@ struct TerminalShowCommandTests {
         #expect(fields["changed"] == .bool(true) && fields["answeredBy"] != nil)
         #expect(fields["terminals"] == .array([.object([
             "terminalID": .string("t-7"), "state": .string("opened"), "role": .string("controller"),
-            "tabID": .string(Self.tab.uuidString), "paneID": .string(Self.pane.uuidString),
+            "tabID": .string(Self.tab.uuidString), "paneID": .string(Self.pane.uuidString), "focused": .bool(true),
         ])]))
     }
 
@@ -121,8 +121,8 @@ struct TerminalShowCommandTests {
             (.declined, nil, 4, "Declined in Batty on the Mac showing this terminal."),
             (.off, nil, 4, ChannelAnswer.offProblem),
             (.busy, nil, 4, "Batty on MacBook is still busy with other requests from this terminal. This one wasn't done."),
-            (.failed, "that terminal has ended", 4, "Batty on MacBook couldn't do it: that terminal has ended."),
-            (.waiting, nil, 12, "Waiting for the user in Batty on MacBook. It isn't done yet."),
+            (.failed, "that terminal has ended", 4, "Batty on MacBook couldn't do it: that terminal has ended. Start a new one with `belfry create --as-parent`."),
+            (.waiting, nil, 12, "Waiting for the user in Batty on MacBook. It isn't done yet. \(ChannelAnswer.whereItAsks) \(ChannelAnswer.openedByHand)"),
             (.unsupported, nil, 1, "Batty on MacBook doesn't support `terminal show` from a remote terminal."),
         ]
         for (status, message, code, text) in cases {
@@ -167,7 +167,7 @@ struct TerminalShowCommandTests {
         let run = try show(["t-7"], ScriptedChannelTransport(status: .failed, message: ChannelTerminalShow.notListedMessage))
         #expect(run.exitCode == 4)
         #expect(run.reports == ["batty: Batty on MacBook couldn't do it: there is no such terminal, or this Mac may not see it. \(hint)"])
-        let other = try show(["t-7"], ScriptedChannelTransport(status: .failed, message: "couldn't ask the server about it"))
+        let other = try show(["t-7"], ScriptedChannelTransport(status: .failed, message: "cameron refused to say which terminals it has"))
         #expect(!other.reports.joined().contains("--as-parent"))
     }
 
@@ -232,7 +232,7 @@ struct TerminalShowCommandTests {
     }
 
     private static func terminal(_ id: String, role: String = "controller", isNew: Bool = true) -> ChannelTerminalsShown.Terminal {
-        .init(terminalID: id, tabID: tab, paneID: pane, role: role, isNew: isNew)
+        .init(terminalID: id, tabID: tab, paneID: pane, role: role, isNew: isNew, focused: true)
     }
 
     @Test func severalIDsAreOneRequest() throws {
@@ -311,6 +311,86 @@ struct TerminalShowCommandTests {
         #expect(run.reports == ["batty: Batty on MacBook couldn't do it: t-1: that terminal has ended; t-2: \(ChannelTerminalShow.notListedMessage). \(RemoteChannelTerminal.notListedHint)"])
     }
 
+    // MARK: - In front, in time
+
+    @Test func whatIsNotInFrontIsSaidAndWhy() throws {
+        let old = "may be behind what the user looks at, because a Batty before 1.6.11 doesn't bring it forward: tell them that its Tab is in this terminal's Session"
+        for (focused, message, note) in [
+            (false, "a dialog is open in Batty", "isn't in front: a dialog is open in Batty"), (false, nil, "isn't in front: Batty didn't say why"), (nil, nil, old),
+        ] as [(Bool?, String?, String)] {
+            for options in [[], ["--json"]] {
+                let run = try show(["t-7"] + options, ScriptedChannelTransport(result: try Self.shown(focused: focused, message: message)))
+                #expect(run.exitCode == 0 && run.reports.last == "\(Self.prefix)it \(note)")
+            }
+        }
+        // The first that is shown, by its id.
+        let second = ChannelTerminalsShown.Terminal(terminalID: "t-1", tabID: Self.tab, paneID: Self.pane, role: "controller", isNew: true, focused: false, message: "its window is minimized")
+        #expect(try show(["t-3", "t-1", "t-2"], try Self.answer([Self.ended, second, Self.terminal("t-2")])).reports.last == "\(Self.prefix)t-1 isn't in front: its window is minimized")
+    }
+
+    /// Runs it with a Belfry on this server that knows the Batty showing the terminal, and all terminals.
+    private func show(_ arguments: [String], _ transport: ScriptedChannelTransport, belfry: FakeBelfryClient) throws -> (output: [String], reports: [String], exitCode: Int32) {
+        var (output, reports, exitCode): ([String], [String], Int32) = ([], [], 0)
+        do {
+            let command = try #require(try BattyCLI.parseAsRoot(["terminal", "show"] + arguments) as? TerminalShowCommand)
+            try RemoteChannelClient.run(
+                command, without: nil, context: RemoteChannelClientTests.context, transport: transport, wait: ChannelDispatch.quiet, belfry: belfry,
+                output: { output.append($0) }, report: { reports.append($0) })
+        } catch let code as ExitCode {
+            exitCode = code.rawValue
+        }
+        return (output, reports, exitCode)
+    }
+
+    private func belfry(app: String? = "Batty/1.6.11", _ terminals: [BelfryTerminal] = []) -> FakeBelfryClient {
+        let belfry = FakeBelfryClient()
+        belfry.set {
+            $0.controller = .success(BelfryController(controlled: true, accepts: ["batty/1"], app: app))
+            $0.terminals = [.success(terminals)]
+        }
+        return belfry
+    }
+
+    /// Hanging up withdraws the request, so a Batty that asks the user isn't cut off.
+    @Test func onlyABattyThatAsksIsGivenLonger() throws {
+        for (app, limit) in [("Batty/1.6.10", RemoteChannelClient.askLimit), ("Batty/1.6.11", .seconds(4)), ("Batty/1.10.0", .seconds(4)), (nil, .seconds(4))] as [(String?, Duration)] {
+            let transport = ScriptedChannelTransport(result: try Self.shown())
+            let run = try show(["t-7"], transport, belfry: belfry(app: app))
+            #expect(transport.sent.map(\.limit) == [limit], "\(app ?? "nil")")
+            #expect((run.reports.first == "batty: Batty 1.6.10 on the user's Mac asks them first. \(ChannelAnswer.whereItAsks) \(ChannelAnswer.openedByHand) This waits up to 100 seconds.")
+                == (limit == RemoteChannelClient.askLimit))
+        }
+    }
+
+    @Test func eachFailureHasItsWords() throws {
+        let gone = "Batty on MacBook couldn't do it:"
+        for (terminals, text) in [
+            ([], "\(gone) there is no terminal with that id on this server."),
+            ([BelfryTerminal(id: "t-7")], "\(gone) it runs on this server, but the Mac showing this terminal may not see it. \(RemoteChannelTerminal.notListedHint)"),
+            ([BelfryTerminal(id: "t-7", state: .exited(0))], "\(gone) that terminal has ended. \(RemoteChannelTerminal.endedHint)"),
+        ] as [([BelfryTerminal], String)] {
+            let run = try show(["t-7"], ScriptedChannelTransport(status: .failed, message: ChannelTerminalShow.notListedMessage), belfry: belfry(terminals))
+            #expect(run.reports == ["batty: \(text)"] && run.exitCode == 4)
+        }
+        let two = try show(["t-1", "t-2"], ScriptedChannelTransport(
+            status: .failed, message: "t-1: \(ChannelTerminalShow.notListedMessage); t-2: \(ChannelTerminalShow.notListedMessage)"), belfry: belfry([BelfryTerminal(id: "t-2")]))
+        #expect(two.reports == ["batty: \(gone) t-1: \(RemoteChannelTerminal.unknownID); t-2: \(RemoteChannelTerminal.unseen). \(RemoteChannelTerminal.notListedHint)"])
+        let some = try show(["t-1", "t-7"], try Self.answer([Self.terminal("t-1"), .init(terminalID: "t-7", notShown: .notListed, message: ChannelTerminalShow.notListedMessage)]), belfry: belfry())
+        #expect(some.exitCode == 14 && some.reports.last == "\(Self.prefix)t-7 isn't shown: \(RemoteChannelTerminal.unknownID)")
+        // Its Mac doesn't answer, and nobody shows the terminal.
+        for (outcome, hint) in [(.noAnswer, RemoteChannelTerminal.lateHint), (.pending, RemoteChannelTerminal.lateHint), (.unknown, RemoteChannelTerminal.lateHint), (.noClient, RemoteChannelTerminal.noClientHint)] as [(RemoteChannelOutcome, String)] {
+            #expect(try show(["t-7"], ScriptedChannelTransport(outcome), belfry: belfry()).reports.last?.hasSuffix(hint) == true, "\(outcome)")
+        }
+    }
+
+    /// Without this server's list, Batty's own words stay.
+    @Test func aBelfryThatDoesNotAnswerChangesNothing() throws {
+        let belfry = belfry()
+        belfry.set { $0.controller = .failure(.unreachable); $0.terminals = [.failure(.unreachable)] }
+        let run = try show(["t-7"], ScriptedChannelTransport(status: .failed, message: ChannelTerminalShow.notListedMessage), belfry: belfry)
+        #expect(run.reports == ["batty: Batty on MacBook couldn't do it: \(ChannelTerminalShow.notListedMessage). \(RemoteChannelTerminal.notListedHint)"])
+    }
+
     @Test func aReleasedBattyIsToldToUpdate() throws {
         let run = try show(["t-1", "t-2"], ScriptedChannelTransport(.clientLacksChannel(app: "Batty/1.6.8")))
         #expect(run.exitCode == 1)
@@ -324,7 +404,7 @@ struct TerminalShowCommandTests {
             AgentContextNote.remoteTerminalLines(
                 context: RemoteChannelClientTests.context, cliName: "batty", hasChannel: channel, own: .prod).joined(separator: "\n")
         }
-        #expect(text(channel: true).contains("`batty terminal show <id>` shows up to 8 terminals you started here, beside this one; `belfry attach` can't."))
+        #expect(text(channel: true).contains("`batty terminal show <id>` brings a terminal the user asks for to the front (up to 8); `belfry attach` can't."))
         #expect(!text(channel: false).contains("terminal show"))
     }
 }

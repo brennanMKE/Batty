@@ -321,7 +321,7 @@ extension AgentContextNoteTests {
     @Test func remoteLinesTellTheAgentNeverToAnswerForTheUser() {
         let note = AgentContextNote.remoteTerminalLines(context: NoteBelfryFixture.context, cliName: "batty", hasChannel: true, own: .prod).joined(separator: "\n")
         #expect(note.contains("Tell the user which Pane and what to answer; never type or pipe it."))
-        #expect(note.contains("`batty terminal show <id>` shows up to 8 terminals you started here, beside this one; `belfry attach` can't."))
+        #expect(note.contains("`batty terminal show <id>` brings a terminal the user asks for to the front (up to 8); `belfry attach` can't."))
         #expect(AgentContextNote.remoteTerminalGuidance.contains("tell the user which Pane and what to answer, never answer for them"))
     }
 

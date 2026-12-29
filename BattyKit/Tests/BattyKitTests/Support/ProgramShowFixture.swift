@@ -129,12 +129,12 @@ final class ProgramShowFixture {
 
     /// Up to the lookup.
     @discardableResult
-    func send(_ args: [String: ChannelJSON] = [:], policy: RemoteProgramRequestPolicy = .allow) throws -> UUID {
-        try send(Self.request(args), policy: policy)
+    func send(_ args: [String: ChannelJSON] = [:], isBrief: Bool = false, policy: RemoteProgramRequestPolicy = .allow) throws -> UUID {
+        try send(Self.request(args), isBrief: isBrief, policy: policy)
     }
 
     @discardableResult
-    func send(_ request: ValidatedChannelRequest, policy: RemoteProgramRequestPolicy = .allow) throws -> UUID {
+    func send(_ request: ValidatedChannelRequest, isBrief: Bool = false, policy: RemoteProgramRequestPolicy = .allow) throws -> UUID {
         var confirmed: ProgramAnswerConfirmer?
         if let delivers {
             confirmed = { [weak self] data, sent in
@@ -142,7 +142,7 @@ final class ProgramShowFixture {
                 sent(delivers)
             }
         }
-        store.receiveProgramRequest(.success(request), from: tab.id, policy: policy, mac: "Test MacBook", confirmed: confirmed) { [weak self] data in
+        store.receiveProgramRequest(.success(request), from: tab.id, isBrief: isBrief, policy: policy, mac: "Test MacBook", confirmed: confirmed) { [weak self] data in
             self?.note(data)
         }
         return request.id

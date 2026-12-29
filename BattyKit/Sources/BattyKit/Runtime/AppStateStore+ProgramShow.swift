@@ -11,10 +11,19 @@ nonisolated private let logger = Logger(subsystem: Logging.subsystem, category: 
 /// `terminal.show`, `tab.new` and `session.new`: a program in a remote terminal shows other terminals of the same
 /// server, without a question, as a local `pane split` opens at once. The program names only ids;
 /// who controls each terminal comes from the server. It never takes control from anybody: a
-/// terminal that somebody controls opens to watch, and so does one that needs a sign-in.
+/// terminal that somebody controls opens to watch, and so does one that needs a sign-in. `terminal.show`
+/// brings the first one to the front.
 /// `pane.close` closes again what `pane split`, `tab new` or `new` opened for it.
 extension AppStateStore {
-    private static let noAnswerText = "couldn't ask the server about it"
+    /// For `terminal.show`, both lookups together: `batty` gives up a second later, and the user expects
+    /// the terminal in about three.
+    static let programShowLimit = Duration.milliseconds(2_500)
+
+    private static func text(of answer: RemoteTerminalLookup.Answer, server: RemoteServerRef) -> String {
+        answer == .refused ? "\(server.name) refused to say which terminals it has"
+            : "it couldn't reach \(server.name) in time, so nothing was opened; try again"
+    }
+
     /// The user closed or moved it during the lookup.
     private static let noPaneText = "that Pane is no longer there"
     /// A Session is only for a terminal that nobody else has, so that none is pulled into one.
@@ -31,18 +40,24 @@ extension AppStateStore {
     /// Opens what the request names, or says why not. The server is asked again right before it opens
     /// anything but the requesting terminal's own new one, so that what somebody took meanwhile
     /// opens to watch. `place` is for that own one; without it the request's placement holds.
+    /// `comesForward`: the first one that is shown comes to the front, except where `place` was used, which is
+    /// how `pane split` asks. `limit` holds for the whole request; without it each lookup has its own.
     /// Event-origin only.
     func showForProgram(
         _ show: ChannelTerminalShow, opening place: ProgramTerminalPlace?, requestID: UUID, at location: WindowRuntime.BellLocation,
-        answer: @escaping @MainActor (RemoteRequestReply) -> Void
+        comesForward: Bool = false, limit: Duration? = nil, answer: @escaping @MainActor (RemoteRequestReply) -> Void
     ) {
         guard let remote = location.tab.remote else { return }
         let offers = remote.requestOffers
         let (tabID, server) = (location.tab.id, remote.server)
         let known = show.terminalIDs.compactMap { knownEntry($0, at: location) }
         if place == .session, !known.isEmpty { return answer(.outcome(.failed(Self.notNewText))) }
-        if known.count == show.terminalIDs.count { return answer(.outcome(ProgramShowPlan.outcome(known))) }
+        if known.count == show.terminalIDs.count {
+            return answer(.outcome(ProgramShowPlan.outcome(comesForward ? broughtForward(known, pin: server.pin, clock: offers.clock) : known)))
+        }
 
+        let deadline = limit.map { offers.clock.uptime + $0 }
+        let left = { [clock = offers.clock] in deadline.map { max(.zero, $0 - clock.uptime) } ?? RemoteTerminalLookup.limit }
         /// Finds the Tab again: it may be in another Session by now. Nil when the request ended, or nothing may be answered.
         let stillAsking: @MainActor (AppStateStore, RemoteRequestOffers) -> WindowRuntime.BellLocation? = { store, offers in
             guard offers.isLookingUp(requestID) else { return nil }
@@ -57,13 +72,17 @@ extension AppStateStore {
             if offers.endSplit(requestID) { answer(.outcome(outcome)) }
         }
         let isStarted = offers.beginSplit(requestID, answer: answer) {
-            lookUp(show.terminalIDs, on: server, for: offers) { [weak self, weak offers] found in
+            lookUp(show.terminalIDs, on: server, for: offers, limit: left()) { [weak self, weak offers] found in
                 guard let self, let offers, let location = stillAsking(self, offers) else { return }
-                guard case .found(let listing) = found else { return finish(offers, .failed(Self.noAnswerText)) }
+                guard case .found(let listing) = found else { return finish(offers, .failed(Self.text(of: found, server: server))) }
                 let plan = showPlan(show, listing, on: server, at: location)
-                guard plan.openCount > 0 else { return finish(offers, ProgramShowPlan.outcome(plan.entries)) }
+                guard plan.openCount > 0 else {
+                    return finish(offers, ProgramShowPlan.outcome(comesForward ? broughtForward(plan.entries, pin: server.pin, clock: offers.clock) : plan.entries))
+                }
+                var comesForward = comesForward
                 if let place, plan.entries.count == 1, case .open(let terminal, let access) = plan.entries[0].item,
                    isOwnNewTerminal(terminal, asking: location.tab) {
+                    comesForward = false
                     if case .watch(let reason) = access, let why = reason.neverStartsText { return finish(offers, .failed(why)) }
                     // The creator is this Mac, which may control it.
                     if access == .type || access == .watch(.signIn) || place == .session {
@@ -73,10 +92,10 @@ extension AppStateStore {
                 }
                 if place == .session { return finish(offers, .failed(Self.notNewText)) }
                 offers.lookUpAgain(requestID) {
-                    self.lookUp(plan.openIDs, on: server, for: offers) { [weak self, weak offers] now in
+                    self.lookUp(plan.openIDs, on: server, for: offers, limit: left()) { [weak self, weak offers] now in
                         guard let self, let offers, let location = stillAsking(self, offers) else { return }
-                        guard case .found(let listing) = now else { return finish(offers, .failed(Self.noAnswerText)) }
-                        finish(offers, openForProgram(show, plan, now: listing, beside: location, clock: offers.clock))
+                        guard case .found(let listing) = now else { return finish(offers, .failed(Self.text(of: now, server: server))) }
+                        finish(offers, openForProgram(show, plan, now: listing, beside: location, comesForward: comesForward, clock: offers.clock))
                     }
                 }
             }
@@ -179,7 +198,7 @@ extension AppStateStore {
     /// None gets more than either look at the server allowed.
     private func openForProgram(
         _ show: ChannelTerminalShow, _ plan: ProgramShowPlan, now listing: RemoteTerminalLookup.Listing, beside location: WindowRuntime.BellLocation,
-        clock: any SchedulingClock
+        comesForward: Bool, clock: any SchedulingClock
     ) -> RemoteRequestOutcome {
         guard let server = location.tab.remote?.server else { return .failed(nil) }
         var entries = plan.entries.map { entry in
@@ -194,10 +213,14 @@ extension AppStateStore {
             spec.isAgreedToControl = access.leavesTakeControl
             spec.knownDescription = found.terminal.description
             spec.knownFolder = found.terminal.workingDirectory
+            spec.holdsAfterExit = found.terminal.labels[ChannelPane.label] == ChannelPane.Kind.command.rawValue
             spec.openedFor = Self.opener(of: found.terminal, asking: location.tab)
             specs.append((index, spec))
         }
-        guard !specs.isEmpty else { return ProgramShowPlan.outcome(entries) }
+        func outcome() -> RemoteRequestOutcome {
+            ProgramShowPlan.outcome(comesForward ? broughtForward(entries, pin: server.pin, clock: clock) : entries)
+        }
+        guard !specs.isEmpty else { return outcome() }
         if let seconds = programSplitWait(for: specs.count, pin: server.pin, clock: clock) { return Self.tooManySplits(seconds) }
         guard let place = programPlace(show.pane, forTab: show.placement == .tab, at: location) else { return .failed(Self.noPaneText) }
         guard let opened = showRemoteTerminals(specs.map(\.spec), beside: place.tab.id, placement: show.placement, paneCount: plan.paneCount)
@@ -209,7 +232,20 @@ extension AppStateStore {
             entries[index] = .init(terminalID: entries[index].terminalID, item: .shown(
                 .init(tabID: new.tab.id, paneID: new.pane.id, role: access.role, isNew: true)))
         }
-        return ProgramShowPlan.outcome(entries)
+        return outcome()
+    }
+
+    /// The entries with the first shown one in front, or with why it isn't.
+    private func broughtForward(_ entries: [ProgramShowPlan.Entry], pin: String, clock: any SchedulingClock) -> [ProgramShowPlan.Entry] {
+        var entries = entries
+        for (index, entry) in entries.enumerated() {
+            guard case .shown(var shown) = entry.item else { continue }
+            shown.whyNotFocused = bringForwardForProgram(tabID: shown.tabID, pin: pin, clock: clock)
+            shown.isFocused = shown.whyNotFocused == nil
+            entries[index] = .init(terminalID: entry.terminalID, item: .shown(shown))
+            break
+        }
+        return entries
     }
 
     /// Closes the Tab that shows the terminal, if the requesting Tab's terminal opened it, as a local
@@ -232,11 +268,11 @@ extension AppStateStore {
     }
 
     private func lookUp(
-        _ terminalIDs: [String], on server: RemoteServerRef, for offers: RemoteRequestOffers,
+        _ terminalIDs: [String], on server: RemoteServerRef, for offers: RemoteRequestOffers, limit: Duration,
         finish: @escaping @MainActor (RemoteTerminalLookup.Answer) -> Void
     ) -> RemoteTerminalLookup {
         let lookup = RemoteTerminalLookup(terminalIDs: terminalIDs, server: server, calls: remoteCalls, clientName: belfryClientName,
-                                          clock: offers.clock) { [weak self] answer in
+                                          clock: offers.clock, limit: limit) { [weak self] answer in
             // The account it names decides whether typing needs a sign-in.
             if case .found(let listing) = answer { self?.remoteServerDirectory.noteAccess(pin: server.pin, access: listing.access) }
             finish(answer)

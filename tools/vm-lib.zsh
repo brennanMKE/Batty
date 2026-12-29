@@ -130,27 +130,33 @@ vm_sweep_stale_clones() {
 # projects cycling VMs concurrently) that a slot can take a while to open
 # up, so wait for one rather than failing on the first refusal.
 # WAIT_FOR_SLOT_SECS=0 restores the old immediate-fail behavior.
+# One VM of another project leaves a slot, which `tart-lease` then grants or not.
+# A second VM of Batty never starts beside a first.
+vm_blocking_guests() {
+  tart list | awk '$NF == "running" { n++; names = names (n > 1 ? " " : "") $2; if ($2 ~ /^batty-/) own = 1 }
+    END { if (n >= 2 || own) print names }'
+}
 vm_wait_for_free_slot() {
   WAIT_FOR_SLOT_SECS="${WAIT_FOR_SLOT_SECS:-1200}"
   WAIT_POLL_SECS="${WAIT_POLL_SECS:-30}"
   (( WAIT_POLL_SECS >= 1 )) || WAIT_POLL_SECS=1
   local running wait_start wait_deadline
-  running=$(tart list | awk '$NF == "running" { print $2 }')
+  running=$(vm_blocking_guests)
   if [[ -n "$running" ]]; then
     if (( WAIT_FOR_SLOT_SECS == 0 )); then
-      VM_LIB_ERROR="Another VM is running ($running). Wait for it to finish."
+      VM_LIB_ERROR="No slot for another VM (running: $running). Wait for one to finish."
       return 1
     fi
-    log "Another VM is running ($running). Waiting up to ${WAIT_FOR_SLOT_SECS}s for a free slot (polling every ${WAIT_POLL_SECS}s; override with WAIT_FOR_SLOT_SECS/WAIT_POLL_SECS, or WAIT_FOR_SLOT_SECS=0 to fail immediately instead)."
+    log "No slot for another VM (running: $running). Waiting up to ${WAIT_FOR_SLOT_SECS}s for a free slot (polling every ${WAIT_POLL_SECS}s; override with WAIT_FOR_SLOT_SECS/WAIT_POLL_SECS, or WAIT_FOR_SLOT_SECS=0 to fail immediately instead)."
     wait_start=$SECONDS
     wait_deadline=$(( SECONDS + WAIT_FOR_SLOT_SECS ))
     while [[ -n "$running" ]]; do
       if (( SECONDS >= wait_deadline )); then
-        VM_LIB_ERROR="Timed out after ${WAIT_FOR_SLOT_SECS}s waiting for another VM to finish ($running still running)."
+        VM_LIB_ERROR="Timed out after ${WAIT_FOR_SLOT_SECS}s waiting for a VM to finish (running: $running)."
         return 1
       fi
       sleep "$WAIT_POLL_SECS"
-      running=$(tart list | awk '$NF == "running" { print $2 }')
+      running=$(vm_blocking_guests)
     done
     log "Slot free after $(( SECONDS - wait_start )) s of waiting"
   fi

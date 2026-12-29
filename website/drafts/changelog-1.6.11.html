@@ -103,10 +103,16 @@
                 Settings &gt; Remote Terminals, Ask First is now called Allow. Choose Never to decline everything. Only the
                 Mac you look at needs the update. (#1339)</li>
                 <li><strong><code>batty terminal show</code> opens at once.</strong> A program in a remote terminal shows
-                other terminals of that server beside its own without a question, a bell or a change of focus. It takes
+                other terminals of that server beside its own without a question or a bell, and the first one comes to the
+                front of the Batty window with the keys, whichever Session was there. So you can ask an agent to bring a
+                terminal forward. It answers within a few seconds, and says so when the terminal can&rsquo;t come to the
+                front, for example while you type in a text field. Batty stays behind other apps. What you type before the
+                terminal has connected and its earlier output has arrived is lost: that takes less than a second as a rule,
+                but several seconds for a long output on a slow connection. It takes
                 control from nobody: a terminal that another Mac, a program, an agent or another Tab controls opens to
-                watch, and so does one that needs a sign-in. So nothing that a program asks for needs a click any more. Only
-                the Mac you look at needs the update; Batty 1.6.10 there still asks. (#1339)</li>
+                watch, and so does one that needs a sign-in. So nothing that a program asks for needs a click any more. Batty
+                1.6.10 on the Mac you look at still asks, and <code>batty</code> now says where the question is. (#1339,
+                #1355)</li>
                 <li><strong><code>batty status</code> and <code>batty ping</code> in a remote terminal are about the Batty you
                 look at.</strong> They name your Mac and its version and exit with 0 when it takes requests from the
                 terminal, or say why not. Until now they failed when no Batty ran on the server. <code>--on host</code> asks

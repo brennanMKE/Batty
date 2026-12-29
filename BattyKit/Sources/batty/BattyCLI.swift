@@ -81,7 +81,7 @@ struct BattyCLI: ParsableCommand {
         case let .send(sendable, context, without):
             guard let channel else { throw ExitCode.failure }
             try RemoteChannelClient.run(
-                sendable, without: without, context: context, transport: channel, wait: wait, callerFolder: callerFolder(),
+                sendable, without: without, context: context, transport: channel, wait: wait, belfry: panes?.client, callerFolder: callerFolder(),
                 otherRoute: { failure in
                     guard let notify = sendable as? NotifyCommand else { return false }
                     try notify.sendThroughTerminal(terminal(context, environment), after: failure, printOutput: output, printError: report)

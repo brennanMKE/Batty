@@ -139,7 +139,7 @@ nonisolated class RemoteRequestUITestCase: ProjectsUITestCase {
 
     // MARK: - Where things are
 
-    /// The Session, Pane and Tab in front, which nothing a program asks for may change.
+    /// The Session, Pane and Tab in front.
     struct Front: Equatable {
         let session: UUID?
         let pane: UUID?

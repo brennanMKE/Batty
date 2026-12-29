@@ -967,8 +967,8 @@ batty pane close --pane "$pane_id"
 ```
 
 In a remote terminal `batty list` has only that terminal's Session; the user's other
-Sessions aren't available from there by any route. To show the user another agent's
-terminal on the same server, use `batty terminal show <id> --split right`: `belfry
+Sessions aren't available from there by any route. To bring another agent's
+terminal on the same server to the front, use `batty terminal show <id> --split right`: `belfry
 attach` only starts a terminal on another machine, with `--new`; without it `pane split`
 and `tab new` refuse it as their `--command`.
 

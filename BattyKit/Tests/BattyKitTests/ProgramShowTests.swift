@@ -8,13 +8,14 @@ import GatewayProtocol
 import Testing
 
 /// `terminal.show`, from the store to the new Tab: at once, without a question, and without taking
-/// control from anybody.
+/// control from anybody. `ProgramShowFrontTests` has what comes to the front.
 @MainActor
 struct ProgramShowTests {
     typealias Fixture = ProgramShowFixture
     private let f = Fixture()
 
     private static let notListed = "there is no such terminal, or this Mac may not see it"
+    private static let noAnswer = "it couldn't reach cameron in time, so nothing was opened; try again"
 
     /// The role that the new Tab asks the server for.
     private func role(_ index: Int = 0) -> TerminalRole? {
@@ -49,23 +50,17 @@ struct ProgramShowTests {
         #expect(f.store.bellDecisionHistory.records.isEmpty)
     }
 
-    @Test(arguments: [false, true])
-    func itOpensBesideTheAskingTabWithoutFocus(isInFront: Bool) async throws {
-        let window = f.store.windows[0]
-        window.selectedSessionID = isInFront ? f.session.id : f.front.id
-        f.pane.activeTabID = isInFront ? f.tab.id : f.before.id
-        let (selected, active, focused) = (window.selectedSessionID, f.pane.activeTabID, f.session.tree.focusedPaneID)
+    @Test func itOpensBesideTheAskingTab() async throws {
+        f.pane.activeTabID = f.before.id
         try await f.ask()
         #expect(f.statuses == [.ok])
         let new = try #require(f.opened.first)
         #expect(f.pane.tabs.map(\.id) == [f.before.id, f.tab.id, new.id, f.after.id])
-        #expect(window.selectedSessionID == selected)
-        #expect(f.pane.activeTabID == active)
-        #expect(f.session.tree.focusedPaneID == focused)
         #expect(f.session.tree.allPanes.count == 1)
 
         let shown = try f.shown()
-        #expect(shown == ChannelTerminalsShown.Terminal(terminalID: "theirs", tabID: new.id, paneID: f.pane.id, role: "controller", isNew: true))
+        #expect(shown == ChannelTerminalsShown.Terminal(
+            terminalID: "theirs", tabID: new.id, paneID: f.pane.id, role: "controller", isNew: true, focused: false, message: "its window isn't open"))
         #expect(new.remote?.server == Fixture.server)
         #expect(new.remote?.terminalID == "theirs")
         #expect(new.remote?.terminalDescription == "Claude: website")
@@ -76,9 +71,7 @@ struct ProgramShowTests {
     }
 
     @Test(arguments: [("right", SplitDirection.horizontal), ("down", .vertical)])
-    func aSplitOpensWithoutFocus(placement: String, direction: SplitDirection) async throws {
-        f.store.windows[0].selectedSessionID = f.session.id
-        let (focused, active) = (f.session.tree.focusedPaneID, f.pane.activeTabID)
+    func aSplitOpensBeside(placement: String, direction: SplitDirection) async throws {
         try await f.ask(["placement": .string(placement)])
         let panes = f.session.tree.allPanes
         try #require(panes.count == 2)
@@ -86,8 +79,6 @@ struct ProgramShowTests {
         #expect(panes[1].tabs.map(\.id) == f.opened.map(\.id))
         guard case .split(_, let shownDirection, _, _, _) = f.session.tree.root else { Issue.record("no split"); return }
         #expect(shownDirection == direction)
-        #expect(f.session.tree.focusedPaneID == focused)
-        #expect(panes[0].activeTabID == active)
         #expect(try f.shown().paneID == panes[1].id)
         #expect(f.opened.first?.remoteBridge?.persistedRecord?.agreed == true)
     }
@@ -96,7 +87,6 @@ struct ProgramShowTests {
         try await f.ask()
         #expect(f.opened.count == 1)
         #expect(f.front.tree.allPanes.flatMap(\.tabs).count == 1)
-        #expect(f.store.windows[0].selectedSessionID == f.front.id)
     }
 
     /// Moved while the server is asked for the first time, and for the second.
@@ -194,22 +184,20 @@ struct ProgramShowTests {
         let gate = f.calls.gate("terminals")
         try f.send()
         #expect(await f.clock.waitForSleepers(1))
-        #expect(await f.clock.advance(by: .seconds(7)) == 0)
-        #expect(f.answers.isEmpty)
         let timer = f.offers.latestLookup?.timer
-        #expect(await f.clock.advance(by: .seconds(1)) == 1)
+        #expect(await f.clock.advance(by: AppStateStore.programShowLimit) == 1)
         await timer?.value
-        expectRefused("couldn't ask the server about it")
+        expectRefused(Self.noAnswer)
         gate.put(.success(.terminals([Fixture.terminal()])))
         await f.lookedUp()
-        expectRefused("couldn't ask the server about it")
+        expectRefused(Self.noAnswer)
     }
 
     @Test(arguments: ["terminals", "device"])
     func aServerThatRefusesIsAFailure(kind: String) async throws {
         f.calls.answer(kind, with: .failure(.belfry(.http(status: 500, message: "no"))))
         try await f.ask()
-        expectRefused("couldn't ask the server about it")
+        expectRefused("cameron refused to say which terminals it has")
     }
 
     @Test func aServerThatStopsAnsweringOpensNothing() async throws {
@@ -218,7 +206,7 @@ struct ProgramShowTests {
         gate.put(.success(.terminals([Fixture.terminal()])))
         gate.put(.failure(.belfry(.http(status: 500, message: "no"))))
         await f.lookedUp()
-        expectRefused("couldn't ask the server about it")
+        expectRefused("cameron refused to say which terminals it has")
     }
 
     // MARK: - Shown already
@@ -231,7 +219,7 @@ struct ProgramShowTests {
         let (lookups, bells) = (f.lookups, f.store.bellFeed.entries.count)
         try f.send()
         #expect(f.statuses == [.ok, .ok])
-        #expect(try f.shown(1) == ChannelTerminalsShown.Terminal(terminalID: "theirs", tabID: new.id, paneID: f.pane.id, role: role.rawValue, isNew: false))
+        #expect(try f.shown(1) == ChannelTerminalsShown.Terminal(terminalID: "theirs", tabID: new.id, paneID: f.pane.id, role: role.rawValue, isNew: false, focused: false, message: "its window isn't open"))
         #expect(f.lookups == lookups)
         #expect(f.store.bellFeed.entries.count == bells)
         #expect(f.opened.count == 1)
@@ -239,7 +227,7 @@ struct ProgramShowTests {
 
     @Test func theAskingTerminalItselfIsShownAlready() throws {
         try f.send(["ids": .array([.string("asking")])])
-        #expect(try f.shown() == ChannelTerminalsShown.Terminal(terminalID: "asking", tabID: f.tab.id, paneID: f.pane.id, role: "controller", isNew: false))
+        #expect(try f.shown() == ChannelTerminalsShown.Terminal(terminalID: "asking", tabID: f.tab.id, paneID: f.pane.id, role: "controller", isNew: false, focused: false, message: "its window isn't open"))
         #expect(f.lookups == 0)
     }
 

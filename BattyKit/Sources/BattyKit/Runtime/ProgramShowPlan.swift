@@ -57,7 +57,7 @@ enum ShowRefusal: Equatable {
     var programText: String {
         switch self {
         case .notListed: ChannelTerminalShow.notListedMessage
-        case .ended: "that terminal has ended"
+        case .ended: ChannelTerminalShow.endedMessage
         case .unknownKind: "that terminal is of a kind or in a state that this version of Batty doesn't know"
         case .changed: "that terminal isn't the same one any more"
         case .left: "its Tab isn't in this terminal's Session any more"
@@ -85,7 +85,10 @@ struct ProgramShowPlan {
         var isNew = false
         /// Only for a new Session.
         var sessionID: UUID?
+        /// For a new Session, and for the one that `terminal.show` brings to the front.
         var isFocused: Bool?
+        /// For the program, when it should be in front and isn't.
+        var whyNotFocused: String?
     }
 
     enum Item {
@@ -167,7 +170,7 @@ struct ProgramShowPlan {
             case .open: nil
             case .shown(let shown):
                 .init(terminalID: entry.terminalID, tabID: shown.tabID, paneID: shown.paneID, role: shown.role.rawValue, isNew: shown.isNew,
-                      sessionID: shown.sessionID, focused: shown.isFocused)
+                      sessionID: shown.sessionID, focused: shown.isFocused, message: shown.whyNotFocused)
             case .refused(let refusal): .init(terminalID: entry.terminalID, notShown: refusal.reason, message: refusal.programText)
             }
         }))

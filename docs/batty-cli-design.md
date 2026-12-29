@@ -313,7 +313,7 @@ every paired server (an id on two servers is an error naming them).
     Project goes on, it is refused. What can't be sent within 60 seconds isn't sent any more, nor anything after `batty` was interrupted.
 - **`terminal show <id>... [--observe] [--split right|down] [--reason <text>] [--json]`** (MCP `terminal_show`, `remote` group, #1234, #1330) is the
   twin of `remote attach` for a program in a remote terminal: it opens up to eight
-  other terminals of the same server beside this one, over the channel (`terminal.show`), at once and without a question (#1339).
+  other terminals of the same server beside this one, over the channel (`terminal.show`), at once and without a question (#1339), and brings the first to the front, or says in `focused` and `message` why not (#1355).
   What somebody else controls, or needs a sign-in, opens to watch. `--reason` is shown only by a Batty before 1.6.11, which asks. `--split right` stacks ordinary
   Panes on the right; `--split down` takes one id. Its text output is the new Tab's id, or `<terminal id> <Tab id>` lines for several.
   Exit `14`: some are shown and some aren't. It has no `--server`,

@@ -12,6 +12,20 @@ nonisolated enum RemoteChannelTerminal {
     static let tooMany = "at most \(ChannelLimits.shownTerminals) terminals at a time"
     static let onlyOneDown = "`--split down` takes one terminal; use `--split right` to stack several Panes on the right"
     static let notListedHint = "Start it with `belfry create --as-parent`, so that it belongs to the Mac that opened this terminal."
+    static let endedHint = "Start a new one with `belfry create --as-parent`."
+    static let noClientHint = "Ask the user to open this terminal in Batty, or to take control of it there."
+    static let lateHint = "That Mac may be asleep or on a slow connection. Run it again: a terminal that opened already only comes to the front. Or the user opens it there from Window > Show Remote Terminals."
+    static let unknownID = "there is no terminal with that id on this server"
+    static let unseen = "it runs on this server, but the Mac showing this terminal may not see it"
+
+    /// Batty has one text for a terminal that isn't there and one that its Mac can't see. This server's own list tells which.
+    static func whyNotListed(_ id: String, in terminals: [BelfryTerminal]) -> String {
+        switch terminals.first(where: { $0.id == id })?.state {
+        case nil: unknownID
+        case .exited: ChannelTerminalShow.endedMessage
+        case .running, .unknown: unseen
+        }
+    }
 
     /// The reason as it can be sent: Batty refuses one over its limit, so it is cut here.
     static func reason(_ given: String?) -> (text: String?, isCut: Bool) {
@@ -24,6 +38,7 @@ nonisolated enum RemoteChannelTerminal {
 
 extension TerminalShowCommand: ChannelCommand {
     nonisolated var wantsJSON: Bool { json }
+    nonisolated var isBrief: Bool { true }
 
     private nonisolated var askedIDs: [String] { ChannelRequest.withoutRepeats(ids) }
 
@@ -70,7 +85,13 @@ extension TerminalShowCommand: ChannelCommand {
             }
             return wasOpen ? "\(id) was open already in this terminal's Session\(watching)" : "\(id) was opened only to watch"
         }
-        if outcomes.contains(where: { $0.terminal?.reason == ChannelTerminalsShown.Terminal.Reason.notListed.rawValue }) {
+        if let shown = outcomes.first(where: { $0.terminal?.tabID != nil }), let first = shown.terminal, first.focused != true {
+            let name = outcomes.count == 1 ? "it" : shown.id
+            notes.append(first.focused == nil
+                ? "\(name) may be behind what the user looks at, because a Batty before 1.6.11 doesn't bring it forward: tell them that its Tab is in this terminal's Session"
+                : "\(name) isn't in front: \(first.message ?? "Batty didn't say why")")
+        }
+        if outcomes.contains(where: { $0.terminal?.reason == ChannelTerminalsShown.Terminal.Reason.notListed.rawValue && $0.terminal?.message != RemoteChannelTerminal.unknownID }) {
             notes.append(RemoteChannelTerminal.notListedHint)
         }
         return notes + cut
@@ -82,6 +103,45 @@ extension TerminalShowCommand: ChannelCommand {
     }
 
     nonisolated func channelHint(_ failure: RemoteChannelClient.Failure) -> String? {
-        failure.detail?.contains(ChannelTerminalShow.notListedMessage) == true ? RemoteChannelTerminal.notListedHint : nil
+        switch failure.status {
+        case "unknown", "pending", "noAnswer": return RemoteChannelTerminal.lateHint
+        case "noClient": return RemoteChannelTerminal.noClientHint
+        default: break
+        }
+        guard let detail = failure.detail else { return nil }
+        if [ChannelTerminalShow.notListedMessage, RemoteChannelTerminal.unseen].contains(where: detail.contains) { return RemoteChannelTerminal.notListedHint }
+        return detail.contains(ChannelTerminalShow.endedMessage) ? RemoteChannelTerminal.endedHint : nil
+    }
+
+    nonisolated func channelRefined(_ failure: RemoteChannelClient.Failure, by belfry: any BelfryLocalClient) -> RemoteChannelClient.Failure {
+        let vague = ChannelTerminalShow.notListedMessage
+        guard let detail = failure.detail, detail.contains(vague), case .success(let terminals) = belfry.terminals() else { return failure }
+        var refined = detail
+        if askedIDs.count == 1 {
+            refined = refined.replacingOccurrences(of: vague, with: RemoteChannelTerminal.whyNotListed(askedIDs[0], in: terminals))
+        } else {
+            for id in askedIDs {
+                refined = refined.replacingOccurrences(of: "\(id): \(vague)", with: "\(id): \(RemoteChannelTerminal.whyNotListed(id, in: terminals))")
+            }
+        }
+        var failure = failure
+        failure.message = failure.message.replacingOccurrences(of: detail, with: refined)
+        failure.detail = refined
+        return failure
+    }
+
+    nonisolated func channelRefined(_ answer: ChannelAnswer, by belfry: any BelfryLocalClient) -> ChannelAnswer {
+        let notListed = ChannelJSON.string(ChannelTerminalsShown.Terminal.Reason.notListed.rawValue)
+        func isVague(_ entry: ChannelJSON) -> Bool { if case .object(let fields) = entry { fields["reason"] == notListed } else { false } }
+        guard case .object(var result)? = answer.result, case .array(let entries)? = result["terminals"], entries.contains(where: isVague),
+              case .success(let terminals) = belfry.terminals() else { return answer }
+        result["terminals"] = .array(entries.map { entry in
+            guard isVague(entry), case .object(var fields) = entry, case .string(let id)? = fields["terminalID"] else { return entry }
+            fields["message"] = .string(RemoteChannelTerminal.whyNotListed(id, in: terminals))
+            return .object(fields)
+        })
+        var answer = answer
+        answer.result = .object(result)
+        return answer
     }
 }

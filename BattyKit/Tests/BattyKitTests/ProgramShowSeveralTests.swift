@@ -45,7 +45,8 @@ struct ProgramShowSeveralTests {
         #expect(left.id == f.pane.id)
         #expect(f.statuses == [.ok])
         #expect(try f.results() == zip(["b", "a", "c"], panes.dropFirst()).map {
-            .init(terminalID: $0, tabID: $1.tabs[0].id, paneID: $1.id, role: "controller", isNew: true)
+            .init(terminalID: $0, tabID: $1.tabs[0].id, paneID: $1.id, role: "controller", isNew: true,
+                  focused: $0 == "b" ? false : nil, message: $0 == "b" ? "its window isn't open" : nil)
         })
         for tab in f.opened {
             #expect(tab.remoteBridge?.persistedRecord?.agreedToControl == true)
@@ -68,19 +69,6 @@ struct ProgramShowSeveralTests {
         try await ask(["a", "b", "c", "d"])
         #expect(f.session.tree.allPanes.dropFirst().map { $0.tabs.map { $0.remote?.terminalID } } == [["a"], ["b", "c", "d"]])
         #expect(try f.results().map(\.paneID) == [1, 2, 2, 2].map { f.session.tree.allPanes[$0].id })
-    }
-
-    @Test(arguments: [false, true], ["right", "tab"])
-    func nothingIsFocused(isInFront: Bool, placement: String) async throws {
-        let window = f.store.windows[0]
-        window.selectedSessionID = isInFront ? f.session.id : f.front.id
-        f.pane.activeTabID = isInFront ? f.tab.id : f.before.id
-        let (selected, active, focused) = (window.selectedSessionID, f.pane.activeTabID, f.session.tree.focusedPaneID)
-        try await ask(["a", "b"], placement: placement)
-        #expect(f.opened.count == 2)
-        #expect(window.selectedSessionID == selected)
-        #expect(f.pane.activeTabID == active)
-        #expect(f.session.tree.focusedPaneID == focused)
     }
 
     /// Each by who controls it.

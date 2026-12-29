@@ -5,7 +5,7 @@ import Foundation
 import GatewayProtocol
 
 /// Asks a server now, once, about some of its terminals and what this Mac may do there. Calls `finish`
-/// once, on the main actor, within `limit`; never after `cancel`.
+/// once, on the main actor, within its limit; never after `cancel`.
 @MainActor
 final class RemoteTerminalLookup {
     static let limit: Duration = .seconds(8)
@@ -30,8 +30,10 @@ final class RemoteTerminalLookup {
 
     enum Answer: Equatable {
         case found(Listing)
-        /// No answer in time, or a refusal.
+        /// No answer in time, or no connection.
         case noAnswer
+        /// The server was reached and didn't say.
+        case refused
     }
 
     private var finish: (@MainActor (Answer) -> Void)?
@@ -40,14 +42,17 @@ final class RemoteTerminalLookup {
     private(set) var timer: Task<Void, Never>?
 
     init(terminalIDs: [String], server: RemoteServerRef, calls: any GatewayCalling, clientName: String, clock: any SchedulingClock,
-         finish: @escaping @MainActor (Answer) -> Void) {
+         limit: Duration = limit, finish: @escaping @MainActor (Answer) -> Void) {
         self.finish = finish
         let target = server.target
         work = Task {
             async let listing = RemoteTerminalQuery.terminals(calls, target)
             async let device = RemoteTerminalQuery.device(calls, target)
             async let info = try? calls.call(.info(target))
-            guard case .success(let list) = await listing, case .success(let device) = await device else { return end(.noAnswer) }
+            let (terminals, thisMac) = (await listing, await device)
+            guard case .success(let list) = terminals, case .success(let device) = thisMac else {
+                return end(RemoteTerminalQuery.isAnswer(terminals) && RemoteTerminalQuery.isAnswer(thisMac) ? .refused : .noAnswer)
+            }
             let asked = list.filter { terminalIDs.contains($0.id) }
             let server: ServerInfo? = if case .info(let info)? = await info { info } else { nil }
             end(.found(Listing(terminals: Dictionary(asked.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first }),
@@ -55,7 +60,7 @@ final class RemoteTerminalLookup {
                              keepsControlOfOthers: server?.offers(ServerCapability.streamIfUncontrolled) == true)))
         }
         timer = Task {
-            await clock.sleep(for: Self.limit)
+            await clock.sleep(for: limit)
             guard !Task.isCancelled else { return }
             end(.noAnswer)
         }

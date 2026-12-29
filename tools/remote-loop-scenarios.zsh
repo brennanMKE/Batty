@@ -295,7 +295,9 @@ main_terminal() {
 
 # The app's own word, from its log, that the Tab has drawn its terminal. It comes
 # before `wait_screen`, which can't tell a Tab that never draws from a lost line.
-wait_drawn() { wait_event 60 "the Tab has drawn its terminal" "$term" 'shown on the stream it listened on|live as [a-z]+ \((rebuild|append|gap)'; }
+wait_drawn() {  # wait_drawn [<terminal>]
+  wait_event 60 "the Tab has drawn its terminal" "${1:-$term}" 'shown on the stream it listened on|live as [a-z]+ \((rebuild|append|gap)'
+}
 
 wait_mine() {  # wait_mine <secs> <name>: the Tab controls the terminal again
   WANT=$term wait_json $1 "the Tab controls its terminal again" "$2" "t(want).get('controlledHere') is True and t(want).get('openTabID')" remote list --json
@@ -763,6 +765,43 @@ print(*(tabs.get(os.environ[one]) or "-" for one in ("FIRST", "SECOND")))' "$D/d
   inside closed-first "$dir" pane close --pane "$first" --force --json
   record left list --json
   record close tab close --tab "$tab" --json
+  drop_terminal
+}
+# A terminal that another program started, shown while a Session of this Mac is in front: its Tab
+# comes to the front, twice, and the second time it is there already. The loop sends no keys;
+# RemoteRequestTests checks where they go.
+terminal_show_front() {
+  local front_tab first_front
+  mark
+  new_terminal "fronting-$EPOCHSECONDS" || err "remote open made no terminal: $(/usr/bin/head -c 200 "$D/open.json")"
+  wait_mine 20 mine
+  make_child fronted || return 0
+  say "$child_dir" 2
+  session_in_front
+  first_front=$front_tab
+  record before list --json
+  inside shown "$dir" terminal show "$child" --json
+  record during list --json
+  WANT=$child unshown_until 20 during-remote "t(want).get('controlledHere')" record remote list --json || :
+  child_tab=$(entry_tab shown)
+  if [[ -n "$child_tab" ]]; then
+    opened "$child_tab"
+    # `pane output` doesn't read a Tab that was shown for a program. Its own terminal says instead
+    # where the cursor is, which it knows only after it drew the lines.
+    wait_drawn "$child"
+    probe "$child_dir"
+  fi
+  # The folder of the next Session has the second in its name.
+  sleep 1
+  session_in_front
+  record again-before list --json
+  inside again "$dir" terminal show "$child" --json
+  record again-during list --json
+  record bells bell list --json
+  record close-front tab close --tab "$front_tab" --json
+  record close-earlier tab close --tab "$first_front" --json
+  [[ -z "$child_tab" ]] || record close-child tab close --tab "$child_tab" --json
+  drop_child
   drop_terminal
 }
 entry_tab() {  # entry_tab <name>: the Tab that the answer of `terminal show --json` opened
@@ -2351,6 +2390,7 @@ except Exception: print("")' "$D/created.json")
     [[ -z "$child_tab" ]] || record close-several tab close --tab "$child_tab" --json
     drop_child
     drop_terminal ;;
+  terminal-show-front) terminal_show_front ;;
   split)
     new_terminal "splitting-$EPOCHSECONDS" || err "remote open made no terminal: $(/usr/bin/head -c 200 "$D/open.json")"
     wait_mine 20 mine

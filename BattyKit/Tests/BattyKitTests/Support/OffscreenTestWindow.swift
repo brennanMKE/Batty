@@ -51,7 +51,11 @@ class OffscreenTestWindow: NSWindow {
         super.orderFront(sender)
     }
 
+    /// Runs in place of `makeKeyAndOrderFront`, which is refused without it.
+    var onMakeKeyAndOrderFront: (() -> Void)?
+
     override func makeKeyAndOrderFront(_ sender: Any?) {
+        if let onMakeKeyAndOrderFront { return onMakeKeyAndOrderFront() }
         guard allowsOffscreenOrdering else { return refuseOrdering("makeKeyAndOrderFront") }
         super.makeKeyAndOrderFront(sender)
     }

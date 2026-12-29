@@ -318,6 +318,14 @@ public final class AppStateStore {
     @ObservationIgnored var programBellPins: [UUID: String] = [:]
     /// What in the key window gets the keys. Test seam.
     @ObservationIgnored var keyboardHolder: @MainActor (NSWindow) -> KeyboardHolder = AppStateStore.keyboardHolder(in:)
+    /// Whether an input method is composing in what gets the keys of the window. Test seam.
+    @ObservationIgnored var isComposing: @MainActor (NSWindow) -> Bool = {
+        ($0.firstResponder as? any NSTextInputClient)?.hasMarkedText() == true
+    }
+    /// The window that the user comes back to while another app is active. Test seam.
+    @ObservationIgnored var frontWindowProvider: () -> NSWindow? = {
+        NSApplication.shared.modalWindow ?? NSApplication.shared.orderedWindows.first { $0.isVisible && $0.styleMask.contains(.titled) }
+    }
     /// The latest Project rename's tag upkeep on remote terminals; each waits for
     /// the one before it. Tests await it.
     @ObservationIgnored var remoteProjectRetagTask: Task<Void, Never>?
@@ -1799,9 +1807,11 @@ public final class AppStateStore {
         return current.styleMask.contains(.titled) && !current.styleMask.contains(.nonactivatingPanel)
     }
 
+    func isContentWindow(_ window: NSWindow) -> Bool { nsWindowMap[ObjectIdentifier(window)] != nil }
+
     /// Whether `window` is an auxiliary window by this store's registry.
     func isAuxiliaryWindow(_ window: NSWindow?) -> Bool {
-        Self.isAuxiliaryWindow(window) { nsWindowMap[ObjectIdentifier($0)] != nil }
+        Self.isAuxiliaryWindow(window, isContentWindow: isContentWindow)
     }
 
     /// The key window as `auxiliaryWindowIsKey` reads it. Tests substitute a
@@ -3263,13 +3273,20 @@ public final class AppStateStore {
     /// — the selection/focus writes above already ran regardless, which is
     /// what the store-state assertions in tests exercise.
     func activateWindow(_ window: WindowRuntime) {
+        guard raiseWindow(window) else { return }
+        NSApp.activate(ignoringOtherApps: true)
+    }
+
+    /// Makes `window` the key one of Batty's, without bringing Batty in front of another app.
+    @discardableResult
+    func raiseWindow(_ window: WindowRuntime) -> Bool {
         windowActivationObserver?(window)
-        guard let nsWindow = nsWindow(for: window.id) else { return }
+        guard let nsWindow = nsWindow(for: window.id) else { return false }
         if nsWindow.isMiniaturized {
             nsWindow.deminiaturize(nil)
         }
         nsWindow.makeKeyAndOrderFront(nil)
-        NSApp.activate(ignoringOtherApps: true)
+        return true
     }
 
     /// Shows Tab `tabID` wherever it is open, and brings its Window forward

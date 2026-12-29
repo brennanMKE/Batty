@@ -980,16 +980,16 @@ Hints: destructive
 
 ### `batty terminal show`
 
-In a remote terminal: open other terminals of this server beside this one, in the Batty the user is looking at.
+In a remote terminal: show other terminals of this server beside this one, the first in front, in the Batty the user is looking at.
 
-For terminals you started that need the user: name them all in one call. `role` observer in the reply: they can only watch it. `notShown`: `message` says why. `waiting` (exit code 12): an older Batty asks the user first; don't ask again at once.
+When the user asks to bring a terminal forward, run this with its id. For terminals you started that need the user: name them all in one call. `focused` false: it isn't in front, and `message` says why; tell the user. `role` observer in the reply: they can only watch it. `notShown`: `message` says why. `waiting` (exit code 12): an older Batty asks the user first; don't ask again at once.
 
 Hints: idempotent
 
 | Parameter | Kind | Type | Required | Default | Allowed values | Range | Description |
 |---|---|---|---|---|---|---|---|
 | `<ids>` | positional | array | yes |  |  |  | The full ids of 1 to 8 terminals, as `belfry create` prints them. |
-| `--json` | flag | boolean | no | false |  |  | Emit JSON: changed, and for each of terminals its terminalID, state (opened, shown or notShown), tabID, paneID and role, or reason and message. |
+| `--json` | flag | boolean | no | false |  |  | Emit JSON: changed, and for each of terminals its terminalID, state (opened, shown or notShown), tabID, paneID and role, or reason and message. The first one shown has focused: whether it is in front; if not, message says why. |
 | `--observe` | flag | boolean | no | false |  |  | Open them only to watch. Without it the user can also type in each one that Batty may control. |
 | `--reason` | option | string | no |  |  |  | Why the user is needed, at most 200 characters. Only a Batty before 1.6.11 shows it; use `batty notify` to say it. |
 | `--split` | option | string | no |  | right, down |  | Split Panes instead of opening Tabs: right stacks a Pane for each terminal on the right; down takes one terminal only. |

@@ -3191,7 +3191,7 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
             guard let ready else { return }
             let message = Result { () throws(ChannelRefusal) in try ChannelRequest.validate(Data(ready.body.utf8)) }
             if let limit = ready.answerBy { startProgramRequestTimer(ready.key, message, answerBy: limit) }
-            onProgramRequest(.ready(RemoteProgramRequest(key: ready.key, message: message)))
+            onProgramRequest(.ready(RemoteProgramRequest(key: ready.key, message: message, isBrief: ready.answerBy == nil)))
         } else if let body = request.body {
             let handle = lock.withLock { () -> (any RemoteStreamHandle)? in
                 guard controlsLiveStreamLocked(generation),

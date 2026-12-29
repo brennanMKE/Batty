@@ -243,9 +243,22 @@ nonisolated struct ChannelAnswerTests {
     // MARK: - Text for people
 
     private func problem(
-        _ status: ChannelStatus, field: String? = nil, message: String? = nil, mac: String? = "MacBook", verb: ChannelVerb = .terminalShow
+        _ status: ChannelStatus, field: String? = nil, message: String? = nil, mac: String? = "MacBook", verb: ChannelVerb = .terminalShow, app: String? = nil
     ) -> String? {
-        ChannelAnswer(id: nil, status: status, field: field, message: message, mac: mac).problem(verb: verb)
+        ChannelAnswer(id: nil, status: status, field: field, message: message, app: app, mac: mac).problem(verb: verb)
+    }
+
+    private let question = "The question is in the speech bubble on this terminal's Tab in Batty on the user's Mac, or Control-click that Tab > Review Request…."
+    private let byHand = "Or they choose Window > Show Remote Terminals there and open the terminal themselves."
+
+    /// Only a Batty before 1.6.11 has a question behind it.
+    @Test func aBattyThatAsksSaysWhereTheQuestionIs() {
+        let busy = "Batty on MacBook is still busy with other requests from this terminal. This one wasn't done."
+        for app in ["Batty/1.6.10", "Batty/1.6", "Batty/1.5.12"] {
+            #expect(problem(.busy, app: app) == "\(busy) \(question) \(byHand)")
+            #expect(problem(.waiting, verb: .sessionRename, app: app) == "Batty on MacBook hasn't done it yet. It may be waiting for the user. \(question)")
+        }
+        for app in ["Batty/1.6.11", "Batty/1.7.0", "Batty/2.0", "Other/1.0.0", "Batty", nil] { #expect(problem(.busy, app: app) == busy) }
     }
 
     @Test func problemTextForEachStatus() {
@@ -253,9 +266,9 @@ nonisolated struct ChannelAnswerTests {
         #expect(problem(.declined) == "Declined in Batty on the Mac showing this terminal.")
         #expect(problem(.off)
             == "Requests from programs is set to Never for this server, in Settings > Remote Terminals of Batty on the Mac showing this terminal.")
-        #expect(problem(.waiting) == "Waiting for the user in Batty on MacBook. It isn't done yet.")
+        #expect(problem(.waiting) == "Waiting for the user in Batty on MacBook. It isn't done yet. \(question) \(byHand)")
         #expect(problem(.waiting, mac: nil)
-            == "Waiting for the user in Batty on the Mac showing this terminal. It isn't done yet.")
+            == "Waiting for the user in Batty on the Mac showing this terminal. It isn't done yet. \(question) \(byHand)")
         #expect(problem(.waiting, verb: .sessionRename) == "Batty on MacBook hasn't done it yet. It may be waiting for the user.")
         #expect(problem(.busy)
             == "Batty on MacBook is still busy with other requests from this terminal. This one wasn't done.")

@@ -48,14 +48,17 @@ nonisolated final class RemoteRequestTests: RemoteRequestUITestCase {
         BattyUITestHarness.tabChip(named: Self.worker, in: app)
     }
 
+    /// From another Session, whose terminal of this Mac has the keys.
     @MainActor
-    func testShowRequestOpensATabBesideWithoutFocus() throws {
+    func testShowRequestBringsTheTerminalToTheFrontWithTheKeys() throws {
         let app = try launchWithAskingTab()
         defer { app.terminate() }
-        let before = try front()
-        let pane = try XCTUnwrap(before.pane)
+        let asking = try front()
+        let pane = try XCTUnwrap(asking.pane)
         let tabs = try XCTUnwrap(BattyCLI.topology()?.pane(pane)?.tabIDs)
-        let index = try XCTUnwrap(tabs.firstIndex(of: try XCTUnwrap(before.tab)))
+        let index = try XCTUnwrap(tabs.firstIndex(of: try XCTUnwrap(asking.tab)))
+        let local = try BattyCLI.newSession(at: try makeDirectory("local")).session.id
+        XCTAssertTrue(waitFor({ (try? self.front().session) == local }, timeout: 10), "the new Session isn't in front")
 
         let answer = try requests.waitForAnswer(to: requests.ask("terminal.show", Self.show, requester: "deploy-bot"))
         assertStatus("ok", of: answer)
@@ -64,17 +67,19 @@ nonisolated final class RemoteRequestTests: RemoteRequestUITestCase {
         XCTAssertEqual(after.count, tabs.count + 1)
         XCTAssertEqual(after.firstIndex { !tabs.contains($0) }, index + 1, "the new Tab isn't next to the asking one")
         XCTAssertGreaterThan(workerChip(in: app).frame.minX, askingChip(in: app).frame.minX)
-        XCTAssertEqual(try front(), before, "the new Tab took the front")
+        XCTAssertEqual(try front(), Front(session: asking.session, pane: pane, tab: after.first { !tabs.contains($0) }), "the terminal isn't in front")
         XCTAssertFalse(paneNotice(in: app).exists, "a shown terminal leaves a notice")
         keepScreenshot("shown")
 
-        app.typeText("still-here")
-        assertTyped("still-here")
-        XCTAssertFalse(requests.typed(in: Self.worker).contains("still"), "typing went to the new Tab")
+        app.typeText("over-here")
+        assertTyped("over-here", in: Self.worker)
+        XCTAssertFalse(requests.typed().contains("over"), "typing went to the asking Tab")
     }
 
+    /// What is typed goes to the old terminal, then to the new one, in order and none of it twice. Keys
+    /// pressed before the new one is connected go nowhere.
     @MainActor
-    func testShowRequestKeepsTypingInTheTerminal() throws {
+    func testShowRequestWhileTypingNeverMixesTheTerminals() throws {
         let app = try launchWithAskingTab()
         defer { app.terminate() }
 
@@ -84,8 +89,10 @@ nonisolated final class RemoteRequestTests: RemoteRequestUITestCase {
         assertStatus("ok", of: try requests.waitForAnswer(to: id))
         XCTAssertTrue(workerChip(in: app).waitForExistence(timeout: 10), "no Tab for the terminal")
         app.typeText("five")
-        assertTyped("one-two-three-four-five")
-        XCTAssertFalse(requests.typed(in: Self.worker).contains("four"), "typing went to the new Tab")
+        assertTyped("five", in: Self.worker)
+        let (all, asking, worker) = ("one-two-three-four-five", requests.typed(), requests.typed(in: Self.worker))
+        XCTAssertTrue(asking.hasPrefix("one-") && all.hasPrefix(asking), "the asking terminal got \(asking.debugDescription)")
+        XCTAssertTrue(all.dropFirst(asking.count).hasSuffix(worker), "the shown terminal got \(worker.debugDescription) after \(asking.debugDescription)")
     }
 
     // MARK: - Settings

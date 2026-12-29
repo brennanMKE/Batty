@@ -662,6 +662,7 @@ public nonisolated struct ChannelTerminalShow: Sendable, Equatable {
     /// Batty's words for a terminal that isn't there or that its Mac can't see. `batty` adds what
     /// to do to exactly this text.
     public static let notListedMessage = "there is no such terminal, or this Mac may not see it"
+    public static let endedMessage = "that terminal has ended"
 }
 
 /// A new terminal of the server, for a Tab at the end of the requesting Tab's Pane. A verb of its

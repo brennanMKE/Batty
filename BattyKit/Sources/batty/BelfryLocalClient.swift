@@ -138,6 +138,12 @@ nonisolated protocol BelfryLocalClient: Sendable {
     func open(_ url: String, from terminalID: String) -> Result<BelfryOpened, BelfryCallFailure>
     /// Ends a running terminal. One that isn't there counts as ended.
     func end(_ terminalID: String) -> Result<Void, BelfryCallFailure>
+    /// The same client, with calls that take no longer than `limit`.
+    func within(_ limit: Duration) -> any BelfryLocalClient
+}
+
+extension BelfryLocalClient {
+    nonisolated func within(_ limit: Duration) -> any BelfryLocalClient { self }
 }
 
 /// The real one. Belfry's own error text is neither printed nor logged, and the terminal's secret
@@ -149,6 +155,7 @@ nonisolated struct BelfryLocalSocket: BelfryLocalClient, CustomStringConvertible
 
     private let secret: String
     private let connect: @Sendable () -> Result<any BelfryConnection, BelfrySocketConnection.Failure>
+    private var limit = Self.limit
 
     init(secret: String, connect: @escaping @Sendable () -> Result<any BelfryConnection, BelfrySocketConnection.Failure>) {
         self.secret = secret
@@ -156,6 +163,12 @@ nonisolated struct BelfryLocalSocket: BelfryLocalClient, CustomStringConvertible
     }
 
     var description: String { "BelfryLocalSocket" }
+
+    func within(_ limit: Duration) -> any BelfryLocalClient {
+        var client = self
+        client.limit = limit
+        return client
+    }
 
     /// Nil without Belfry's socket or a secret of the terminal.
     static func make(environment: [String: String]) -> BelfryLocalSocket? {
@@ -227,8 +240,8 @@ nonisolated struct BelfryLocalSocket: BelfryLocalClient, CustomStringConvertible
         let limit: Int?
     }
 
-    private func call(_ method: String, _ path: String, body: Data? = nil, maxBytes: Int = BelfryHTTPReply.maxBytes, limit: Duration = Self.limit) -> Result<Data, BelfryCallFailure> {
-        let deadline = ContinuousClock.now + limit
+    private func call(_ method: String, _ path: String, body: Data? = nil, maxBytes: Int = BelfryHTTPReply.maxBytes, limit: Duration? = nil) -> Result<Data, BelfryCallFailure> {
+        let deadline = ContinuousClock.now + (limit ?? self.limit)
         let connection: any BelfryConnection
         switch connect() {
         case .success(let opened): connection = opened

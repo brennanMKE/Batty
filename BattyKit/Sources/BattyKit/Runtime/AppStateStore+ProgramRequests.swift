@@ -94,7 +94,7 @@ extension AppStateStore {
                 }
             }
             receiveProgramRequest(
-                request.message, from: tab.id, key: request.key,
+                request.message, from: tab.id, key: request.key, isBrief: request.isBrief,
                 policy: RemoteHostRequestPolicyStore.programPolicy(pin: pin, defaults: preferences), confirmed: confirmed
             ) { [weak bridge] data in bridge?.answerProgramRequest(request.key, data) }
         case .cancelled(let key):
@@ -109,12 +109,13 @@ extension AppStateStore {
     /// question.
     /// `answer` runs at most once, and never when nothing may be sent; the bridge may have answered
     /// by then. `confirmed` answers instead where the change comes after the answer; without it such a
-    /// change is refused. `key` is what `cancelProgramRequest` names it by; without one, the request's own
+    /// change is refused. `isBrief`: the program waits only seconds. `key` is what `cancelProgramRequest` names it by; without one, the request's own
     /// id. Event-origin only.
     func receiveProgramRequest(
         _ request: Result<ValidatedChannelRequest, ChannelRefusal>,
         from tabID: UUID,
         key: UUID? = nil,
+        isBrief: Bool = false,
         policy: RemoteProgramRequestPolicy,
         mac: String = ServerShortName.thisMacName(),
         confirmed: ProgramAnswerConfirmer? = nil,
@@ -166,8 +167,10 @@ extension AppStateStore {
         case .tabNew(let new) where programPlace(new.pane, forTab: true, at: location) == nil:
             return send(.invalid, field: "pane")
         case .terminalShow(let show):
-            return showForProgram(show, opening: show.placement == .tab ? nil : .pane(show.placement == .down ? .vertical : .horizontal),
-                                  requestID: key ?? validated.id, at: location, answer: { pass($0) })
+            // `pane split` sends this too and waits long, so a request that waits only seconds is `terminal show`.
+            return showForProgram(show, opening: isBrief || show.placement == .tab ? nil : .pane(show.placement == .down ? .vertical : .horizontal),
+                                  requestID: key ?? validated.id, at: location, comesForward: true,
+                                  limit: isBrief || show.placement == .tab ? Self.programShowLimit : nil, answer: { pass($0) })
         case .tabNew(let new):
             return showForProgram(new.show, opening: .tab(isBackground: new.isBackground),
                                   requestID: key ?? validated.id, at: location, answer: { pass($0) })

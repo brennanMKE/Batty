@@ -500,22 +500,26 @@ public nonisolated struct ChannelTerminalsShown: Codable, Sendable, Equatable {
         public let paneID: UUID?
         /// `controller` or `observer`: what the Tab was opened to be, or is when it was there already.
         public let role: String?
-        /// Only for `notShown`, as is `message`, Batty's words for it.
+        /// Only for `notShown`.
         public let reason: String?
+        /// Batty's words for why it isn't shown, or why `focused` is false.
         public let message: String?
-        /// The new Session, and whether it was brought to the front of its Window. Only for `session.new`.
+        /// The new Session. Only for `session.new`.
         public let sessionID: UUID?
+        /// Whether it is in front in its Window, with the keys. For `session.new`, and for the first one that
+        /// `terminal.show` shows; nil for the others, and from a Batty before 1.6.11.
         public let focused: Bool?
 
         public init(
-            terminalID: String, tabID: UUID, paneID: UUID, role: String, isNew: Bool, sessionID: UUID? = nil, focused: Bool? = nil
+            terminalID: String, tabID: UUID, paneID: UUID, role: String, isNew: Bool, sessionID: UUID? = nil, focused: Bool? = nil, message: String? = nil
         ) {
             self.terminalID = terminalID
             state = (isNew ? State.opened : .shown).rawValue
             self.tabID = tabID
             self.paneID = paneID
             self.role = role
-            (reason, message) = (nil, nil)
+            reason = nil
+            self.message = message
             self.sessionID = sessionID
             self.focused = focused
         }

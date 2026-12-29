@@ -533,8 +533,8 @@ def refused_inside(s, stem, status, code):
     return answer
 
 
-def nobody(s, stem):
-    s.check(f"{stem}-message", refused_inside(s, stem, "noClient", 3).get("message", MISSING), NO_CLIENT)
+def nobody(s, stem, hint=""):
+    s.check(f"{stem}-message", refused_inside(s, stem, "noClient", 3).get("message", MISSING), NO_CLIENT + hint)
 
 
 def requests_on_server(s, stem):
@@ -901,28 +901,77 @@ def bells_of(s, stem, tab):
     return [b for b in rows(s.reply(stem).get("entries")) if b.get("tabID") == tab]
 
 
-NOT_LISTED = "there is no such terminal, or this Mac may not see it"
+# Batty has one text for both; `batty` finds out on the server which it is.
+NOT_THERE = "there is no terminal with that id on this server"
+
+
+def front_of(tree):
+    """The Pane and the Tab that the user looks at and types into, of each Window."""
+    found = []
+    for window in rows(tree.get("windows")):
+        session = next((one for one in rows(window.get("sessions")) if one.get("id") == window.get("selectedSessionID")), {})
+        found += [[p.get("id"), p.get("activeTabID"), bool(p.get("isHidden"))] for p in panes({"windows": [{"sessions": [session]}]}) if p.get("isFocused")]
+    return found
+
+
+SHOW_LIMIT = 3  # seconds, with the start of `batty`: what the user expects
+
+
+def front_changed(s, name, before, during, pane):
+    """Another Session was in front, and now it is the one with that Pane."""
+    home = [one.get("id") for w in rows(during.get("windows")) for one in rows(w.get("sessions"))
+            if pane in [p.get("id") for p in panes({"windows": [{"sessions": [one]}]})]]
+    s.check(name, [fronts(before) != fronts(during), fronts(during)], [True, home])
+
+
+def terminal_show_front(s):
+    """`terminal show` brings the terminal in front of a Session of this Mac."""
+    s.check("created", s.load("created.json").get("exit", MISSING), 0, needed=True)
+    ids = s.load("ids.json")
+    pane = pane_of(s.reply("before"), ids.get("tab"))
+    s.check("asking-tab-has-a-pane", pane != "no Pane", True)
+    s.check("behind-before", pane not in [one[0] for one in front_of(s.reply("before"))], True)
+    entry = (rows(inside(s, "shown").get("terminals")) or [{}])[0]
+    new = ident(entry, "tabID")
+    s.check("opened", [entry.get(k) for k in ("terminalID", "state", "paneID", "role", "focused")], [ids.get("child"), "opened", pane, "controller", True], needed=True)
+    s.check("in-front", front_of(s.reply("during")), [[pane, new, False]])
+    front_changed(s, "front-session", s.reply("before"), s.reply("during"), pane)
+    row = terminals(s.reply("during-remote")).get(ids.get("child"), {})
+    s.check("controlled-here", [row.get("state"), row.get("controlledHere"), row.get("openTabID")], ["running", True, new])
+    cursor(s, 2)
+    s.check("behind-again", pane not in [one[0] for one in front_of(s.reply("again-before"))], True)
+    entry = (rows(inside(s, "again").get("terminals")) or [{}])[0]
+    s.check("again-says", [entry.get(k) for k in ("state", "tabID", "focused")], ["shown", new, True])
+    s.check("again-in-front", front_of(s.reply("again-during")), [[pane, new, False]])
+    front_changed(s, "again-front-session", s.reply("again-before"), s.reply("again-during"), pane)
+    s.check("again-tabs", tab_ids(s.reply("again-during")), tab_ids(s.reply("again-before")))
+    for stem in ("shown", "again"):
+        took = s.load(f"{stem}.json").get("seconds")
+        s.check(f"{stem}-in-time", isinstance(took, (int, float)) and took <= SHOW_LIMIT or f"{took} s", True)
+    s.check("asked-nobody", [b for tab in (ids.get("tab"), new) for b in bells_of(s, "bells", tab)], [])
+    for stem in ("close-front", "close-earlier", "close-child", "terminated-child", "terminated"):
+        s.reply(stem)
 
 
 def show(s):
-    """`terminal show` opens at once, beside the asking Tab, and asks nobody."""
+    """`terminal show` opens at once, beside the asking Tab, brings it to the front and asks nobody."""
     s.check("created", s.load("created.json").get("exit", MISSING), 0, needed=True)
     ids = s.load("ids.json")
     unknown = refused_inside(s, "unknown", "failed", 4)
-    s.check("unknown-says", NOT_LISTED in str(unknown.get("message")), True)
-    s.check("unknown-hint", "--as-parent" in json.dumps(s.load("unknown.json")), True)
+    s.check("unknown-says", NOT_THERE in str(unknown.get("message")), True)
     pane = pane_of(s.reply("before"), ids.get("tab"))
     s.check("asking-tab-has-a-pane", pane != "no Pane", True)
     own = {"terminalID": ids.get("terminal"), "state": "shown", "tabID": ids.get("tab"), "paneID": pane, "role": "controller"}
+    in_front = {**own, "focused": True}
     itself = inside(s, "itself")
-    s.check("shown-already", [itself.get("changed"), itself.get("terminals")], [False, [own]])
-    nobody(s, "child-itself")
+    s.check("shown-already", [itself.get("changed"), itself.get("terminals")], [False, [in_front]])
+    nobody(s, "child-itself", " Ask the user to open this terminal in Batty, or to take control of it there.")
     none = str(refused_inside(s, "none-left", "failed", 4).get("message"))
-    s.check("none-left-names-both", [f"no-such-terminal-{n}: {NOT_LISTED}" in none for n in (1, 2)], [True, True])
+    s.check("none-left-names-both", [f"no-such-terminal-{n}: {NOT_THERE}" in none for n in (1, 2)], [True, True])
     # The same id twice is one entry.
     partly = inside(s, "partly", 14)
     s.check("partly-says", [partly.get("changed"), partly.get("terminals")],
-            [False, [own, {"terminalID": "no-such-terminal", "state": "notShown", "reason": "notListed", "message": NOT_LISTED}]])
+            [False, [in_front, {"terminalID": "no-such-terminal", "state": "notShown", "reason": "notListed", "message": NOT_THERE}]])
     many = s.load("too-many.json")
     s.check("too-many-exit-code", many.get("exit", MISSING), 1)
     s.check("too-many-says", [many.get("stdout"), "at most 8 terminals at a time" in str(many.get("stderr"))], ["", True])
@@ -936,16 +985,14 @@ def show(s):
     new = ident(entry, "tabID")
     s.check("opened-has-tab-id", new is not MISSING, True, needed=True)
     s.check("opened", [shown_.get("changed"), shown_.get("terminals")],
-            [True, [{"terminalID": ids.get("child"), "state": "opened", "tabID": new, "paneID": pane, "role": "controller"}]])
+            [True, [{"terminalID": ids.get("child"), "state": "opened", "tabID": new, "paneID": pane, "role": "controller", "focused": True}]])
     before, during = s.reply("before"), s.reply("during")
     s.check("one-new-tab", tab_ids(during), sorted([*tab_ids(before), new]))
     s.check("no-new-pane", [p.get("id") for p in panes(during)], [p.get("id") for p in panes(before)])
     home = next((p for p in panes(during) if p.get("id") == pane), {})
     order = [t.get("id") for t in rows(home.get("tabs"))]
     s.check("right-after-the-asking-one", order[order.index(ids.get("tab")) + 1:][:1] if ids.get("tab") in order else MISSING, [new])
-    was = next((p for p in panes(before) if p.get("id") == pane), {})
-    s.check("not-selected", home.get("activeTabID", MISSING), was.get("activeTabID"))
-    s.check("same-front", fronts(during), fronts(before))
+    s.check("in-front", front_of(during), [[pane, new, False]])
     row = terminals(s.reply("during-remote")).get(ids.get("child"), {})
     s.check("controlled-here", [row.get("state"), row.get("controlledHere"), row.get("openTabID")], ["running", True, new])
     again = inside(s, "again")
@@ -961,7 +1008,7 @@ def show(s):
     s.check("several-one-new-tab", tab_ids(now), sorted([*tab_ids(start), str(beside)]))
     s.check("several-one-new-pane", len(panes(now)) - len(panes(start)), 1)
     s.check("several-own-pane", pane_of(now, beside) not in ("no Pane", pane_of(now, ids.get("tab"))), True)
-    s.check("several-same-front", fronts(now), fronts(start))
+    s.check("several-first-in-front", [front_of(now), [t.get("focused") for t in found]], [[[pane_of(now, beside), beside, False]], [True, None, None]])
     s.check("asked-nobody", [b for tab in (ids.get("tab"), new, beside) for b in bells_of(s, "bells", tab)], [])
     for stem in ("close-several", "terminated-child", "terminated"):
         s.reply(stem)
@@ -2229,7 +2276,7 @@ def left_out(root, name, pid):
 STAND_IN = {"servers": servers, "list": list_, "refused": refused, "attach": attach, "observe": observe, "detach": detach, "off": off}
 REAL = {"create": create, "drop": drop, "half-open": half_open, "half-open-path": half_open_path, "relaunch": relaunch, "relaunch-quick": relaunch_quick, "requests": requests, "changes": changes,
         "no-client": no_client, "close-keeps": close_keeps, "child-request": child_request,
-        "show": show, "split": split, "split-wait": split_wait, "tab-new": tab_new, "view": view, "focus": focus, "dev-servers": dev_servers, "session-new": session_new, "closes": closes, "bells": bells,
+        "show": show, "terminal-show-front": terminal_show_front, "split": split, "split-wait": split_wait, "tab-new": tab_new, "view": view, "focus": focus, "dev-servers": dev_servers, "session-new": session_new, "closes": closes, "bells": bells,
         "unshown": unshown, "unshown-elsewhere": unshown_elsewhere, "unshown-ended": unshown_ended, "unshown-many": unshown_many, "child": child, "modes-late": modes_late, "control-named": control_named,
         "needs-you": needs_you, "needs-you-alone": needs_you_alone, "ended": ended,
         "server-back": server_back, "project-save": project_save, "project-open": project_open, "project-start": project_start, "project-again": project_again, "project-relaunch": project_relaunch,
