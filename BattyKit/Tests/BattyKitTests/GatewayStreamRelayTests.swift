@@ -657,6 +657,8 @@ nonisolated struct GatewayStreamRelayTests {
         let belfry = try #require(await moved.lan.openedStreams.next()).stream
         belfry.pinger.hold()
         belfry.yield(.replayEnd)
+        // The second pull comes after the replay's end was handled.
+        #expect(await belfry.pulls.next(where: { $0 == 2 }) == 2)
         try #require(await moved.livenessClock.waitForSleepers(1))
         await moved.livenessClock.advance(by: .seconds(15))
         #expect(await belfry.pinger.pings.next() == 1)
@@ -717,18 +719,99 @@ nonisolated struct GatewayStreamRelayTests {
         stream.close()
     }
 
-    @Test func aStreamIsNotAskedBeforeItsReplayEnds() async throws {
-        let moved = try MovedAway()
+    /// A stream to `moved`'s LAN address, in the middle of its replay, whose pings get no answer.
+    private func replayingStream(_ moved: MovedAway) async throws -> (GatewayStreamRelay, FakeBelfryStream) {
         let stream = moved.open()
         let belfry = try #require(await moved.lan.openedStreams.next()).stream
+        belfry.pinger.hold()
         belfry.yield(.replay(Data("a".utf8)))
         // The second pull comes after the first frame was handled.
         #expect(await belfry.pulls.next(where: { $0 == 2 }) == 2)
-        #expect(moved.liveness.timerDue == nil)
-        belfry.yield(.replayEnd)
-        #expect(await moved.livenessClock.waitForSleepers(1))
+        return (stream, belfry)
+    }
+
+    /// Belfry's server ends a stream that it hears nothing from for 30 s (#1353).
+    @Test func theServerHearsFromAStreamDuringALongReplay() async throws {
+        let moved = try MovedAway()
+        let (stream, belfry) = try await replayingStream(moved)
+        for round in 1...8 {
+            // In steps, since a timer that comes late would give the stream its time again.
+            for _ in 0..<3 {
+                try #require(await moved.livenessClock.waitForSleepers(1))
+                await moved.livenessClock.advance(by: .seconds(5))
+            }
+            try #require(await belfry.pinger.pings.next() == round)
+        }
+        #expect(moved.silences.buffered.isEmpty)
+        #expect(moved.ends.buffered.isEmpty)
+        #expect(belfry.closed.buffered.isEmpty)
+        #expect(moved.lan.calls.isEmpty)
+        #expect(moved.tail.calls.isEmpty)
         stream.close()
+    }
+
+    /// Also when the first frame takes long: many streams share a slow link, or the server is slow
+    /// to start.
+    @Test func theServerHearsFromAStreamBeforeItsFirstFrame() async throws {
+        let moved = try MovedAway()
+        let stream = moved.open()
+        let belfry = try #require(await moved.lan.openedStreams.next()).stream
+        belfry.pinger.hold()
+        for round in 1...3 {
+            for _ in 0..<3 {
+                try #require(await moved.livenessClock.waitForSleepers(1))
+                await moved.livenessClock.advance(by: .seconds(5))
+            }
+            try #require(await belfry.pinger.pings.next() == round)
+        }
+        #expect(moved.silences.buffered.isEmpty)
+        #expect(moved.ends.buffered.isEmpty)
+        #expect(belfry.closed.buffered.isEmpty)
+        stream.close()
+        #expect(moved.liveness.timerDue == nil)
+    }
+
+    /// The round that began during the replay goes on, and from then on a missing pong counts.
+    @Test func theWatchBeginsWhenTheReplayEnds() async throws {
+        let moved = try MovedAway()
+        let (stream, belfry) = try await replayingStream(moved)
+        try #require(await moved.livenessClock.waitForSleepers(1))
+        await moved.livenessClock.advance(by: .seconds(15))
+        #expect(await belfry.pinger.pings.next() == 1)
+        try #require(await moved.livenessClock.waitForSleepers(1))
+        await moved.livenessClock.advance(by: .seconds(10))
+        #expect(moved.silences.buffered.isEmpty)
+        belfry.yield(.replayEnd)
+        #expect(await belfry.pulls.next(where: { $0 == 3 }) == 3)
+        try #require(await moved.livenessClock.waitForSleepers(1))
+        await moved.livenessClock.advance(by: .seconds(5))
+        #expect(await belfry.pinger.pings.next() == 2)
+        #expect(moved.silences.buffered.isEmpty)
+        try #require(await moved.livenessClock.waitForSleepers(1))
+        await moved.livenessClock.advance(by: .seconds(5))
+        #expect(await moved.silences.next() == true)
+        #expect(belfry.pinger.pings.buffered.isEmpty)
+        stream.close()
+        #expect(moved.liveness.timerDue == nil)
+    }
+
+    @Test(arguments: [true, false]) func aStreamThatEndedDuringItsReplayIsNotPinged(closedByTheApp: Bool) async throws {
+        let moved = try MovedAway()
+        let (stream, belfry) = try await replayingStream(moved)
+        try #require(await moved.livenessClock.waitForSleepers(1))
+        await moved.livenessClock.advance(by: .seconds(15))
+        #expect(await belfry.pinger.pings.next() == 1)
+        try #require(await moved.livenessClock.waitForSleepers(1))
+        if closedByTheApp {
+            stream.close()
+        } else {
+            belfry.finish(throwing: GatewayRelayTests.refused)
+            try #require(await moved.ends.next() != nil)
+        }
+        #expect(moved.liveness.timerDue == nil)
         #expect(moved.livenessClock.pendingCount == 0)
+        await moved.livenessClock.advance(by: .seconds(60))
+        #expect(belfry.pinger.count == 1)
     }
 
     /// Lets `seconds` pass for the questions, once their timer is set.
@@ -744,6 +827,8 @@ nonisolated struct GatewayStreamRelayTests {
         attached.opened.stream.pinger.hold()
         attached.opened.stream.yield(.replayEnd)
         #expect(await attached.events.next() == .frame(.replayEnd))
+        // The second pull comes after the replay's end was handled.
+        #expect(await attached.opened.stream.pulls.next(where: { $0 == 2 }) == 2)
         // Typing asks at once.
         try #require(await harness.livenessClock.waitForSleepers(1))
         attached.handle.send(.sequencedInput(seq: 1, Data("l".utf8)))
@@ -762,6 +847,8 @@ nonisolated struct GatewayStreamRelayTests {
         let attached = try await attach(harness)
         attached.opened.stream.yield(.replayEnd)
         #expect(await attached.events.next() == .frame(.replayEnd))
+        // The second pull comes after the replay's end was handled.
+        #expect(await attached.opened.stream.pulls.next(where: { $0 == 2 }) == 2)
         try #require(await harness.livenessClock.waitForSleepers(1))
         _ = try await harness.call(.networkChanged(online: false)).get()
         #expect(harness.livenessClock.pendingCount == 0)
@@ -781,6 +868,8 @@ nonisolated struct GatewayStreamRelayTests {
         let opened = try #require(await harness.fake.openedStreams.next())
         opened.stream.pinger.hold()
         opened.stream.yield(.replayEnd)
+        // The second pull comes after the replay's end was handled.
+        #expect(await opened.stream.pulls.next(where: { $0 == 2 }) == 2)
         harness.fake.gate(FakeBelfryServer.infoGate)
         for seconds in [15, 5] { try await pass(harness, seconds) }
         // The question elsewhere shows that the stream counts as silent.

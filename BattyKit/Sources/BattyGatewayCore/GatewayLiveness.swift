@@ -18,6 +18,8 @@ nonisolated private let logger = Logger(subsystem: Logging.subsystem, category: 
 ///   for all its streams, on a connection of its own. Only a server that answers there quickly,
 ///   and whose stream stays silent for a while longer, proves that just this connection is dead.
 /// - `.giveUp`, for a data connection, which has nothing to lose: it is over after that time.
+/// - `.keepOpen`, for a stream during its replay: nothing. The ping only shows the server that this
+///   side is there, so it goes out each time, also while earlier ones have no pong.
 ///
 /// Time counts only while this Mac and the gateway run. A timer that comes late gives every
 /// server its time again, and so does whatever the network does.
@@ -28,6 +30,7 @@ public nonisolated final class GatewayLiveness: @unchecked Sendable {
         /// `answers` asks the server on another connection.
         case askServer(answers: @Sendable () async -> Bool)
         case giveUp(after: Duration)
+        case keepOpen
     }
 
     /// Below the 20 s after which Belfry's server pings by itself.
@@ -106,7 +109,13 @@ public nonisolated final class GatewayLiveness: @unchecked Sendable {
             case .askServer:
                 guard silent else { return since + min(sayAfter + forUpload, sayLimit) }
                 return provenAt.map { max(since + endAfter + forUpload, $0 + graceAfterProof + forUpload) }
+            case .keepOpen: return nil
             }
+        }
+
+        var pingsAgain: Bool {
+            if case .keepOpen = rule { return true }
+            return pinging == nil
         }
     }
 
@@ -242,6 +251,7 @@ public nonisolated final class GatewayLiveness: @unchecked Sendable {
         line.writtenAtPing = line.written
         line.pingToken += 1
         let (token, ping) = (line.pingToken, line.ping)
+        line.pinging?.cancel()
         line.pinging = Task { [weak self] in
             var answered = true
             do { try await ping() } catch { answered = false }
@@ -251,7 +261,7 @@ public nonisolated final class GatewayLiveness: @unchecked Sendable {
 
     private func startRoundLocked() {
         nextRound = lines.isEmpty ? nil : clock.uptime + Self.interval
-        for (id, line) in lines where line.pinging == nil { askLocked(line, id) }
+        for (id, line) in lines where line.pingsAgain { askLocked(line, id) }
     }
 
     private func startAskingLocked(_ server: String) {

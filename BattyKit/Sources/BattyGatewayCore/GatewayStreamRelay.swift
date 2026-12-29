@@ -28,6 +28,8 @@ public nonisolated final class GatewayStreamRelay: @unchecked Sendable {
     private let onSilence: @Sendable (Bool) -> Void
     /// Set while the stream is live.
     private var watch: GatewayLiveness.Watch?
+    /// Set from the attach until the stream is live.
+    private var replayPings: GatewayLiveness.Watch?
     private let maxFrameLength: Int
     private let lock = NSLock()
     private var stream: (any BelfryStreaming)?
@@ -122,6 +124,10 @@ public nonisolated final class GatewayStreamRelay: @unchecked Sendable {
                 unanswered = resolved
                 for frame in early { sendLocked(frame, bytes: 0, on: stream) }
                 early = []
+                // Belfry's server drops a stream when it hears nothing from this side for about
+                // 30 s, also while it still sends a large replay on a slow link. Not from the first
+                // frame on: that one can take long too, when many streams share the link.
+                replayPings = liveness.watch(server: open.target.pin, rule: .keepOpen, ping: { try await stream.ping() }, giveUp: {})
                 return true
             }
             guard started else {
@@ -257,6 +263,11 @@ public nonisolated final class GatewayStreamRelay: @unchecked Sendable {
     private func startWatch(_ stream: any BelfryStreaming) {
         lock.withLock {
             guard !closed, watch == nil else { return }
+            // After the new watch has begun, so that the rounds go on without a gap.
+            defer {
+                replayPings?.end()
+                replayPings = nil
+            }
             watch = liveness.watch(
                 server: open.target.pin,
                 rule: .askServer(answers: { [relay, target = open.target] in await relay.answers(target) }),
@@ -273,10 +284,11 @@ public nonisolated final class GatewayStreamRelay: @unchecked Sendable {
     }
 
     private func endWatch() {
-        lock.withLock { () -> GatewayLiveness.Watch? in
-            defer { watch = nil }
-            return watch
-        }?.end()
+        let ended = lock.withLock {
+            defer { (watch, replayPings) = (nil, nil) }
+            return [watch, replayPings]
+        }
+        for watch in ended { watch?.end() }
     }
 
     private func run(_ stream: any BelfryStreaming, resolved: GatewayRelay.Resolved) async {

@@ -258,6 +258,7 @@ nonisolated struct GatewayLivenessTests {
         let line = harness.line()
         let live = harness.line(holds: false)
         try await harness.ask(line)
+        await harness.liveness.pingTask(live.watch)?.value
         try await harness.pass(.seconds(5))
         try await harness.settled()
         try await harness.pass(.milliseconds(4999))
@@ -464,6 +465,31 @@ nonisolated struct GatewayLivenessTests {
         #expect(line.silences.buffered.isEmpty)
         try await harness.pass(.milliseconds(1))
         #expect(await line.silences.next() == true)
+    }
+
+    // MARK: - A replay
+
+    /// Belfry's server hears each ping, whether or not its pong gets through.
+    @Test func aStreamToKeepOpenIsPingedEachTimeAndNeverSilent() async throws {
+        let harness = Harness()
+        harness.elsewhere.answers("gordon", true)
+        let (pinger, silences, over) = (FakePinger(), AsyncMailbox<Bool>(), AsyncMailbox<Bool>())
+        pinger.hold()
+        let watch = harness.liveness.watch(server: "gordon", rule: .keepOpen, ping: { try await pinger.ping() },
+                                           silence: { silences.put($0) }, giveUp: { over.put(true) })
+        for round in 1...8 {
+            // In steps, since a timer that comes late would give the stream its time again.
+            for _ in 0..<3 { try await harness.pass(.seconds(5)) }
+            try #require(await pinger.pings.next() == round)
+        }
+        #expect(silences.buffered.isEmpty)
+        #expect(over.buffered.isEmpty)
+        #expect(harness.elsewhere.asked.buffered.isEmpty)
+        let ping = harness.liveness.pingTask(watch)
+        watch.end()
+        await ping?.value
+        #expect(pinger.openCount == 0)
+        #expect(harness.clock.pendingCount == 0)
     }
 
     // MARK: - Ends
