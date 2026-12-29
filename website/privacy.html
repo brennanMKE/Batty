@@ -23,7 +23,7 @@
         </p>
         <p>
             It does use the network for some features. This page lists every
-            connection Batty 1.6.10 makes, and when.
+            connection Batty 1.6.11 makes, and when.
         </p>
 
         <h2>On by default</h2>
@@ -106,17 +106,21 @@
                 server, whether a Reminder is set and when it is due, and which
                 pictures Batty's own Background Sets have. It also tells it the
                 name, color, symbol and folder on that server of each Project
-                that you opened on that server or saved from it, and whether it is open; it says
-                nothing of other Projects. The answer names this
-                Mac and its Batty version. A program can also open a new
-                Pane beside its terminal, or a new Tab in the same Pane, for a shell, a command or
-                another terminal on that server, or a view of that server (the program isn&rsquo;t told what it shows), close it again, open one of those Projects, and change its own Session&rsquo;s names, color, symbol,
-                Theme, background, Reminder and mute, and save it as a Project
-                or change its Project, without asking you, while
-                you control the terminal. If it sets one of Batty&rsquo;s own
-                pictures that isn&rsquo;t on this Mac yet, Batty downloads it
-                from batty.sstools.co. To
-                decline every request, set
+                that you opened on that server or saved from it, and whether it
+                is open; it says nothing of other Projects. From the Bell Feed
+                it gets the rows of that server's Tabs in the Session, and only
+                the number of the Session's other rows. The answer names this
+                Mac and its Batty version. While you control the terminal, a
+                program can also do the following without asking you: open Panes,
+                Tabs and Sessions for a shell, a command or another terminal on
+                that server, or a view of that server (it isn't told what the
+                view shows); bring such a terminal to the front in Batty; move
+                the focus, hide Panes and close Tabs of that server; open one of
+                those Projects; change its own Session's names, color, symbol,
+                Theme, background, Reminder and mute; and save the Session as a
+                Project or change its Project. If it sets one of Batty's own
+                pictures that isn't on this Mac yet, Batty downloads it from
+                batty.sstools.co. To decline every request, set
                 <strong>Requests from programs</strong> to
                 <strong>Never</strong> for that server in Settings.
             </li>
@@ -125,7 +129,10 @@
             <strong>Sharing a server on your tailnet.</strong> If you or an
             agent choose <strong>Share on Tailnet</strong> for a dev server,
             Batty asks Tailscale to make that port available to your tailnet.
-            It is off for every server until then.
+            It is off for every server until then. In a remote terminal, a
+            program does the same on that server's computer when it runs
+            <code>batty server</code> with <code>--open</code> or
+            <code>--tailnet</code>, for as long as its server runs.
         </p>
         <p>
             <strong>Installing PhotonHTTP.</strong> If you click
@@ -216,7 +223,7 @@
             <a href="https://github.com/brennanMKE/Batty/issues">github.com/brennanMKE/Batty/issues</a>.
         </p>
 
-        <p class="meta">Last updated: 2026-12-28.</p>
+        <p class="meta">Last updated: 2026-12-29.</p>
     </main>
     <footer>
         <nav>

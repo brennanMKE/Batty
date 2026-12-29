@@ -15,6 +15,100 @@
         <h1>Changelog</h1>
     </header>
     <main class="changelog">
+        <article id="v1-6-11">
+            <h2>1.6.11 — 2026-12-29</h2>
+            <p class="meta"><code>batty</code> commands work in remote terminals without a question, an agent can bring a terminal to the front for you, and a Project has one folder that you open where you choose.</p>
+            <p><strong>Update your Macs at about the same time.</strong> Most of what is new in remote terminals needs 1.6.11 on the
+            server and on the Mac you look at. And a Shared Project that you save in 1.6.11 has no server setting any more, so Batty
+            1.6.10 on another Mac opens it on that Mac, unless you choose Open on Remote there.</p>
+            <p><strong>Restart agents that are already running, once.</strong> An agent that uses Batty's MCP server
+            keeps the tools it started with. From 1.6.11 on, a running agent gets new ones by itself after an update.</p>
+            <p><strong>Updating from 1.6.6 or earlier:</strong> quit programs that matter before you update, because the old terminal
+            helper still leads this one update, and in a very rare case running terminals could end.</p>
+            <h3>New</h3>
+            <ul>
+                <li><strong><code>batty</code> commands work in a remote terminal without a question.</strong> An agent there changes its
+                Session's name, color, symbol, Theme, background, Reminder and mute, renames Tabs, and saves the Session as a Project
+                or changes its Project, all at once, as in a local terminal. Until now you had to click Allow or Save each time. For
+                these, only the Mac you look at needs the update. In Settings &gt; Remote Terminals, Ask First under Requests from
+                programs is now <strong>Allow</strong>, also if you had chosen Ask First. Choose <strong>Never</strong> to refuse
+                everything. (#1339, #1345)</li>
+                <li><strong>Ask an agent to bring a terminal to the front.</strong> <code>batty terminal show</code> opens another
+                terminal of the same server at once and puts it in front in Batty with the keys, whichever Session was there. If it
+                can't, for example while you type in a text field, it says so within a few seconds. Batty stays behind other apps, and
+                a terminal that somebody else controls opens only to watch. <strong>What you type before the terminal is connected is
+                lost.</strong> That usually takes less than a second, but with a long history on a slow connection it can take many
+                seconds. (#1339, #1355)</li>
+                <li><strong>Every saved Project can be edited,</strong> by you and by an agent. A Project whose folder is missing, or
+                whose Tabs have folders outside it, can get another name, symbol, color or Theme, and Save isn't dimmed. The symbol
+                picker takes any SF Symbol name that you type or paste. Open Sessions show what <code>batty project edit</code>
+                changes, also if you had changed it there. (#1358)</li>
+                <li><strong>A Project has one folder, and you choose where to open it.</strong> Return opens it on this Mac,
+                Control-Return on a remote, at once if you have only one server. The folder needn't be on this Mac. Projects that had a
+                server keep their folder there, but <strong>now open on this Mac</strong> unless you choose the remote. That also holds
+                for <code>batty project open</code> in your scripts: add <code>--server</code>. (#1349)</li>
+                <li><strong>An agent in a remote terminal can show you a web page.</strong> <code>batty server serve &lt;folder&gt;
+                --open</code> and <code>batty server start --port &lt;n&gt; --open -- &lt;command&gt;</code> run a server in a Pane
+                beside the terminal, share its port on your tailnet while it runs, and open the page in your Mac's browser. Without
+                <code>--open</code> or <code>--tailnet</code> nothing is shared. <code>batty server list</code>, <code>wait</code> and
+                <code>stop</code> work too. Only the server needs 1.6.11, and Batty needn't be open there. The page needs Tailscale on
+                both computers. (#0992)</li>
+                <li><strong>Agents in a remote terminal can open Tabs, views and Sessions of their server.</strong> <code>batty tab
+                new</code>, <code>batty new</code>, and <code>batty pane split --view</code> for Git Status, Process Status, System
+                Metrics or Logs, which read the server and never your Mac. <code>--pane</code> opens beside a Pane that the same
+                terminal opened. (#0986, #1049, #1339)</li>
+                <li><strong>They can wait for a command and read what it printed.</strong> <code>batty pane split</code> takes
+                <code>--wait</code>, <code>--timeout</code> and <code>--notify</code>, and <code>batty pane output</code> prints the
+                last lines of a Pane or Tab that the same terminal opened, also after its command has ended. Only the server needs
+                1.6.11. (#0986, #1339)</li>
+                <li><strong>They can close what they opened.</strong> <code>batty pane close</code> now also takes the Pane away; until
+                now it only ended the command. <code>batty tab close</code> and <code>batty session close</code> work too. What the
+                terminal didn't open itself only disconnects and goes on running on the server. (#0986, #1339)</li>
+                <li><strong>They can move the focus, hide Panes and use the Bell Feed,</strong> only for their own server and in their
+                own Session: <code>batty pane focus</code>, <code>tab focus</code>, <code>session focus</code>, <code>pane hide</code>,
+                <code>pane show</code> and <code>batty bell</code>. These never take the keys from a terminal of your Mac or of another
+                server. (#1339)</li>
+                <li><strong>They can list and open your Projects on their server.</strong> <code>batty project list</code> shows only
+                those that you opened there or saved from a Session there. <code>batty project open</code> doesn't open one whose
+                startup commands you haven't approved, or that has views of your Mac. (#1339)</li>
+            </ul>
+            <h3>Changed</h3>
+            <ul>
+                <li><strong>⌘W now ends a remote terminal that only you use,</strong> as it does for one on your Mac. If a program runs
+                in it, Batty asks, and Return keeps it running. A terminal that another Mac, a program or an agent uses only
+                disconnects, as before. Close Other Tabs and closing a Session do the same, with at most one question. (#1331)</li>
+                <li><strong>⌥⌘W now disconnects a remote Tab</strong> and leaves its terminal running. It used to end the terminal. End
+                Remote Terminal… is still in the File menu, without a shortcut, and asks first when a program runs. A shortcut that you
+                had changed stays. (#1331)</li>
+                <li><strong>⌘W asks before it ends a program that you started on your Mac,</strong> such as <code>vim</code>, a build or
+                a dev server, also when you close other Tabs or a Session. At a shell prompt it asks nothing. Holding ⌘W down closes
+                only one Tab. (#0781, #1331)</li>
+                <li><strong>Remote Terminals has two sections, Connected and Disconnected,</strong> which you can collapse. A terminal
+                that needs you comes first in its section. Disconnected has every other terminal that this Mac may see, so Show All is
+                gone. Just type to search both sections; Return opens the highlighted terminal. Forget All Ended also forgets ended
+                terminals of yours whose output you have seen. (#1336)</li>
+                <li><strong>System Metrics lists the 10 processes that use the most memory or CPU.</strong> Click Show All for the rest.
+                (#1010)</li>
+                <li><strong><code>batty status</code> and <code>batty ping</code> in a remote terminal are about the Batty you look
+                at.</strong> They name your Mac and its version, or say why it takes no requests. <code>--on host</code> asks the Batty
+                on the server. Only the server needs 1.6.11. (#1346)</li>
+                <li><strong>Agents are told what works.</strong> <code>batty capabilities</code> and the MCP tools leave out what the
+                Batty you look at can't do. Replies name the command that shows another terminal, and tell the agent to leave answers
+                to you. (#1052, #1347)</li>
+            </ul>
+            <h3>Fixes</h3>
+            <ul>
+                <li><strong>A new Pane from a remote terminal no longer takes the keys from another computer's terminal.</strong> If you
+                typed in a Tab of your Mac in front of the agent's Tab, <code>batty pane split</code> there took the focus, and your
+                next keys went to the server. (#1339)</li>
+                <li><strong>A remote terminal on a slow connection is no longer cut off while its history is still loading.</strong>
+                (#1353)</li>
+                <li><strong>Saving a remote Session as a Project no longer picks <code>/</code> as the folder</strong> when its Tabs have
+                no folder in common. It takes the folder of the Tab in front, or of the terminal that asked. (#1345)</li>
+                <li><strong>An agent that runs in a remote terminal without a shell can save its Session as a Project.</strong> Batty
+                didn't know its folder and saved nothing. (#1350)</li>
+            </ul>
+        </article>
         <article id="v1-6-10">
             <h2>1.6.10 — 2026-12-28</h2>
             <p class="meta">Agents in remote terminals can split Panes, ⌘K switches Sessions, and bells that rang while Batty was closed are kept.</p>
