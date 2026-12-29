@@ -322,6 +322,8 @@ top-level project documents at the repo root (`PRD.md`, `Concepts.md`,
   before writing or rewriting any BattyKit unit test that waits on
   periodic work, a subprocess, or a deferred callback — see also
   `AGENTS.md` "Asynchronous tests (binding)".
+- [`design/remote-traffic.md`](design/remote-traffic.md) (#1352) — a
+  proposal for 1.8.0: less traffic for remote terminals on slow connections.
 - [`design/projects-sharing.md`](design/projects-sharing.md) (#0501) — shared
   versus local Projects: the definition / device-state split that is the sync
   contract (`ProjectSyncRecord`; `lastOpenedAt` and `approvedCommandsHash` never
