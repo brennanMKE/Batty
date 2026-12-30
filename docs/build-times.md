@@ -1,0 +1,95 @@
+# Build and test times
+
+What builds and tests cost, measured before and after each change of the module split (#0588). The numbers come from
+`tools/build-timings.py` (#1372), which says how each case is timed. Shown is the middle value of the runs.
+
+Mac: Apple silicon, 12 cores, 64 GB. Xcode 27.3 (27C47), Swift 6.4.4. Debug builds of Beta.
+
+## Baseline, December 30, 2026 (code of `8422f5963a`)
+
+| Case | Time | Runs |
+|---|---:|---|
+| App, clean | 66 s | 108, 66, 60 |
+| Unit tests, clean, after the app was built | 155 s | 155, 140, 159 |
+| App, nothing changed | 25 s | 25, 25, 27 |
+| Unit tests, nothing changed, build only | 5 s | 5, 5, 7 |
+| One small suite, already built | 4.5 s | 6.5, 4.4, 4.5 |
+| All 16,300 tests, already built | 329 s | 329, 330, 328 |
+
+The first clean build also filled `BattyKit/.build`, which the script phases use; the other two found it full.
+
+Build after one edit, without running a test. "Body" changes a value inside a function; "new function" adds one.
+
+| File | Builds | Body | New function |
+|---|---|---:|---:|
+| `AppStateStore.swift` (`BattyKit`) | tests | 17 s | 115 s |
+| `RemoteTerminalBridge.swift` (`BattyKit`) | tests | 17 s | 118 s |
+| `Logging.swift` (`BattyKit`) | tests | 17 s | 116 s |
+| `JSONNesting.swift` (`BattyXPCCore`) | tests | 7 s | 113 s |
+| `TabTitleFormatterTests.swift` (a test file) | tests | 59 s | 59 s |
+| `AppStateStore.swift` (`BattyKit`) | app | 35 s | 44 s |
+
+Three runs each; two for `RemoteTerminalBridge`, `Logging` and `JSONNesting`, one for `public` below.
+
+### What this says
+
+- **Debug builds are incremental,** and a changed function body is cheap.
+- **Any new declaration costs almost a clean test build.** `internal`, `package` and `public` cost the same (115, 116 and
+  109 s in `AppStateStore.swift`), and it makes no difference whether many files use the changed one or few. All 1,047 test
+  files are compiled again. Tests see `internal` declarations through `@testable`, so those count as changes for them too.
+- **Any edit of a test file costs 59 s.** 47 of them are one step on one core: writing the module description of
+  `BattyKitTests`. It covers the whole target, so only a smaller target makes it shorter.
+- **Linking is not a problem:** 1 to 3 s.
+- **The app alone is much cheaper to rebuild than the tests,** 44 s against 115 s after a new declaration.
+- **15 of the 25 s of an app build without a change are script phases.** Four of them call `swift build` twice each.
+- **The whole suite waits, it doesn't build:** 319 of 329 s are testing.
+
+So smaller **test** targets should help first, and smaller modules after that.
+
+### Why the whole suite takes 319 seconds (#1373)
+
+Nine samples of the test process, 4 seconds each, spread over one full run. They show what the main thread did; shares are rough.
+
+- **The main thread is busy about three quarters of the time.** Nearly all tests need it, so they queue: half of all tests
+  report more than 165 seconds, most of it waiting. More processes would help; more threads would not.
+- **About 30% goes into making app objects,** which most tests do for themselves: `AppStateStore`, `SessionRuntime`,
+  `TabRuntime`. In them, about 8% is libghostty's configuration for each terminal.
+- **About 10% is writing `UserDefaults`,** which asks another process each time. A store in memory would avoid that.
+- **Single tests hold everybody up.** One sample was taken up by a real open panel (`ProjectEditorFollowsStoreTests`), one by a slow
+  text split (`PasteAdmissionTests`), one by `AtlasOwnershipExperimentTests`, which belongs to the slow tier.
+
+## Test targets for the small modules, December 30, 2026 (#1375, steps 1 to 4)
+
+Six new test targets took over the tests that don't need `BattyKit`. `./build.sh unit <Suite>` builds only the target that
+has the suite. The same edits as in the baseline, build only:
+
+| Edit | Before | After |
+|---|---:|---:|
+| New function in `BattyXPCCore`, then its own tests | 113 s | 12 s |
+| New function in `BattyXPCCore`, then the tests of `batty` | 113 s | 21 s |
+| Body in `BattyXPCCore`, then its own tests | 7 s | 4.5 s |
+| Edit of a test file of `BattyXPCCore` | 59 s | 8 s |
+| Edit of a test file of `batty` | 59 s | 11 s |
+| New function in `BattyKit`, then its tests | 115 s | 111 s |
+| Body in `BattyKit`, then its tests | 17 s | 17 s |
+| Edit of a test file of `BattyKit` | 59 s | 55 s |
+| All tests, already built | 329 s | 340 s (one run) |
+
+Three runs each for `BattyXPCCore` with its own tests, otherwise two. "Before" for test files is `TabTitleFormatterTests.swift`.
+
+- **Work on the small modules is five to ten times faster.** Work on `BattyKit` is as slow as before: about 15,500 of the tests
+  are still in one target.
+- The whole suite didn't get faster. The test processes run one after the other.
+
+## Trials for the whole suite, December 30, 2026 (#1373)
+
+- **`-parallel-testing-enabled YES` with 4 workers:** no gain, 326 s. Xcode still used one test process.
+- **Four processes of `BattyKitTests` started by hand,** each with a quarter of the suites: all 15,466 tests passed in 211 s.
+  Three of the four needed 78 to about 130 s. The fourth waited for a single test, `typingAfterTheKeyAsks()`.
+- **That test took 120 s of real time,** also alone. It only passed because a hang guard expired. Fixed: 0.6 s.
+- **Again with that fix:** four processes need 134 s, six 131 s, one run each. Now `signalsArePassedOn()` holds the run up, with 124 s.
+- **With `signalsArePassedOn()` fixed as well** (its two waits for an ended writer took 60 s each; now 0.6 s for the suite): six processes
+  need 120 s, all tests passed. One process still needs 315 s: there both tests waited while others used the main thread.
+- **Not ready for everyday use yet.** In the last run with four processes `keysTypedAfterAPasteStayBehindIt()`
+  (`HostSupervisorPasteTests`) failed once, after 242 s. It passed in the four other runs with several processes and in the
+  whole suite. It needs a look before `./build.sh unit` runs several processes.
