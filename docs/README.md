@@ -11,6 +11,10 @@ top-level project documents at the repo root (`PRD.md`, `Concepts.md`,
 - [`code-base-report-2026-12.md`](code-base-report-2026-12.md) (#0588) — the size
   of every module and test target at the end of December 2026, what builds and
   tests cost, what ties `BattyKit` together, and a proposal for smaller modules.
+- [`design/module-map.md`](design/module-map.md) (#1374) — a proposal, not approved:
+  which parts of `BattyKit` depend on each other, by compiler index, the targets
+  to split it into, every circle and how to break it, and the order. Made with
+  `tools/module-map.py`.
 - [`bell-feed-capture.md`](bell-feed-capture.md) — the opt-in Bell Feed
   capture log (#0523): `bell-feed-capture.jsonl` in Application Support,
   one JSON Lines record per Bell event plus a later `summary` record, the

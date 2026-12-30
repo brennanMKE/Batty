@@ -1,0 +1,187 @@
+# Which proposed target holds each file of BattyKit/Sources/BattyKit, and what a target may import.
+# The order of the targets is the order of extraction.
+# Read by tools/module-map.py; the reasons are in docs/design/module-map.md. A proposal: nothing has moved.
+#
+#   target NAME: what it may import, only targets above it in this file, so the rules have no cycles
+#   holds TEXT
+#   paths, separated by spaces; * also matches folders; an exact path wins, then the longest pattern
+
+# The first three steps: two foundations, then the first feature. Then measure, and stop if it didn't help.
+
+target SystemSupport:
+holds logging, clock, files, folders, processes and their clean end, clipboard, login agents
+  Util/Logging.swift Util/ShellQuote.swift Util/ArgvZeroGuard.swift Util/FilePathInsertion.swift
+  Util/LoopbackLink.swift Util/PastedLines.swift Util/TUIAppRegistry.swift
+  Runtime/SchedulingClock.swift Testing/ManualSchedulingClock.swift Runtime/FailureLogGate.swift
+  Runtime/FirstAnswer.swift Runtime/FolderDisk.swift Runtime/FolderReads.swift Runtime/UserToolPath.swift
+  Runtime/ListeningPortScanner.swift Runtime/ProcessGroupStopper.swift Runtime/ProcessInspector.swift
+  Runtime/ServerJobOwnership.swift Runtime/TeardownReaper.swift Runtime/TeardownReapGate.swift
+  Runtime/PendingTeardownReapRegistry.swift Runtime/ProcessIdentifierFormatting.swift
+  Runtime/FootprintReader.swift Runtime/ClipboardReader.swift Runtime/ServerHTTPProbe.swift Runtime/TabRuntimeCLIPathSeam.swift
+  Model/AtomicFileWriter.swift Model/UserDataFolders.swift Model/FolderLinks.swift
+  Settings/BrokerAgentController.swift Runtime/HostTerminal/HostAgentController.swift XPC/AppEventWatcher.swift
+  BattyCLICoreReexport.swift BattyXPCCoreReexport.swift
+
+target PaneModel: SystemSupport
+holds what every kind of Pane and terminal shares: directions, kinds, IDs, content lifecycle, typed input, alerts, Reminder values
+  Model/LayoutModel.swift Model/PaneLayout.swift Model/UnrecognizedProjectPane.swift Model/LocalFolder.swift Runtime/WindowID.swift
+  Runtime/PaneContentLifecycle.swift Runtime/ForegroundActivity.swift
+  Runtime/CloseRefusal.swift Runtime/CommandExitNotice.swift Runtime/TypedLine.swift Runtime/LostLineGuard.swift
+  Runtime/RemoteTerminal/RemoteInputKind.swift Runtime/AlertFlood.swift Runtime/TerminalAlertRelay.swift
+  Runtime/PreconfirmedQuit.swift Commands/StuckMouseReportGuard.swift Model/SessionReminder.swift
+
+target HostTerminals: SystemSupport PaneModel
+holds local terminals that keep running when Batty quits: the helper, its connection, the bridge to a surface
+  Runtime/HostTerminal/*
+
+# More foundations: they know no feature. Split by subject, so that a change in one leaves the others alone.
+# RemoteModel is a small interface target, because 121 files use RemoteTerminalTypes.swift, most of them without
+# a connection.
+
+target Appearance: SystemSupport
+holds themes, colors, symbols, and the value types of backgrounds
+  Theme/BattyThemeCatalog.swift Theme/BattyThemes.swift Theme/PinnedThemes.swift Theme/Theme.swift
+  Theme/ThemeChrome.swift Theme/ThemePair.swift
+  Runtime/SessionColor.swift Model/ProjectSymbol.swift Model/SFSymbolCatalog.swift Model/ProjectAppearance.swift
+  Model/SidebarStyle.swift Settings/TerminalBackgroundSettings.swift Settings/SpanningBackground.swift
+
+target Controls: SystemSupport PaneModel Appearance
+holds small views and picker helpers that know no feature, and keyboard shortcuts
+  Shortcuts/* Util/FuzzyMatcher.swift Model/PickerCursor.swift Model/ProjectSymbolListCursor.swift
+  Model/ProjectPickerGridCursor.swift Views/BackgroundImagesScrollMonitor.swift Views/ThemeCard.swift
+  Views/ActiveOutline.swift Views/ComposingKeyPress.swift Views/DialogButtonRow.swift Views/GridSelection.swift
+  Views/ModalAlert.swift Views/OneOrTwoLineLayout.swift Views/OpacityPercentField.swift Views/PaneNoticeView.swift
+  Views/PickerHintBar.swift Views/StatusBadge.swift Views/WindowCornerOutline.swift Views/ReadStateHeaderActions.swift
+  Views/SymbolPickerSheet.swift
+
+target ImageFiles: SystemSupport Appearance
+holds image files on disk: import, digests, library, catalogs, downloads, sharing
+  Settings/AppWideBackgroundGate.swift Settings/BackgroundCatalog* Settings/BackgroundImage*
+  Settings/DownloadedImageCache.swift Settings/HostedImageStore.swift Settings/HostedThumbnailLoader.swift
+  Settings/SharedImageTransport.swift Settings/SpanningPicture.swift Settings/TabImageIdentity.swift
+  Settings/TerminalBackgroundImageImporter.swift Settings/URLSessionBackgroundCatalogFetcher.swift
+  Model/SharedImageSweep.swift Model/ProjectTabImage.swift Testing/FixtureBackgroundCatalogFetcher.swift
+
+target Preferences: SystemSupport PaneModel Appearance ImageFiles
+holds the app's settings, their keys and default values
+  Settings/SettingsPreferences.swift
+
+target RemoteModel: SystemSupport PaneModel
+holds the value types and errors of remote terminals, without the connection
+  Runtime/RemoteTerminal/RemoteTerminalTypes.swift Runtime/Gateway/RemoteTerminalError.swift Model/PaneSource.swift
+  Runtime/Gateway/RemoteDataSubscriptions.swift Runtime/RemoteViewStatus.swift Runtime/RemoteOptionalGroup.swift
+  Runtime/RemoteTerminal/BelfryTerminalTags.swift Runtime/RemoteTerminal/RemoteAgentLabels.swift
+  Runtime/RemoteTerminal/RemoteAgentStatus.swift Runtime/RemoteTerminal/RemoteTerminalDescription.swift
+  Runtime/RemoteTerminal/RemoteFilePath.swift Runtime/RemoteTerminal/RemoteHome.swift
+  Runtime/RemoteTerminal/RemoteSentCreate.swift Runtime/RemoteTerminal/RemoteServerModes.swift
+  Runtime/Gateway/RemoteHelperProblem.swift Runtime/Gateway/RemoteLocalNetworkHint.swift
+  Runtime/RemoteTerminal/RemoteCloseRule.swift Model/RunningProject/RunText.swift
+  Views/RemoteTerminals/RemoteTerminalListStrings.swift
+
+# Features: they don't import each other.
+
+target StatusViews: SystemSupport PaneModel Appearance Controls Preferences RemoteModel
+holds Git Status, Process Status, System Metrics, Logs, Storage and LM Studio
+  Model/Git* Runtime/Git* Runtime/RemoteGitStatusSource.swift Runtime/MissingFolderGitStatusSource.swift
+  Runtime/ServerFolderSuggestions.swift Runtime/Gateway/ServerFolderMemory.swift
+  Runtime/ProcessCPUDeltaTracker.swift Runtime/ProcessMetricsReader.swift Runtime/ProcessPickerFilter.swift
+  Runtime/ProcessStatus* Runtime/RemoteProcessStatusSource.swift
+  Runtime/System* Runtime/RemoteSystemMetricsSource.swift Runtime/SMCThermalReader.swift
+  Runtime/HIDThermalReader.swift Runtime/CPUTemperatureAggregation.swift
+  Runtime/Logs* Runtime/LocalLogsHistoryGate.swift Runtime/RemoteLogsSource.swift
+  Runtime/Storage* Runtime/LMStudio* Runtime/RemoteViewUnavailablePaneContent.swift
+  Runtime/UnavailableViewPaneContent.swift Runtime/RemoteViewRestoringPaneContent.swift
+  Views/GitStatusPaneView.swift Views/ProcessStatusPaneView.swift Views/SystemMetrics* Views/LogsPaneView.swift
+  Views/StoragePaneView.swift Views/LMStudio* Views/RemoteViewStateView.swift
+  Views/RemoteViewUnavailableView.swift Views/RemoteViewRestoringView.swift Views/RunningProcessPickerView.swift
+
+target Backgrounds: SystemSupport Appearance Controls ImageFiles Preferences
+holds the pickers for background images and catalogs, and their models
+  Model/Background* Model/HostedBackgroundsModel.swift
+  Views/BackgroundImagesView.swift Views/BackgroundSetsView.swift
+
+target SessionNames: SystemSupport Appearance
+holds suggestions for the name, color and symbol of a Session, and what is known of its folder
+  ProjectName/* Runtime/LocalFolders.swift Model/SessionNameCache.swift Util/NonProjectDirectory.swift
+
+target Alerts: SystemSupport PaneModel Preferences
+holds the Bell Feed, notifications and Reminders
+  Runtime/Bell* Runtime/FiredReminderStore.swift Runtime/ReminderScheduler.swift
+  Runtime/ScheduledReminderNotification.swift
+
+target Servers: SystemSupport PaneModel
+holds dev servers that Batty starts, and their sharing in the tailnet
+  Runtime/ServerBackend.swift Runtime/ServerEntry.swift Runtime/ServerEntryDisplay.swift
+  Runtime/ServerRegistry.swift Runtime/ServersToolbarVisibility.swift
+  Runtime/InAppStaticServerBackend.swift Runtime/StaticReloadBroadcaster.swift Runtime/TailnetSharing.swift
+  Runtime/PhotonServe.swift Testing/UITestTailscaleRunner.swift
+
+target Projects: SystemSupport PaneModel Appearance Controls ImageFiles Preferences RemoteModel
+holds Projects: storage, history, sharing, drafts, trust, and the values that describe a running Project
+  Model/Project* Model/RunningProject/* Model/RunTabPairing.swift Model/ICloudKeyValueProjectSyncBackend.swift
+  Model/PortablePath.swift Model/ProgramProjectRule.swift Model/UnopenedProjectFolder.swift
+  Model/CaptureText.swift Model/CapturedFolders.swift Model/SharedProjectImages.swift
+  Model/SaveSessionAsProjectMenu.swift Settings/ProjectBackgroundLibrary.swift
+  Runtime/Gateway/ProjectServerChoice.swift Runtime/ProjectRunEndStep.swift Runtime/ProjectRunOpenStep.swift
+  Runtime/ProjectSentStart.swift
+
+target RemoteTerminals: SystemSupport PaneModel Appearance Controls Preferences RemoteModel
+holds the connection to Belfry, its servers, and the bridge that shows a remote terminal
+  Runtime/RemoteTerminal/* Runtime/Gateway/* Settings/Remote* Runtime/RemoteTailnetDiscovery.swift
+  Commands/PendingRemoteEnd.swift Commands/PendingTakeOver.swift Util/HyperlinkOpener.swift
+
+# The workspace: it joins the features. The terminal path is in it and leaves BattyKit last.
+
+target Workspace: SystemSupport PaneModel HostTerminals Appearance Controls ImageFiles Preferences RemoteModel StatusViews Backgrounds SessionNames Alerts Servers Projects RemoteTerminals
+holds Windows, Sessions, Tabs, Panes, the one Surface registry, the terminal hosts and the core of AppStateStore
+  Runtime/* Model/SplitTree.swift Model/Session* Commands/PaneFocus.swift
+  Commands/PendingClipboardConfirmation.swift Commands/PendingCloseRequest.swift
+  Commands/TerminalSurfaceFocuser.swift Util/TabTitleFormatter.swift
+  Util/TerminalHostInstaller.swift Util/TerminalViewState+Polyfill.swift
+  Views/TerminalHostView.swift Theme/ThemePreference.swift Theme/AppearanceObserver.swift
+
+target RemoteTabs: SystemSupport PaneModel HostTerminals Appearance Controls ImageFiles Preferences RemoteModel StatusViews SessionNames Alerts Servers Projects RemoteTerminals Workspace
+holds opening, reconnecting and closing Tabs of remote terminals
+  Runtime/AppStateStore+Remote* Runtime/AppStateStore+CloseRemoteTab.swift Runtime/MissedAlertIntake.swift
+
+target SavedLayout: SystemSupport PaneModel HostTerminals Appearance ImageFiles Preferences RemoteModel StatusViews SessionNames Alerts Projects RemoteTerminals Workspace RemoteTabs
+holds what Batty writes down when it quits, and how it brings Windows and terminals back
+  Runtime/HostTerminal/HostLayout* Runtime/HostTerminal/LayoutDecodingLosses.swift Runtime/HostTerminal/HostRestore.swift
+  Runtime/HostTerminal/HostQuitSequence.swift
+
+target ProjectRuns: SystemSupport PaneModel Appearance Controls ImageFiles Preferences RemoteModel StatusViews SessionNames Alerts Projects RemoteTerminals Workspace RemoteTabs SavedLayout
+holds opening, saving, restoring and ending Projects in the workspace
+  Runtime/AppStateStore+Project* Runtime/AppStateStore+Run* Runtime/AppStateStore+RemoteProjectTags.swift
+  Runtime/ProjectRunOpener.swift Runtime/ProjectRunOpener+Restart.swift Runtime/RunArrangementSender.swift
+  Runtime/ProjectRunProblem.swift Runtime/Gateway/RunningProjects.swift Model/ProjectTreeBuilder.swift
+  Model/RunningProject/ShownArrangement.swift Model/RunningProject/KeptArrangementChanges.swift
+  Model/RunningProject/RunArrangement+Merge.swift
+
+target AgentAccess: SystemSupport PaneModel Appearance ImageFiles Preferences RemoteModel StatusViews Backgrounds SessionNames Alerts Servers Projects RemoteTerminals Workspace RemoteTabs SavedLayout ProjectRuns
+holds what the batty command and agents ask of the app
+  XPC/* Runtime/AppStateStore+Program* Runtime/AppStateStore+BackgroundListXPC.swift
+  Runtime/AppStateStore+BellCLI.swift Runtime/AppStateStore+CommandRun.swift Runtime/AppStateStore+EditVerbsXPC.swift
+  Runtime/AppStateStore+ProjectEndCLI.swift Runtime/AppStateStore+ProjectWriteXPC.swift
+  Runtime/AppStateStore+ProjectXPC.swift Runtime/AppStateStore+RemoteCLI.swift Runtime/ProgramClipboard.swift
+  Runtime/ProgramShowPlan.swift Runtime/BattyURLHandler.swift Runtime/AppStateStore+AgentSetup.swift
+  Settings/Agent* Settings/CLIInstaller.swift
+
+# Screens
+
+target ProjectScreens: SystemSupport PaneModel Appearance Controls ImageFiles Preferences RemoteModel SessionNames Projects RemoteTerminals Workspace RemoteTabs SavedLayout ProjectRuns
+holds the Project Editor, the Project Picker and their sheets
+  Views/Project* Views/EndProjectSheet.swift Views/OpenQuicklyView.swift Views/SaveSessionAsProject.swift
+  Views/StartAgainSheet.swift Views/RestartTabSheet.swift Views/Layout*
+
+target SettingsScreens: SystemSupport PaneModel HostTerminals Appearance Controls ImageFiles Preferences RemoteModel Backgrounds Alerts Servers Projects RemoteTerminals Workspace RemoteTabs AgentAccess
+holds the Settings window, the theme picker, the background editors, updates and Help
+  Views/*SettingsSection.swift Views/SettingsView.swift Views/ThemeSelectorView.swift
+  Views/BackgroundOverrideSettingsView.swift Views/TerminalBackgroundControls.swift
+  Shortcuts/ShortcutsSettingsView.swift Settings/PhotonSettingsModel.swift Updater/*
+  Runtime/HostTerminal/HostSettingsModel.swift Views/Help/*
+
+target BattyKit: SystemSupport PaneModel HostTerminals Appearance Controls ImageFiles Preferences RemoteModel StatusViews Backgrounds SessionNames Alerts Servers Projects RemoteTerminals Workspace RemoteTabs SavedLayout ProjectRuns AgentAccess ProjectScreens SettingsScreens
+holds windows, sidebar, Panes on screen, lists, menus; what the app target imports
+  BattyKit.swift Views/* Commands/* Util/LaunchWindowGuard.swift Util/WindowIDRegistrar.swift
+  Testing/UITestDriver.swift Testing/UITestGateway.swift
+  Runtime/MemoryPressureMonitor.swift Runtime/AppStateStore+MemoryPressure.swift Runtime/TerminalMetalMetricsLogger.swift
