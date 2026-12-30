@@ -4,6 +4,10 @@ Counted on December 29, 2026, at `56379b83fb` (just after the release of 1.6.11)
 Repeat the counts with `python3 -I tools/module-counts.py`.
 This is the starting point for splitting Batty into smaller modules (#0588). The work itself hasn't started.
 
+> **Corrected on December 30:** the compiler's own index shows a larger knot than the name search used here: 354 files with
+> 109,876 lines, not 235 files. 151 test files don't use `BattyKit`, not 133. The map of #1374 replaces the sections on what
+> holds `BattyKit` together and on the proposed modules.
+
 ## In short
 
 - **One module holds most of the app.** `BattyKit` has 622 source files and 141,875 lines, 77% of all lines in the

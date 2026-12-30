@@ -100,6 +100,16 @@ cd BattyKit && BATTY_FULL_TESTS=1 swift test     # package equivalent of --full
 open Batty.xcworkspace
 ```
 
+**Build little, and never clean to fix an error (user directive, 2026-12-30).** Times are in `docs/build-times.md`.
+
+- Assume that an error is real. Don't run a clean, and don't delete `.build` or DerivedData. If you suspect a stale build,
+  build in a second folder first; clean only if that build passes, and say so in your report.
+- Finish the related edits, then build once. Fix all reported errors before the next build.
+- While working, run only the suites you touched. `./build.sh unit <Suite>` builds just the test target that has the suite. Run
+  the whole suite once, before the merge.
+- Put a new test into the target of the highest module that it uses; into `BattyKitTests` only if it needs `BattyKit`.
+- One build at a time in a worktree, always through `./build.sh`, with its own flags. An agent that only reads doesn't build.
+
 **Build, unit and ui-typecheck output is captured, not streamed.** The full log goes to
 `build/checks/<stage>-<timestamp>.log`; the terminal gets a short tail ending in one ALL-CAPS
 line, `CHECK <STAGE>: PASSED|FAILED|ERROR [(detail)]`, and the exit code is 0 (passed), 1 (build
