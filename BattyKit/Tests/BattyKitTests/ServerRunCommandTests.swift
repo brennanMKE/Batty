@@ -39,7 +39,15 @@ nonisolated struct ServerRunCommandTests {
 
         /// Waits until the writer has ended without another word. It closes its output, which others
         /// wait for, a moment before this FIFO.
-        func end() async -> Bool { await next() == nil && writerHasEnded }
+        /// Looks first: a writer that has ended already causes no event.
+        func end() async -> Bool {
+            var byte: UInt8 = 0
+            switch read(handle.fileDescriptor, &byte, 1) {
+            case 0: return true
+            case 1...: return false
+            default: return await next() == nil && writerHasEnded
+            }
+        }
 
         /// 0 bytes without an error is the end; an open writer gives `EAGAIN`.
         var writerHasEnded: Bool {

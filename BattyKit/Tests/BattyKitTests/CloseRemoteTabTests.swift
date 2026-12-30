@@ -200,6 +200,10 @@ struct CloseRemoteTabTests {
                 tab.remoteBridge?.handleWrite(Data("make\r".utf8))
             }
             gate.put(.success(.terminals([Fixture.terminal()])))
+            if typed {
+                guard let wait = await f.clock.next(.seconds(1)) else { Issue.record("no wait"); return }
+                wait.end()
+            }
             await run.task?.value
             #expect(f.window.pendingCloseRequest?.message == "Batty couldn't check what is running on gordon.")
             f.expectNoEnd(tab, tab.remoteBridge)
