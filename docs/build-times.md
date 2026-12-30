@@ -93,3 +93,46 @@ Three runs each for `BattyXPCCore` with its own tests, otherwise two. "Before" f
 - **Not ready for everyday use yet.** In the last run with four processes `keysTypedAfterAPasteStayBehindIt()`
   (`HostSupervisorPasteTests`) failed once, after 242 s. It passed in the four other runs with several processes and in the
   whole suite. It needs a look before `./build.sh unit` runs several processes.
+
+## One `swift build` for the embedded programs, December 30, 2026 (#1372)
+
+`./build.sh` with nothing changed: **23 s before (23, 23, 23), 12 s after (12, 12, 12).**
+
+- "Embed CLI" builds all four embedded programs in one run; the other three phases only copy, sign and add their plist.
+- Xcode gives each script phase three `LLBUILD_…` ids that differ in every build. SwiftPM reads all package descriptions again
+  when its environment has changed, about 2 s. The phase removes these ids first.
+- "Bundle Ghostty Resources" still runs in every build. It takes 0.02 s, so nothing is gained by skipping it.
+- The result is the same: files, identifiers, flags and architectures in Debug, and in an unsigned Release build for
+  both architectures also the programs byte for byte.
+
+### The compilation cache: not kept
+
+`COMPILATION_CACHE_ENABLE_CACHING=YES` on the command line, everything clean, one run each, so differences of 40 s can be chance:
+
+| Case | Tests | then the app |
+|---|---:|---:|
+| Same folder, no cache (first run) | 233 s | 20 s |
+| Same folder, empty cache | 258 s | 19 s |
+| Same folder, filled cache, second DerivedData folder | 173 s | 17 s |
+| Fresh copy in another folder, no cache | 186 s | 46 s |
+| Fresh copy in another folder, filled cache | 193 s | 65 s |
+
+A fresh copy stands for a new worktree. It gets no faster: most lookups miss, probably because paths are part of the key.
+The cache takes 6 GB. Mapping the paths wasn't tried.
+
+## One `swift build` for the embedded programs, December 30, 2026 (#1372)
+
+| Case | Before | After |
+|---|---:|---:|
+| App, nothing changed | 23 s | 12 s |
+
+Three runs each. The four Embed phases started `swift build` eight times; now one start builds all four programs.
+
+**Compilation cache** (`COMPILATION_CACHE_ENABLE_CACHING=YES`), app and tests from nothing, one run each while other work ran:
+
+| Case | Without | Empty cache | Filled cache |
+|---|---:|---:|---:|
+| Same folder | 253 s | 277 s | 190 s |
+| Fresh copy of the project | 232 s | not timed | 258 s |
+
+It doesn't help a new worktree and takes 6 GB, so it stays off.

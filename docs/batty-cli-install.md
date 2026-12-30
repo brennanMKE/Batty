@@ -637,6 +637,12 @@ rm -f "${dest}/batty"
 /bin/cp -f "${built}" "${dest}/batty"
 ```
 
+Since `#1372` the phase builds all four embedded programs with one
+`swift build --target EmbeddedPrograms` (a target without code in `Package.swift`)
+and writes the bin path to `$(DERIVED_FILE_DIR)/embedded-programs-path`.
+`Embed Broker`, `Embed Host` and `Embed Gateway` take their programs from there and
+build nothing. A new embedded program must also become a dependency of that target.
+
 The phase sets `alwaysOutOfDate = 1`, so Xcode runs it on every build
 regardless of `inputPaths`/`outputPaths` — it declares no `inputPaths` at
 all. Its declared output path,

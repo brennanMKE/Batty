@@ -206,8 +206,8 @@ no secrets:
 ## Embedded binaries
 
 The `batty` CLI and the `BattyBroker` launch agent are built with
-`swift build` by the "Embed CLI" and "Embed Broker" run-script phases. Those
-phases copy them into `Contents/Resources/bin/`. Two things follow (#0273):
+`swift build` by the "Embed CLI" run-script phase. That phase and "Embed Broker"
+copy them into `Contents/Resources/bin/`. Two things follow (#0273):
 
 - **They are sealed as resources, not as nested code.** `codesign --deep
   --strict` never inspects them, so an ad-hoc signature there passes every

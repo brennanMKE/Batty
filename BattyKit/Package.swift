@@ -193,6 +193,13 @@ let package = Package(
             dependencies: ["BattyGatewayCore", "GatewayProtocol", "BattyXPCCore", "HostProtocol"],
             swiftSettings: swiftSettings
         ),
+        // No code of its own: `swift build --target EmbeddedPrograms` builds the four programs that
+        // Batty.app embeds in one run. The "Embed CLI" phase uses it.
+        .target(
+            name: "EmbeddedPrograms",
+            dependencies: ["batty", "BattyBroker", "BattyHost", "BattyGateway"],
+            swiftSettings: swiftSettings
+        ),
         // Renders website/docs/snippets/ (tools/build-agent-snippets.sh).
         .executableTarget(
             name: "BattyAgentSnippets",

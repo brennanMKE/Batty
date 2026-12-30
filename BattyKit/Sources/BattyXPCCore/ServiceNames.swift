@@ -223,8 +223,8 @@ public nonisolated enum ServiceNames {
     // `batty` and `BattyBroker` are bare Mach-Os at `Contents/Resources/bin/`
     // with no adjacent `Info.plist`, so `Bundle.main` cannot resolve which
     // variant shipped them at runtime (#0270, #0277's "bare-Mach-O
-    // asymmetry"). The "Embed CLI" / "Embed Broker" build phases
-    // (`Batty.xcodeproj/project.pbxproj`) pass `-Xswiftc -DBATTY_VARIANT_BETA`
+    // asymmetry"). The "Embed CLI" build phase, which builds all embedded programs
+    // (`Batty.xcodeproj/project.pbxproj`), passes `-Xswiftc -DBATTY_VARIANT_BETA`
     // to `swift build` when `PRODUCT_BUNDLE_IDENTIFIER` is Beta's; absent
     // that flag, Prod is assumed. `current` is the only variant-*selecting*
     // piece of this file — every derivation above stays unconditional and

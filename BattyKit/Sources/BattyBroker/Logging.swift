@@ -14,7 +14,7 @@ import Foundation
 // #0279: the fallback used to be the Prod literal unconditionally, so the
 // Beta broker logged under Prod's subsystem regardless of which variant
 // launchd started. `ServiceNames.current` is baked at compile time via
-// `-Xswiftc -DBATTY_VARIANT_BETA` (the "Embed Broker" build phase), so this
+// `-Xswiftc -DBATTY_VARIANT_BETA` (the "Embed CLI" build phase), so this
 // fallback is variant-correct now.
 nonisolated enum Logging {
     static let subsystem = Bundle.main.bundleIdentifier ?? ServiceNames.appBundleIdentifier
