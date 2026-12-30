@@ -32,7 +32,7 @@ either.
 | On the host (fine) | Only in the guest |
 |---|---|
 | `./build.sh` (build only) | `./build.sh ui` (delegates here) |
-| `./build.sh unit` (`BattyKitTests`) | Anything that drives Batty's UI automatically |
+| `./build.sh unit` (the test targets of BattyKit) | Anything that drives Batty's UI automatically |
 | `./build.sh ui-typecheck` (`BattyUITests`, type-check only, #0442); running Batty yourself | `xcodebuild ... test` against `BattyUITests` |
 
 **No UI scripting on the host either.** `osascript` / System Events keystrokes go to
@@ -80,7 +80,7 @@ on the host instead of after a ~14-minute clone-to-finish cycle.
    **`BattyUITests` was removed from the `Batty (Beta)` and `Batty (Prod)` schemes' Test
    actions** (design choice from #0412's scope item 3): `xcodebuild test` builds every
    Testable listed in a scheme's Test action regardless of `-only-testing` filters — passing
-   `-only-testing:BattyKitTests` to `./build.sh unit` still tried to build `BattyUITests` and
+   `-only-testing:BattyKitTests` in `./build.sh unit` still tried to build `BattyUITests` and
    failed at this guard, verified on this host before the split. `BattyUITests` now lives
    only in its own scheme, **`Batty UI Tests`** (Curator's pattern), whose Test action holds
    just that one Testable; `tools/run-ui-tests-vm.sh` is the only thing that invokes it.
@@ -94,7 +94,7 @@ on the host instead of after a ~14-minute clone-to-finish cycle.
    explicit user sign-off to change) and `./build.sh ui` no longer calls it. It does **not**
    reach the host guard: it builds with `SCHEME="Batty (Beta)"`, which no longer lists
    `BattyUITests` in its Test action (the scheme split above moved it out), so its
-   `build-for-testing` builds only the app plus `BattyKitTests`/`BattyTests` and never touches
+   `build-for-testing` builds only the app plus BattyKit's test targets and `BattyTests` and never touches
    the guarded target. The script instead dies on its own next step — the re-sign of
    `BattyUITests-Runner.app`, which this build never produces — with a "Runner not found"
    style failure. Still safe (nothing under `BattyUITests` builds and nothing launches), but

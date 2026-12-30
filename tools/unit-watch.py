@@ -42,7 +42,7 @@ THREAD_START = {"start_wqthread", "thread_start"}
 IN_SYSTEM_CALL = {"8", "10"}
 # Ordinary code in the same library that a busy thread is often in.
 KERNEL_LIBRARY_CODE = re.compile(r"^(mach_\w+_time(_\w+)?|_*commpage_\w+|_*mem\w+|_*str\w+)$")
-TEST_FRAME = re.compile(r"^(\w+Tests\.\w+\(.*?\))  \(in BattyKitTests\)")
+TEST_FRAME = re.compile(r"^(\w+Tests\.\w+\(.*?\))  \(in \w+Tests\)")
 
 
 class StillWatch:

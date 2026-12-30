@@ -14,7 +14,9 @@ network (the Haiku summary is disabled).
 import contextlib
 import importlib.util
 import io
+import json
 import os
+import subprocess
 import sys
 import tempfile
 from pathlib import Path
@@ -437,6 +439,37 @@ TIMEOUT_CASES = [
 ]
 
 
+def bundles(**tests):
+    return {"testNodes": [{"nodeType": "Test Plan", "children": [
+        {"nodeType": "Unit test bundle", "name": name, "children": [
+            {"nodeType": "Test Suite", "name": "ThingTests", "children": [
+                {"nodeType": "Test Case", "nodeIdentifier": f"ThingTests/test{i}(_:)"} for i in range(count)]}]}
+        for name, count in tests.items()]}]}
+
+
+TWO_RUNS = ["✔ Test run with 90 tests in 1 suite passed after 2.066 seconds.",
+            "✔ Test run with 7 tests in 1 suite passed after 0.066 seconds."]
+# What a run must have a result of: ATests and BTests, or the filters at the end.
+# (name, rc, log lines, xcresult summary, the bundle's tests or None if they can't be read, expected code, expected last line, filters)
+TARGET_CASES = [
+    ("both targets have results", 0, TWO_RUNS, PASS_90, bundles(ATests=2, BTests=1), 0, PASSED_90),
+    ("a target isn't in the bundle", 0, TWO_RUNS, PASS_90, bundles(ATests=2), 2, "CHECK UNIT: ERROR (no tests ran in BTests)"),
+    ("a target has no test in the bundle", 0, TWO_RUNS, PASS_90, bundles(ATests=0, BTests=1),
+     2, "CHECK UNIT: ERROR (no tests ran in ATests)"),
+    ("the bundle's tests can't be read, two processes", 0, TWO_RUNS, PASS_90, None, 0, PASSED_90),
+    ("the bundle's tests can't be read, one process", 0, TWO_RUNS[:1], PASS_90, None,
+     2, "CHECK UNIT: ERROR (1 of 2 test targets ran)"),
+    ("no bundle: the counts of two processes are added", 0, TWO_RUNS, None, None, 0, "CHECK UNIT: PASSED (97 tests)"),
+    ("a failure is reported before a missing target", 65, ["** TEST FAILED **"], FAIL_90, bundles(ATests=2),
+     1, "CHECK UNIT: FAILED (1 test, 0 compile errors)"),
+    ("every filter ran", 0, TWO_RUNS[:1], PASS_90, bundles(ATests=2), 0, PASSED_90,
+     "ATests/ThingTests", "ATests/ThingTests/test1(_:)", "ATests"),
+    ("a filter matched nothing beside one that ran", 0, TWO_RUNS[:1], PASS_90, bundles(ATests=2),
+     2, "CHECK UNIT: ERROR (no tests ran in ATests/Thing)", "ATests/ThingTests", "ATests/Thing"),
+    ("filters in one target, the bundle can't be read", 0, TWO_RUNS[:1], PASS_90, None, 0, PASSED_90, "ATests/A", "ATests/B"),
+]
+
+
 def run(stage, rc, lines, summary, workdir, extra_argv=()):
     log = Path(workdir) / ("xcodebuild.log" if lines is None else f"{stage}-case.log")
     if lines is not None:
@@ -473,6 +506,22 @@ def main():
         failures += not ok
         print(f"{'ok  ' if ok else 'FAIL'} parse_executed {line.strip()[:60]!r}" +
               ("" if ok else f": got {got}, want {want}"))
+    real_run = cr.subprocess.run
+    for name, rc, lines, summary, tests, want_code, want_last, *filters in TARGET_CASES:
+        def answer(command, **options):
+            if "xcresulttool" not in command:
+                return real_run(command, **options)
+            return subprocess.CompletedProcess(command, 0 if tests else 1, json.dumps(tests) if tests else "", "")
+        cr.subprocess.run = answer
+        try:
+            with tempfile.TemporaryDirectory() as workdir:
+                code, out = run("unit", rc, lines, summary, workdir, [a for f in filters or ["ATests", "BTests"] for a in ("--must-run", f)])
+        finally:
+            cr.subprocess.run = real_run
+        ok = code == want_code and out[-1] == want_last
+        failures += not ok
+        print(f"{'ok  ' if ok else 'FAIL'} targets: {name}" +
+              ("" if ok else f": got exit {code}, {out[-1]!r}; want exit {want_code}, {want_last!r}"))
     real_haiku = cr.haiku_summary
     for name, stage, rc, lines, extra, want_code, want_last, must, must_not, *stub in UI_CASES + UNIT_ISSUE_CASES:
         cr.haiku_summary = (lambda *_: (HAIKU, None)) if HAIKU in must else real_haiku
@@ -557,7 +606,7 @@ def main():
     failures += not ok
     print(f"{'ok  ' if ok else 'FAIL'} timed_out_tests with no testFailures key" + ("" if ok else f": got {got}"))
     total = len(CASES) + len(EXECUTED_CASES) + len(UI_CASES) + len(UNIT_ISSUE_CASES) + len(SELECTION_CASES) + len(TIMEOUT_CASES) \
-        + len(STALLED_CASES) + 2
+        + len(STALLED_CASES) + len(TARGET_CASES) + 2
     print(f"{total - failures}/{total} passed")
     return 1 if failures else 0
 

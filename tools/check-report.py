@@ -28,7 +28,8 @@ test counts. For unit, an issue that Swift Testing prints in the log fails the
 run too, unless it is a known issue: one recorded after its test ended is in
 neither the exit status nor the bundle (#1221). So does a "left behind:" line,
 which the test process prints at its end for each item it made outside its own
-temporary folder (#1287). Other log patterns only label
+temporary folder (#1287). --must-run names a test target or a filter
+(`<Target>/<Suite>/<test>()`): one that has no result makes a passed run an ERROR. Other log patterns only label
 the failure and build the digest: test logs carry runtime "error:" lines on passing runs, and neither
 xcodebuild nor swiftc exits 0 after a compile error, so error lines are not
 counted at all when the exit status is 0. For unit and ui, a bare "error:"
@@ -45,7 +46,7 @@ the final line never depend on that summary.
     tools/check-report.py --stage {build,unit,ui-typecheck,ui} --log PATH --rc N
                           [--xcresult PATH] [--duration SECS] [--missing NAME ...]
                           [--expected PATH] [--guest-limit SECS] [--host-limit SECS]
-                          [--step NAME] [--stalled PATH]
+                          [--step NAME] [--stalled PATH] [--must-run TARGET[/FILTER] ...]
 """
 
 import argparse
@@ -195,6 +196,35 @@ def read_xcresult_finished(path):
                 and node.get("result") in ("Passed", "Failed", "Skipped", "Expected Failure")):
             finished.add((node.get("nodeIdentifier") or "").removesuffix("()"))
     return finished
+
+
+def without_results(path, wanted, log_lines):
+    """What to say about the test targets and filters that ran no test, or None."""
+    try:
+        out = subprocess.run(
+            ["xcrun", "xcresulttool", "get", "test-results", "tests", "--path", path, "--compact"],
+            capture_output=True, text=True, timeout=120,
+        )
+        plans = json.loads(out.stdout).get("testNodes", []) if out.returncode == 0 else None
+    except (OSError, TypeError, subprocess.TimeoutExpired, json.JSONDecodeError):
+        plans = None
+    if plans is None:
+        # Each target has a test process of its own, which prints a total.
+        targets = {name.partition("/")[0] for name in wanted}
+        runs = sum(bool(ST_RUN.match(line)) for line in log_lines)
+        return f"{runs} of {plural(len(targets), 'test target')} ran" if runs < len(targets) else None
+    ran = set()
+    nodes = [(b.get("name"), node) for plan in plans for b in plan.get("children") or [] for node in b.get("children") or []]
+    while nodes:
+        target, node = nodes.pop()
+        if node.get("nodeType") != "Test Case":
+            nodes += [(target, child) for child in node.get("children") or []]
+            continue
+        # `Target/Suite/test()` counts for itself and for all that hold it.
+        parts = f"{target}/{node.get('nodeIdentifier') or ''}".replace("`", "").split("/")
+        ran.update("/".join(parts[:i]) for i in range(1, len(parts) + 1))
+    missing = [name for name in wanted if name.replace("`", "") not in ran]
+    return f"no tests ran in {', '.join(missing)}" if missing else None
 
 
 def read_cases(log_lines):
@@ -513,7 +543,8 @@ def parse(log_lines, stage, xcresult, root, rc):
             for line in log_lines:
                 m = ST_RUN.match(line)
                 if m:
-                    tests["total"] = int(m.group(1))
+                    # One line for each test process, so for each test target.
+                    tests["total"] = (tests["total"] or 0) + int(m.group(1))
             executed = None
             for line in log_lines:
                 parsed = parse_executed(line)
@@ -811,6 +842,7 @@ def main():
     ap.add_argument("--host-limit", type=int, help="the step's time limit on the host, in seconds (ui)")
     ap.add_argument("--step", default="test step", help="what the limits apply to, e.g. 'build step' (ui)")
     ap.add_argument("--stalled", help="the note tools/unit-watch.py may have written (unit)")
+    ap.add_argument("--must-run", action="append", default=[], help="a test target or filter that must have a result (unit)")
     args = ap.parse_args()
     stalled = read_stalled(args.stalled) if args.stage == "unit" else {}
     run_ended = stalled.get("ended") == "yes"
@@ -861,6 +893,12 @@ def main():
     else:
         outcome, detail, code = classify(args.stage, args.rc, compile_errors, tests, build_failed, missing)
 
+    untested = None
+    if args.stage == "unit" and args.must_run and outcome == "PASSED":
+        untested = without_results(xcresult, args.must_run, log_lines)
+        if untested:
+            outcome, detail, code = "ERROR", untested, 2
+
     if run_ended:
         outcome, code = "ERROR", 2
         detail = (f"the test process stood still for {stalled.get('seconds', '?')} s; "
@@ -880,6 +918,8 @@ def main():
         if detail and detail.startswith("results not retrieved from guest"):
             digest.insert(0, f"Results were not retrieved from the guest: {', '.join(missing)}; "
                              "see the runner's pull messages above.")
+        elif untested:
+            digest.insert(0, f"The tests that ran passed, but {untested}. Expected results of: {', '.join(args.must_run)}")
         elif detail == "no tests ran":
             digest.insert(0, "No tests ran: the test filter matched nothing, or the test bundle never executed.")
         elif not digest and (cut or run_ended or (selection and args.rc == 0)):

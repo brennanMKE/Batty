@@ -208,15 +208,68 @@ let package = Package(
         // Registers an XCTest observer that runs libghostty's global init at test-bundle start,
         // gives the test process a private pasteboard in place of the user's clipboard,
         // gives it a temporary folder of its own, refuses to start the user's programs, and keeps XCTest from opening the user's address book.
-        // Only BattyKitTests depends on it.
+        // Every test target needs it; BattyTestSupport holds the Swift half and brings it along.
         .target(
             name: "BattyTestBootstrap",
             linkerSettings: [.linkedFramework("AppKit"), .linkedFramework("XCTest")]
         ),
+        // Test helpers that need no module of Batty, for all test targets: `TestSupport.swift` in
+        // each of them exports it to the target's other files. It also defines the C functions that BattyTestBootstrap asks
+        // before a program starts or the pasteboard is used; no other target may define them.
+        .target(
+            name: "BattyTestSupport",
+            dependencies: ["BattyTestBootstrap"],
+            path: "Tests/BattyTestSupport",
+            swiftSettings: swiftSettings
+        ),
+        // The helpers themselves, and the audits that read source files.
+        .testTarget(
+            name: "BattyTestSupportTests",
+            dependencies: ["BattyTestSupport", "BattyTestBootstrap"],
+            swiftSettings: swiftSettings
+        ),
+        // A test target links only the modules it tests, so a change in one of them builds little.
+        .testTarget(
+            name: "BattyXPCCoreTests",
+            dependencies: ["BattyXPCCore", "BattyTestSupport", "BattyTestBootstrap"],
+            swiftSettings: swiftSettings
+        ),
+        // BattyCLICore and BattyChannelCore, which both build only on BattyXPCCore.
+        .testTarget(
+            name: "BattyCLICoreTests",
+            dependencies: ["BattyCLICore", "BattyChannelCore", "BattyXPCCore", "BattyTestSupport", "BattyTestBootstrap"],
+            swiftSettings: swiftSettings
+        ),
+        // PTYShim, HostProtocol and BattyHostCore.
+        .testTarget(
+            name: "BattyHostTests",
+            dependencies: ["BattyHostCore", "HostProtocol", "PTYShim", "BattyTestSupport", "BattyTestBootstrap"],
+            swiftSettings: swiftSettings
+        ),
+        // GatewayProtocol and BattyGatewayCore.
+        .testTarget(
+            name: "BattyGatewayTests",
+            dependencies: [
+                "GatewayProtocol", "BattyGatewayCore", "BattyXPCCore", "BattyTestSupport", "BattyTestBootstrap",
+                .product(name: "BelfryProtocol", package: "Belfry"),
+                .product(name: "BelfryIdentity", package: "Belfry"),
+            ],
+            swiftSettings: swiftSettings
+        ),
+        // The batty program.
+        .testTarget(
+            name: "BattyCommandsTests",
+            dependencies: [
+                "batty", "BattyCLICore", "BattyXPCCore", "BattyTestSupport", "BattyTestBootstrap",
+                .product(name: "ArgumentParser", package: "swift-argument-parser"),
+            ],
+            swiftSettings: swiftSettings
+        ),
+        // Everything that needs BattyKit itself, and tests that share a fixture with those.
         .testTarget(
             name: "BattyKitTests",
             dependencies: [
-                "BattyKit", "batty", "BattyHostCore", "HostProtocol", "PTYShim", "BattyTestBootstrap",
+                "BattyKit", "batty", "BattyHostCore", "HostProtocol", "PTYShim", "BattyTestBootstrap", "BattyTestSupport",
                 "BattyGatewayCore", "GatewayProtocol", "BattyChannelCore", "BattyServe",
                 .product(name: "ArgumentParser", package: "swift-argument-parser"),
                 .product(name: "BelfryProtocol", package: "Belfry"),

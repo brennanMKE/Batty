@@ -636,10 +636,23 @@ Collects Batty Beta and Belfry Beta diagnostics (versions and signatures, the Be
 
 The redaction, paired-server extraction, crash-report filter and log predicate live in `collect-beta-diagnostics.py` (run with `python3 -I`), which must sit beside the script. Selftest: `python3 -I tools/collect-beta-diagnostics-selftest.py` (stubs `log`, `launchctl`, `codesign`, `batty-beta` and `belfry-beta`; never queries the host). User-facing README: `docs/beta-diagnostics.md`.
 
+## unit-targets.py and unit-test-list.py (#1375)
+
+`unit-targets.py` knows the unit test targets of BattyKit. `build.sh unit` gives it the filters and gets the scheme to use, the targets in it and the values for `-only-testing`. `xcodebuild` builds all testables of a scheme, so filters that are all in one target use the scheme named like that target; otherwise it is `BattyKit Unit Tests`. A filter that names no suite or test, or a suite that is in two targets, is an error before the build. So is a target that is missing in the scheme, in `BattyKit/Tests` or in `BattyKit/Package.swift`. After the run, `check-report.py --must-run` reports `CHECK UNIT: ERROR (no tests ran in <target or filter>)` for a filter that matched no test, or, without filters, for a target without a result. That catches what the text search can't see, such as a nested suite without its outer one.
+
+`unit-test-list.py <bundle.xcresult>` prints one line for each test of a run, without its target. Compare the lists of two `./build.sh unit --full` runs to prove that moving tests lost none:
+
+```bash
+python3 -I tools/unit-test-list.py build/checks/unit-<before>.xcresult > before.txt
+python3 -I tools/unit-test-list.py build/checks/unit-<after>.xcresult | diff before.txt -
+python3 -I tools/unit-targets-selftest.py      # also checks the schemes and symbol lists of this checkout
+python3 -I tools/unit-test-list-selftest.py
+```
+
 ## unit-watch.py (#1220)
 
 `build.sh` runs it beside `xcodebuild test` in the `unit` stage. When the CPU time of this run's own test process hasn't grown for 90 s, it takes a `sample`. If that shows a suspended process, which an open macOS permission dialog can cause, it ends the run, and `check-report.py` reports `CHECK UNIT: ERROR` with exit code 2. If the process is only idle, the run goes on and the 10-minute allowance applies. The sample is kept in `build/checks/kept/stalled-<run>/`.
 
 `python3 tools/unit-watch-selftest.py` covers the logic and samples two small programs that it starts itself (about 5 s). `python3 tools/check-report-selftest.py` covers the report.
 
-`unit-keep-symbols.txt` lists the local symbols that the unit test binary keeps (#1321): test functions, helpers and their async parts, so that a sample and a printed stack still name them. Patterns only, no comments: the linker reads the file.
+`unit-keep-symbols.txt` lists the local symbols that each unit test binary keeps (#1321), three patterns for each test target: test functions, helpers and their async parts, so that a sample and a printed stack still name them. Patterns only, no comments: the linker reads the file.

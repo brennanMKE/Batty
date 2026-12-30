@@ -37,30 +37,27 @@ import Testing
     }
 
     @Test func noTestNamesTheGeneralPasteboard() throws {
-        let tests = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
-        let exempt: Set = ["GeneralPasteboardGuardTests.swift", "GeneralPasteboardGuard.swift"]
-        #expect(try Self.filesNamingTheGeneralPasteboard(under: tests).subtracting(exempt) == [])
+        let exempt: Set = ["GeneralPasteboardGuardTests.swift", "GeneralPasteboardGuard.swift", "TestProcessGuards.swift"]
+        #expect(try Self.filesNamingTheGeneralPasteboard(in: TestSources.swiftFiles()).subtracting(exempt) == [])
     }
 
     @Test func onlyTheClipboardFileNamesItInSources() throws {
         let sources = URL(fileURLWithPath: #filePath)
             .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
             .appendingPathComponent("Sources/BattyKit")
-        #expect(try Self.filesNamingTheGeneralPasteboard(under: sources) == ["ClipboardReader.swift"])
+        let enumerator = try #require(FileManager.default.enumerator(at: sources, includingPropertiesForKeys: nil))
+        let files = enumerator.compactMap { $0 as? URL }.filter { $0.pathExtension == "swift" }
+        #expect(try Self.filesNamingTheGeneralPasteboard(in: files) == ["ClipboardReader.swift"])
     }
 
     /// `NSPasteboard(name: .general)` too: the replacement doesn't cover it.
-    private static func filesNamingTheGeneralPasteboard(under root: URL) throws -> Set<String> {
-        let enumerator = try #require(FileManager.default.enumerator(at: root, includingPropertiesForKeys: nil))
-        var scanned = 0
+    private static func filesNamingTheGeneralPasteboard(in files: [URL]) throws -> Set<String> {
         var found: Set<String> = []
-        for case let url as URL in enumerator where url.pathExtension == "swift" {
-            scanned += 1
+        for url in files {
             if try String(contentsOf: url, encoding: .utf8).contains(/NSPasteboard\s*(\.general\b|\(\s*name:\s*\.general\b)/) {
                 found.insert(url.lastPathComponent)
             }
         }
-        #expect(scanned > 0, "no sources under \(root.path)")
         return found
     }
 }

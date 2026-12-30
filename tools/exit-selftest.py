@@ -231,6 +231,18 @@ while [[ -e @DIR@/pids ]] && kill -0 @SELFTEST@; do wait; /bin/sleep 0.2; done
 """
 
 
+# The real one reads the schemes and the tests, which aren't copied.
+UNIT_TARGETS = """import sys
+if "NoSuchTests" in sys.argv:
+    print("no suite named NoSuchTests")
+    sys.exit(2)
+print("scheme=BattyKit Unit Tests" if len(sys.argv) == 1 else "scheme=OneTests")
+print("targets=OneTests,TwoTests" if len(sys.argv) == 1 else "targets=OneTests")
+for f in sys.argv[1:]:
+    print(f"only=OneTests/{f}")
+"""
+
+
 def build(scripts):
     def bench(active="Prod"):
         b = Bench(scripts)
@@ -241,6 +253,7 @@ def build(scripts):
         if active:
             b.active.write_text(b.before)
         b.stand_in("xcodebuild", XCODEBUILD)
+        (b.repo / "tools/unit-targets.py").write_text(UNIT_TARGETS)
         disk(b, 500)
         return b
 
@@ -331,6 +344,25 @@ def build(scripts):
             if not error and action == ["build"] and rc != 0:
                 problems.append((rc, out[-3:]))
             expect(f"build.sh {action[0]}, {gb} GB free, limit {limit or 'as it is'}", problems)
+    for filters, scheme, only in (([], "BattyKit Unit Tests", []), (["ATests", "BTests/two words()"], "OneTests",
+                                  ["-only-testing:OneTests/ATests", "-only-testing:OneTests/BTests/two words()"]),
+                                  (["ATests", "NoSuchTests"], None, None)):
+        with bench() as b:
+            b.stand_in("xcodebuild", '#!/bin/zsh -f\nprint -rl -- "$@" > @DIR@/called\nprint "✔ Test run with 3 tests passed after 1 seconds."\n')
+            rc, out = b.end(b.start("build.sh", "unit", "--full", *filters))
+            called = (b.dir / "called").read_text().splitlines() if (b.dir / "called").exists() else None
+            problems = wrong(b, None)
+            if scheme is None:
+                want = (2, "CHECK UNIT: ERROR (no suite named NoSuchTests)")
+                problems += ["xcodebuild was started"] if called else []
+            else:
+                # One process ran, so a run without a filter misses a target.
+                want = (0, "CHECK UNIT: PASSED (3 tests)") if only else (2, "CHECK UNIT: ERROR (1 of 2 test targets ran)")
+                if not called or called[called.index("-scheme") + 1] != scheme or [a for a in called if a.startswith("-only-testing")] != only:
+                    problems.append(called)
+            if (rc, out[-1]) != want:
+                problems.append((rc, out[-3:]))
+            expect(f"build.sh unit --full {' '.join(filters)}".rstrip(), problems)
     for action in (["terminate"], ["clean", "terminate"]):
         with bench() as b:
             for name in ("pkill", "killall", "pgrep", "osascript", "xcodebuild"):

@@ -50,6 +50,66 @@
             skipped = "NO">
             <BuildableReference
                BuildableIdentifier = "primary"
+               BlueprintIdentifier = "BattyTestSupportTests"
+               BuildableName = "BattyTestSupportTests"
+               BlueprintName = "BattyTestSupportTests"
+               ReferencedContainer = "container:BattyKit">
+            </BuildableReference>
+         </TestableReference>
+         <TestableReference
+            skipped = "NO">
+            <BuildableReference
+               BuildableIdentifier = "primary"
+               BlueprintIdentifier = "BattyXPCCoreTests"
+               BuildableName = "BattyXPCCoreTests"
+               BlueprintName = "BattyXPCCoreTests"
+               ReferencedContainer = "container:BattyKit">
+            </BuildableReference>
+         </TestableReference>
+         <TestableReference
+            skipped = "NO">
+            <BuildableReference
+               BuildableIdentifier = "primary"
+               BlueprintIdentifier = "BattyCLICoreTests"
+               BuildableName = "BattyCLICoreTests"
+               BlueprintName = "BattyCLICoreTests"
+               ReferencedContainer = "container:BattyKit">
+            </BuildableReference>
+         </TestableReference>
+         <TestableReference
+            skipped = "NO">
+            <BuildableReference
+               BuildableIdentifier = "primary"
+               BlueprintIdentifier = "BattyHostTests"
+               BuildableName = "BattyHostTests"
+               BlueprintName = "BattyHostTests"
+               ReferencedContainer = "container:BattyKit">
+            </BuildableReference>
+         </TestableReference>
+         <TestableReference
+            skipped = "NO">
+            <BuildableReference
+               BuildableIdentifier = "primary"
+               BlueprintIdentifier = "BattyGatewayTests"
+               BuildableName = "BattyGatewayTests"
+               BlueprintName = "BattyGatewayTests"
+               ReferencedContainer = "container:BattyKit">
+            </BuildableReference>
+         </TestableReference>
+         <TestableReference
+            skipped = "NO">
+            <BuildableReference
+               BuildableIdentifier = "primary"
+               BlueprintIdentifier = "BattyCommandsTests"
+               BuildableName = "BattyCommandsTests"
+               BlueprintName = "BattyCommandsTests"
+               ReferencedContainer = "container:BattyKit">
+            </BuildableReference>
+         </TestableReference>
+         <TestableReference
+            skipped = "NO">
+            <BuildableReference
+               BuildableIdentifier = "primary"
                BlueprintIdentifier = "BattyKitTests"
                BuildableName = "BattyKitTests"
                BlueprintName = "BattyKitTests"

@@ -210,17 +210,17 @@ nonisolated struct SignalCallSiteAuditTests {
         let allowed: Set<String> = ["ProcessSignal.swift", "SignalAudit.swift", "ProcessSignalTests.swift"]
         var offenders: [String] = []
         // Sources/batty is the CLI target, which no BattyKitTests test reaches.
-        for directory in ["Sources/BattyKit", "Sources/BattyServe", "Tests/BattyKitTests"] {
-            let root = packageRoot.appendingPathComponent(directory)
-            guard let enumerator = FileManager.default.enumerator(at: root, includingPropertiesForKeys: nil) else { continue }
-            for case let url as URL in enumerator where url.pathExtension == "swift" && !allowed.contains(url.lastPathComponent) {
-                let text = try String(contentsOf: url, encoding: .utf8)
-                for (index, line) in text.split(separator: "\n", omittingEmptySubsequences: false).enumerated() {
-                    let code = line.trimmingCharacters(in: .whitespaces)
-                    if code.hasPrefix("//") { continue }
-                    if try Self.sendsASignal(String(line)) {
-                        offenders.append("\(url.lastPathComponent):\(index + 1): \(code)")
-                    }
+        let sources = try ["Sources/BattyKit", "Sources/BattyServe"].flatMap { directory in
+            let enumerator = FileManager.default.enumerator(at: packageRoot.appendingPathComponent(directory), includingPropertiesForKeys: nil)
+            return try #require(enumerator).compactMap { $0 as? URL }.filter { $0.pathExtension == "swift" }
+        }
+        for url in try sources + TestSources.swiftFiles() where !allowed.contains(url.lastPathComponent) {
+            let text = try String(contentsOf: url, encoding: .utf8)
+            for (index, line) in text.split(separator: "\n", omittingEmptySubsequences: false).enumerated() {
+                let code = line.trimmingCharacters(in: .whitespaces)
+                if code.hasPrefix("//") { continue }
+                if try Self.sendsASignal(String(line)) {
+                    offenders.append("\(url.lastPathComponent):\(index + 1): \(code)")
                 }
             }
         }

@@ -142,7 +142,7 @@ and `PendingTeardownReapRegistryTests.drainSynchronouslyReapsEveryRegisteredEntr
 
 ## 2. Shared child-process readiness — `ChildProcessReadiness`
 
-`BattyKit/Tests/BattyKitTests/ChildProcessReadiness.swift` (test-only).
+`BattyKit/Tests/BattyTestSupport/ChildProcessReadiness.swift` (test-only).
 Awaits a child's "ready" signal as an event instead of blocking on
 `availableData` with no bound, or polling a plain file with `Thread.sleep`:
 
@@ -161,7 +161,7 @@ The child must go on after it, because what is in a FIFO is lost when its last d
 
 `bound` is a **hang guard only** — it resolves `false` on expiry, and that
 is never how the wait normally succeeds. `ResumeOnce<T>`
-(`BattyKit/Tests/BattyKitTests/ResumeOnce.swift`) guarantees the readability
+(`BattyKit/Tests/BattyTestSupport/ResumeOnce.swift`) guarantees the readability
 handler and the timeout, which fire from different queues, resume the
 continuation exactly once between them; `TestClock.waitForSleepers` and
 `TestTeardownReapGate.waitForParkedWaiter` (§1, §3) share the same type.
@@ -269,7 +269,7 @@ For every shape:
   failure-only, never the success path.
 
   Every one of those defaults routes through one shared constant,
-  `TestBounds.hangGuard` (`BattyKit/Tests/BattyKitTests/TestBounds.swift`,
+  `TestBounds.hangGuard` (`BattyKit/Tests/BattyTestSupport/TestBounds.swift`,
   currently 60s) — not a per-helper literal (#0443). Because the bound is a
   failure guard only (`AGENTS.md` "Asynchronous tests"), raising it costs a
   passing run nothing: the pre-existing per-helper literals (5s/10s/15s/30s)
@@ -285,7 +285,7 @@ For every shape:
   root-cause, not a reason to go higher.
 
   **The shared helpers use `MainQueueProgressGuard` by default**
-  (`Support/MainQueueProgressGuard.swift`, #0678, #0979): `awaitBounded`,
+  (`BattyTestSupport/MainQueueProgressGuard.swift`, #0678, #0979): `awaitBounded`,
   `awaitBoundedValue`, `AsyncMailbox.next` and `TestClock.waitForSleepers`,
   as well as `ProjectXPCTests.perform` and `GitStatusPaneContentTests`'
   `ScanGate`/`ScanHandledSignal`. A new guard for a wait that touches the
@@ -308,7 +308,7 @@ For every shape:
   `FakeSharedImageTransport.waitForHeldRead` uses it too, counting transport
   calls as progress (#0797), since a shared-image pass runs its first steps
   on the main actor before any transport call. `AsyncMailbox`
-  (`HostTestSupport.swift`) counts `put` calls as progress.
+  (`BattyTestSupport/AsyncMailbox.swift`) counts `put` calls as progress.
   `awaitMainQueueBoundedValue` (beside the guard, #0859) is what
   `awaitBounded` and `awaitBoundedValue` forward to. A wait for a task that
   asks a server one question after another passes the calls as `progress`,
@@ -502,7 +502,7 @@ row) and `docs/xpc/FINDINGS.md:122` — not repeated here.
 
 Unit tests run on the host, so a test must never signal a process it didn't start.
 
-- **`ProcessSignal`** (`BattyKit/Sources/BattyKit/Runtime/ProcessSignal.swift`) is the only code that calls `kill`/`killpg` with a real signal; `SignalCallSiteAuditTests.onlyTheSeamSendsSignals` fails on any other `kill(`, `killpg(`, `.terminate()` or `.interrupt()` in `Sources/BattyKit` or `Tests/BattyKitTests` (`kill(pid, 0)` probes are fine). It always refuses pid ≤ 0, group ≤ 1 and our own group. `send(_:to: Process)` sends only while the `Process` is running and its pid's parent is still us, so a pid Foundation has reaped is never hit.
+- **`ProcessSignal`** (`BattyKit/Sources/BattyKit/Runtime/ProcessSignal.swift`) is the only code that calls `kill`/`killpg` with a real signal; `SignalCallSiteAuditTests.onlyTheSeamSendsSignals` fails on any other `kill(`, `killpg(`, `.terminate()` or `.interrupt()` in `Sources/BattyKit`, `Sources/BattyServe` or `Tests/` (`kill(pid, 0)` probes are fine). It always refuses pid ≤ 0, group ≤ 1 and our own group. `send(_:to: Process)` sends only while the `Process` is running and its pid's parent is still us, so a pid Foundation has reaped is never hit.
 - **`ProcessSignal.audit`** is nil in production. `SignalAudit.ensureInstalled()` (called by `ChildProcessFixture`, `TestChildSpawner` and the `.auditsSignals` suite trait) sets it to refuse, record and `Issue.record` any send to a pid or group the run didn't spawn, or already reaped, or that another test spawned.
 - **`TestChildSpawner.spawn`** is the `posix_spawn` helper: it registers the child, resets signal dispositions and mask, and returns an `OwnedChild` whose `signal`/`signalGroup` refuse after `reap()`.
 - **Canaries.** The first install starts two trap canaries (one in its own group with a `batty-0486` path, one in the runner's group). `SignalCanary.check()` is non-blocking; findings are recorded after every `.auditsSignals` test and in `ChildProcessFixture.killAndReapAll`.
@@ -526,7 +526,7 @@ Helpers (`ChildProcessFixture.swift`, `SignalAudit.swift`):
 
 A `@MainActor` suite cleans up with `defer { await ChildProcessFixture.killAndAwaitExit(process) }` or `defer { await fixture.killAndAwaitAll() }`; Swift accepts `await` in a `defer` of an `async` function.
 
-`ChildProcessWaitAuditTests` scans `Tests/BattyKitTests` for all three rules. Allowlisted: `ChildProcessFixture.swift`, `SignalAudit.swift`, `AtlasOwnershipExperimentTests.swift` (slow tier) and the audit's own file. The scan is lexical: a wait counts as `nonisolated` when its enclosing `func` (or the attribute line above it) or its top-level declaration (or that declaration's attributes) says so. So a blocking wait inside a `Task.detached` closure in a main-actor function is still flagged (route it through a helper), and a `sleep` child whose argument is built at run time is not seen. For the third rule it knows only `tail -f /dev/null`, `kill -STOP` and a FIFO made in a file that isn't in `fifoFiles`; it doesn't see a script that ignores SIGHUP in a terminal, nor a new bad script in a listed file.
+`ChildProcessWaitAuditTests` scans `Tests/` for all three rules. Allowlisted: `ChildProcessFixture.swift`, `SignalAudit.swift`, `AtlasOwnershipExperimentTests.swift` (slow tier) and the audit's own file. The scan is lexical: a wait counts as `nonisolated` when its enclosing `func` (or the attribute line above it) or its top-level declaration (or that declaration's attributes) says so. So a blocking wait inside a `Task.detached` closure in a main-actor function is still flagged (route it through a helper), and a `sleep` child whose argument is built at run time is not seen. For the third rule it knows only `tail -f /dev/null`, `kill -STOP` and a FIFO made in a file that isn't in `fifoFiles`; it doesn't see a script that ignores SIGHUP in a terminal, nor a new bad script in a listed file.
 
 ### Child exit before the child is reapable: `ChildWaiting` and `ProcessExitObserving` (#0811)
 
@@ -539,7 +539,7 @@ The test process, like the app, keeps SIGPIPE at its default, so one write to a 
 - Any fd that test or production code writes in-process gets `SIGPIPESuppression.apply(to:)` (`HostProtocol`). It sets `F_SETNOSIGPIPE`, which covers pipes and sockets, is harmless on a PTY master, and stays with the open file description across `dup` and fd passing. The write then fails with `EPIPE`.
 - After closing a peer, wait for `EV_EOF` from `EVFILT_WRITE` before a write that has to fail (`peerIsGone` in `SIGPIPESuppressionTests.swift`): a shell that another test just forked can still hold a copy of the closed end (#1342).
 - Never change the process's SIGPIPE disposition in a test. A test that needs a non-default disposition to prove something uses another signal (`PTYShimTests/childSignalDispositionsAreDefault()` uses SIGVTALRM).
-- `SIGPIPEAuditTests` scans `Sources/` and `Tests/BattyKitTests/` and requires `SIGPIPESuppression.apply` within 8 lines of every `socketpair(` and `pipe(&`. Its allowlist names each exempt file with the reason. `FakePTYSpawner.suppressesSIGPIPE = false` leaves a fake master unprotected, to prove the code under test protects it.
+- `SIGPIPEAuditTests` scans `Sources/` and `Tests/` and requires `SIGPIPESuppression.apply` within 8 lines of every `socketpair(` and `pipe(&`. Its allowlist names each exempt file with the reason. `FakePTYSpawner.suppressesSIGPIPE = false` leaves a fake master unprotected, to prove the code under test protects it.
 
 ## 10. Folders that don't answer: `FolderDisk` and `HeldFolderDisk` (#1108)
 
@@ -560,7 +560,7 @@ Don't expect something to still be in an `NSCache`: macOS may empty one at any t
 
 ## 12. No program of the user's (#1275)
 
-A child that a test starts by accident can outlive the test process: 286 real `lms log stream` stayed behind after each full run. `BattyTestBootstrap` therefore asks `Support/ProgramLaunchGuard.swift` before any `Process` starts. A test may start the few tools of macOS that the guard names (`sh`, `cat`, `sleep` and the like), `git` outside the folders in the user's home, and what it made in the temporary directory. Anything else doesn't start, and the test fails. Inject a fake: `makeViewContent` for a restore, `contentFactory` for a Pane or a Project, a runner or launcher elsewhere. The guard doesn't see what a script given to a shell starts, nor `posix_spawn`.
+A child that a test starts by accident can outlive the test process: 286 real `lms log stream` stayed behind after each full run. `BattyTestBootstrap` therefore asks `BattyTestSupport/ProgramLaunchGuard.swift` before any `Process` starts. A test may start the few tools of macOS that the guard names (`sh`, `cat`, `sleep` and the like), `git` outside the folders in the user's home, and what it made in the temporary directory. Anything else doesn't start, and the test fails. Inject a fake: `makeViewContent` for a restore, `contentFactory` for a Pane or a Project, a runner or launcher elsewhere. The guard doesn't see what a script given to a shell starts, nor `posix_spawn`.
 
 ## 13. The temporary folder (#1287)
 

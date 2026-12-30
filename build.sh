@@ -11,9 +11,11 @@
 #   ./build.sh [--verbose]         build (Beta)
 #   ./build.sh clean               clean (Beta)
 #   ./build.sh unit [--full] [Suite[/test()] ...]
-#                                  BattyKitTests only, via the BattyKit Unit Tests scheme;
-#                                  does not build the app; no UI, no machine lock;
-#                                  optional filters become -only-testing:BattyKitTests/<F>;
+#                                  the test targets of BattyKit, via the BattyKit Unit Tests scheme;
+#                                  does not build the app; no UI, no machine lock.
+#                                  If all filters are in one test target, only that one is
+#                                  built and run; <Target>/<Suite> says which target is meant
+#                                  (tools/unit-targets.py finds it, and refuses a wrong name);
 #                                  --full also runs slow tests (BATTY_FULL_TESTS=1)
 #   ./build.sh ui [target ...]     UI tests — ONLY inside a disposable Tart VM
 #                                  (delegates to tools/run-ui-tests-vm.sh, #0412)
@@ -68,7 +70,6 @@ WORKSPACE="Batty.xcworkspace"
 DESTINATION="platform=macOS"
 BETA_SCHEME="Batty (Beta)"
 PROD_SCHEME="Batty (Prod)"
-UNIT_SCHEME="BattyKit Unit Tests"
 BETA_APP_NAME="Batty Beta"
 
 zmodload zsh/datetime
@@ -93,6 +94,8 @@ source "$REPO/tools/exit-lib.zsh"
 # Set while run_check owns a stage, so an interrupted run still ends with that
 # stage's CHECK line.
 CHECK_STAGE=""
+# What must have a result, for the unit stage: the test targets, or the filters that chose the tests.
+typeset -a CHECK_RAN=()
 WATCHER=""
 stop_watcher() {
     [[ -n "$WATCHER" ]] || return 0
@@ -178,6 +181,8 @@ run_check() {
     local -a extra=()
     [[ -n "$xcresult" ]] && extra=(--xcresult "$xcresult")
     [[ -f "$stalled" ]] && extra+=(--stalled "$stalled")
+    local ran
+    for ran in "${CHECK_RAN[@]}"; do extra+=(--must-run "$ran"); done
     local check_rc=0
     python3 "$REPO/tools/check-report.py" --stage "$stage" --log "$log" \
         --rc "$rc" --duration "$duration" "${extra[@]}" || check_rc=$?
@@ -318,9 +323,8 @@ case "$ACTION" in
                 print "CHECK UNIT: ERROR (unknown option $f)"
                 exit 2
             fi
-            FILTERS+=("-only-testing:BattyKitTests/${f#BattyKitTests/}")
+            FILTERS+=("$f")
         done
-        (( ${#FILTERS} == 0 )) && FILTERS=(-only-testing:BattyKitTests)
         # Per-test bound, in seconds. Swift Testing's .timeLimit can't stop a
         # thread blocked in a C call; testmanagerd samples and kills the test
         # process instead, and the run continues. The allowance also counts
@@ -330,12 +334,32 @@ case "$ACTION" in
             print "CHECK UNIT: ERROR (BATTY_UNIT_TEST_ALLOWANCE must be a whole number of seconds)"
             exit 2
         fi
+        if ! command -v python3 >/dev/null 2>&1; then
+            print "CHECK UNIT: ERROR (python3 not found)"
+            exit 2
+        fi
+        # The scheme decides which targets are built, so it depends on the filters.
+        UNIT_PLAN="$(python3 "$REPO/tools/unit-targets.py" "${FILTERS[@]}")" || {
+            print "CHECK UNIT: ERROR (${UNIT_PLAN:-tools/unit-targets.py failed})"
+            exit 2
+        }
+        UNIT_SCHEME=""
+        typeset -a UNIT_ONLY=()
+        for line in "${(f)UNIT_PLAN}"; do
+            case "$line" in
+                scheme=*) UNIT_SCHEME="${line#scheme=}" ;;
+                targets=*) UNIT_TARGETS="${line#targets=}" ;;
+                only=*) UNIT_ONLY+=("-only-testing:${line#only=}"); CHECK_RAN+=("${line#only=}") ;;
+            esac
+        done
+        # Without a filter each target must have run a test, otherwise each filter.
+        (( ${#CHECK_RAN} == 0 )) && CHECK_RAN=("${(s:,:)UNIT_TARGETS}")
         require_disk unit || exit $?
         select_variant Beta
         mkdir -p "$REPO/build/checks"
         XCRESULT="$REPO/build/checks/unit-$(date +%Y%m%d-%H%M%S)-$$.xcresult"
         rm -rf "$XCRESULT"
-        print "==> xcodebuild test (BattyKitTests, ${UNIT_TIER}$UNIT_SCHEME) — output captured"
+        print "==> xcodebuild test (${UNIT_TIER}scheme $UNIT_SCHEME) — output captured"
         # The first failure recorded in a newly linked test binary costs disk space
         # that grows with its symbols (#1321). So link without the debugger's
         # entries (-S) and without local symbols, except the test functions and
@@ -354,7 +378,7 @@ case "$ACTION" in
             -default-test-execution-time-allowance "$UNIT_TEST_ALLOWANCE" \
             -maximum-test-execution-time-allowance "$UNIT_TEST_ALLOWANCE" \
             "OTHER_LDFLAGS=$UNIT_LDFLAGS" \
-            "${FILTERS[@]}" || exit $?
+            "${UNIT_ONLY[@]}" || exit $?
         exit 0
         ;;
 

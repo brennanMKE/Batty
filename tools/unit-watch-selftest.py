@@ -112,6 +112,8 @@ JUDGE_CASES = [
      ("contacts", "+[CNContactStore initialize]", "")),
     ("names the test on the main thread", sample((MAIN, *TEST_ON_MAIN, STRING_CODE), CONTACTS),
      ("suspended", "static String.make(_:) (in libswiftCore.dylib)", "ThingTests.itWorks(size:)")),
+    ("names a test of another target", sample((MAIN, *(f.replace("BattyKitTests", "BattyXPCCoreTests") for f in TEST_ON_MAIN), STRING_CODE)),
+     ("suspended", "static String.make(_:) (in libswiftCore.dylib)", "ThingTests.itWorks(size:)")),
 ]
 
 
