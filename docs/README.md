@@ -7,6 +7,7 @@ top-level project documents at the repo root (`PRD.md`, `Concepts.md`,
 ## Available
 
 - [`build-times.md`](build-times.md) (#1372) — what builds and tests cost, measured
+- [`design/moving-a-module.md`](design/moving-a-module.md): how an agent moves code out of `BattyKit` into a module of its own.
   before and after each change of the module split.
 - [`code-base-report-2026-12.md`](code-base-report-2026-12.md) (#0588) — the size
   of every module and test target at the end of December 2026, what builds and
