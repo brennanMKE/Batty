@@ -651,7 +651,7 @@ python3 -I tools/unit-test-list-selftest.py
 
 ## unit-processes.py (#1375)
 
-With `BATTY_UNIT_PROCESSES=<n>` above 1, `build.sh unit` without a filter calls it to build the tests once and run their targets in several test processes at once. The default is 1, and then it isn't used. The last process gets `-skip-testing` for what the others were given and runs everything else, so a target or suite that nobody listed still runs. The logs are put together, and the result bundles merged, for `check-report.py`.
+`build.sh unit` without a filter calls it to build the tests once and run their targets in several test processes at once, `BATTY_UNIT_PROCESSES` (default 4; with 1 it isn't used). The last process gets `-skip-testing` for what the others were given and runs everything else, so a target or suite that nobody listed still runs. The logs are put together, and the result bundles merged, for `check-report.py`.
 
 `unit-target-times.txt` has the seconds of each target, for the balance only. A line with suites takes them out of a target that is too long for one process. When the times that a run prints (`==> 4 processes took …`) drift apart, copy new ones from the `unit-processes:` lines at the end of a log.
 

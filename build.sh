@@ -44,8 +44,8 @@
 #   --verbose / BATTY_CHECK_VERBOSE=1   also stream the full log (for humans)
 #   BATTY_CHECK_SUMMARY=0               print the raw digest, skip Haiku
 #   BATTY_CHECK_SUMMARY_TIMEOUT=<secs>  Haiku timeout (default 90)
-#   BATTY_UNIT_PROCESSES=<n>            test processes at once in a whole unit run; 1, the default,
-#                                       is a plain `xcodebuild test`, and so is a run with a filter
+#   BATTY_UNIT_PROCESSES=<n>            test processes at once in a whole unit run (default 4);
+#                                       1 is a plain `xcodebuild test`, and so is a run with a filter
 #   BATTY_MIN_FREE_GB=<GB>              build and unit end with ERROR when less is free
 #                                       on the disk (default 15; 0 turns the check off)
 #
@@ -340,7 +340,7 @@ case "$ACTION" in
             print "CHECK UNIT: ERROR (BATTY_UNIT_TEST_ALLOWANCE must be a whole number of seconds)"
             exit 2
         fi
-        UNIT_PROCESSES="${BATTY_UNIT_PROCESSES:-1}"
+        UNIT_PROCESSES="${BATTY_UNIT_PROCESSES:-4}"
         if [[ "$UNIT_PROCESSES" != <-> ]] || (( UNIT_PROCESSES <= 0 )); then
             print "CHECK UNIT: ERROR (BATTY_UNIT_PROCESSES must be a whole number, 1 or more)"
             exit 2

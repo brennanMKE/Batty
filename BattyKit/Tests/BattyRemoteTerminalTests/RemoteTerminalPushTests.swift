@@ -109,7 +109,9 @@ struct RemoteTerminalPushTests {
         /// The kinds of requests since `start`.
         var requests: [String] { f.calls.calls.dropFirst(asked).map(\.kind) }
 
-        /// The minute's timer comes round; nothing else waits on the clock.
+        /// The minute's timer comes round, and no live server is asked again: the limit of a `read`
+        /// waits on the clock too, so this would return before the answer, and the next minute
+        /// would end the `read`. Then use `minuteThatAsks`.
         func minute() async -> Bool {
             guard await f.clock.waitForSleepers(1) else { return false }
             f.now += 60
@@ -655,7 +657,7 @@ struct RemoteTerminalPushTests {
         await s.start([Self.agent()])
         s.registry.noteCreateUnanswered(pin: Self.gordon)
         await awaitTaskBounded(s.registry.eventTask)
-        #expect(await s.minute())
+        #expect(await s.minuteThatAsks())
         #expect(s.subscriptions()[0].requests.count == 2)
         #expect(await s.minute())
         #expect(s.subscriptions()[0].requests.count == 2 && !s.requests.contains("terminals"))

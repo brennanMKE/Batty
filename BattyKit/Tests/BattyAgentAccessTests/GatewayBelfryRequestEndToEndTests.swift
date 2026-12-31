@@ -48,7 +48,7 @@ struct GatewayBelfryRequestEndToEndTests {
                 environment: ["SHELL": "/bin/sh", "HOME": folder, "PATH": "/usr/bin:/bin", "TERM": "xterm-256color",
                               "BELFRY_SOCKET": socket, "BELFRY_HOST": "cameron"],
                 homeDirectory: folder))
-            harness = try await EndToEndHarness(serving: shells)
+            harness = try await EndToEndHarness(serving: shells, clientRequests: Self.unhurried())
             (local, stop) = try await Self.serve(shells, harness: harness, socket: socket)
             self.shells = shells
             let batty = Bundle(for: EndToEndHarness.self).bundleURL.deletingLastPathComponent().appendingPathComponent("batty").path
@@ -56,6 +56,13 @@ struct GatewayBelfryRequestEndToEndTests {
                 LocalCreateRequest(arguments: ["/bin/sh", "-c", shellScript, "sh", batty, folder], environment: [:], workingDirectory: folder,
                                    id: "t1", exportSecrets: [.status]),
                 for: ClientIdentity(deviceName: "Batty", keyHash: harness.gateway.pin.hex, localClient: "batty"))
+        }
+
+        /// Belfry gives up on an answer after 10 s of real time, in which a whole run may not get to
+        /// the main actor. This clock stands still, so a request ends only by what happens to it.
+        private static func unhurried() -> ClientRequests {
+            let clock = TestClock()
+            return ClientRequests(wait: { await clock.sleep(for: $0) })
         }
 
         private static func makeFolder() throws -> String {
@@ -83,7 +90,8 @@ struct GatewayBelfryRequestEndToEndTests {
         }
 
         init(permissions: DevicePermissions = .standard, attachesIfUncontrolled: Bool = false, tracksOutputOffsets: Bool = false) async throws {
-            harness = try await EndToEndHarness(permissions: permissions, tracksOutputOffsets: tracksOutputOffsets, attachesIfUncontrolled: attachesIfUncontrolled)
+            harness = try await EndToEndHarness(permissions: permissions, tracksOutputOffsets: tracksOutputOffsets, attachesIfUncontrolled: attachesIfUncontrolled,
+                                                clientRequests: Self.unhurried())
             folder = try Self.makeFolder()
             socket = folder + "/s"
             (local, stop) = try await Self.serve(harness.provider, harness: harness, socket: socket)
@@ -653,7 +661,7 @@ struct GatewayBelfryRequestEndToEndTests {
         try await p.world.loadBuiltInPictures(into: p.store.backgroundImages.hosted, downloading: [], described: true)
         func list(_ more: String...) async throws -> ChannelBackgroundList {
             let run = try #require(try await world.command(["background", "list", "--json"] + more).next())
-            #expect(run.exitCode == 0 && run.reports.isEmpty)
+            #expect(run.exitCode == 0 && run.reports.isEmpty, "exit code \(run.exitCode), reports \(run.reports)")
             return try JSONDecoder().decode(ChannelBackgroundList.self, from: Data(run.output.joined(separator: "\n").utf8))
         }
         #expect(try await list("--set", "deep space") == ChannelBackgroundList(

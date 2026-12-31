@@ -124,14 +124,14 @@ Times are for a whole `./build.sh unit <Suite>`, with the tests, two runs each, 
 
 ## Several test processes at once, December 30, 2026 (#1375, step 8)
 
-`BATTY_UNIT_PROCESSES=<n> ./build.sh unit` builds once and runs the sixteen targets in several test processes at once. "Tests" is the time of the slowest
+`./build.sh unit` builds once and runs the sixteen targets in several test processes at once, four unless `BATTY_UNIT_PROCESSES` says otherwise. "Tests" is the time of the slowest
 process, "whole command" also has 12 s for a build with nothing to do, the merge of the result bundles and the report.
 
 | Processes | Tests | Whole command | Runs |
 |---:|---:|---:|---:|
 | 1 | about 315 s | 330 s | 1 |
 | 3 | 143, 164 s | 159, 180 s | 2 |
-| 4 | 119 to 161 s, middle 127 s | 138 to 177 s, middle 143 s | 11 |
+| **4 (default)** | 119 to 161 s, middle 127 s | 138 to 177 s, middle 143 s | 11 |
 | 5 | 119, 131 s | 136, 147 s | 2 |
 | 6 | 134, 136 s | 149, 151 s | 2 |
 
@@ -145,8 +145,9 @@ The review ran four processes five more times, one after the other, with the tim
 | 4 | 142 s | 164 s | 1 | passed |
 | 5 | 133 s | 150 s | 0 | one failed test |
 
-- **One process is the default,** because of that failure: `RemoteTerminalPushTests/aCreateWithoutAnAnswerIsSettledByARead()`.
-  Four processes are there for whoever sets the variable. Five and six gain less than 10% over four.
+- **Four is the default.** The failed test, `RemoteTerminalPushTests/aCreateWithoutAnAnswerIsSettledByARead()`, was repaired in
+  #1373. After that five runs in a row passed, in 157, 155, 191, 155 and 152 s for the whole command. Five and six processes gain
+  less than 10% over four.
 - **The aim of 2 minutes is just missed.** The sum of all test times grows from 282 s in one process to about 430 s in four: the
   processes wait for the same system services and the same disk.
 - **30 s of a slow run is one wait.** On a busy Mac, macOS reports file events too late, and `BattyTestBootstrap` waits 30 s
