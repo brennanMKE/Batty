@@ -99,6 +99,41 @@ Times are for a whole `./build.sh unit <Suite>`, with the tests, two runs each, 
 - **Disk space:** each of the ten test bundles is 113 to 128 MB, 1.2 GB in all. The one bundle before was 290 MB.
 - An edit in `BattyKitTestSupport` builds all ten targets again when the whole suite is wanted, and one when a suite is.
 
+## Several test processes at once, December 30, 2026 (#1375, step 8)
+
+`BATTY_UNIT_PROCESSES=<n> ./build.sh unit` builds once and runs the sixteen targets in several test processes at once. "Tests" is the time of the slowest
+process, "whole command" also has 12 s for a build with nothing to do, the merge of the result bundles and the report.
+
+| Processes | Tests | Whole command | Runs |
+|---:|---:|---:|---:|
+| 1 | about 315 s | 330 s | 1 |
+| 3 | 143, 164 s | 159, 180 s | 2 |
+| 4 | 119 to 161 s, middle 127 s | 138 to 177 s, middle 143 s | 11 |
+| 5 | 119, 131 s | 136, 147 s | 2 |
+| 6 | 134, 136 s | 149, 151 s | 2 |
+
+The review ran four processes five more times, one after the other, with the time that `build.sh` printed:
+
+| Run | Slowest process | Whole command | Targets run once more | Result |
+|---|---:|---:|---:|---|
+| `--full`, with a build of all tests | 136 s | 229 s | 0 | passed |
+| 2 | 143 s | 183 s | 2 | passed |
+| 3 | 134 s | 160 s | 1 | passed |
+| 4 | 142 s | 164 s | 1 | passed |
+| 5 | 133 s | 150 s | 0 | one failed test |
+
+- **One process is the default,** because of that failure: `RemoteTerminalPushTests/aCreateWithoutAnAnswerIsSettledByARead()`.
+  Four processes are there for whoever sets the variable. Five and six gain less than 10% over four.
+- **The aim of 2 minutes is just missed.** The sum of all test times grows from 282 s in one process to about 430 s in four: the
+  processes wait for the same system services and the same disk.
+- **30 s of a slow run is one wait.** On a busy Mac, macOS reports file events too late, and `BattyTestBootstrap` waits 30 s
+  for them when a target ends. Then its check for files left behind (#1287) is missing. That happens in runs with one
+  process too. `tools/unit-processes.py` runs such a target once more, alone.
+- **A full temporary folder costs time.** The one on this Mac holds about 830,000 old items, and each test process reads the
+  whole list at its start; reading it once took 4 s of processor time. How much a run gains from an empty one wasn't measured.
+- **`BattyProjectRunTests` is too long for one process,** so four of its suites are balanced separately. The random merges in it
+  took the main thread for 10 to 30 s and now run beside it.
+
 ## Trials for the whole suite, December 30, 2026 (#1373)
 
 - **`-parallel-testing-enabled YES` with 4 workers:** no gain, 326 s. Xcode still used one test process.
@@ -110,7 +145,7 @@ Times are for a whole `./build.sh unit <Suite>`, with the tests, two runs each, 
   need 120 s, all tests passed. One process still needs 315 s: there both tests waited while others used the main thread.
 - **Not ready for everyday use yet.** In the last run with four processes `keysTypedAfterAPasteStayBehindIt()`
   (`HostSupervisorPasteTests`) failed once, after 242 s. It passed in the four other runs with several processes and in the
-  whole suite. It needs a look before `./build.sh unit` runs several processes.
+  whole suite. It didn't fail in the runs for step 8 of #1375 above.
 
 ## One `swift build` for the embedded programs, December 30, 2026 (#1372)
 

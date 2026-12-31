@@ -44,6 +44,8 @@
 #   --verbose / BATTY_CHECK_VERBOSE=1   also stream the full log (for humans)
 #   BATTY_CHECK_SUMMARY=0               print the raw digest, skip Haiku
 #   BATTY_CHECK_SUMMARY_TIMEOUT=<secs>  Haiku timeout (default 90)
+#   BATTY_UNIT_PROCESSES=<n>            test processes at once in a whole unit run; 1, the default,
+#                                       is a plain `xcodebuild test`, and so is a run with a filter
 #   BATTY_MIN_FREE_GB=<GB>              build and unit end with ERROR when less is free
 #                                       on the disk (default 15; 0 turns the check off)
 #
@@ -96,6 +98,9 @@ source "$REPO/tools/exit-lib.zsh"
 CHECK_STAGE=""
 # What must have a result, for the unit stage: the test targets, or the filters that chose the tests.
 typeset -a CHECK_RAN=()
+# How many test processes the unit stage runs at once. With more than one,
+# tools/unit-processes.py watches each of them.
+UNIT_PROCESSES=1
 WATCHER=""
 stop_watcher() {
     [[ -n "$WATCHER" ]] || return 0
@@ -163,7 +168,8 @@ run_check() {
     local start=$EPOCHREALTIME rc=0
     CHECK_STAGE="$stage"
     local stalled="$log.stalled.txt"
-    if [[ "$stage" == unit ]]; then
+    export BATTY_CHECK_LOG="$log"
+    if [[ "$stage" == unit ]] && (( UNIT_PROCESSES == 1 )); then
         # Ends the run when macOS has suspended its test process (#1220).
         python3 "$REPO/tools/unit-watch.py" --parent $$ --log "$log" </dev/null >/dev/null 2>&1 &
         WATCHER=$!
@@ -334,6 +340,12 @@ case "$ACTION" in
             print "CHECK UNIT: ERROR (BATTY_UNIT_TEST_ALLOWANCE must be a whole number of seconds)"
             exit 2
         fi
+        UNIT_PROCESSES="${BATTY_UNIT_PROCESSES:-1}"
+        if [[ "$UNIT_PROCESSES" != <-> ]] || (( UNIT_PROCESSES <= 0 )); then
+            print "CHECK UNIT: ERROR (BATTY_UNIT_PROCESSES must be a whole number, 1 or more)"
+            exit 2
+        fi
+        (( ${#FILTERS} == 0 )) || UNIT_PROCESSES=1
         if ! command -v python3 >/dev/null 2>&1; then
             print "CHECK UNIT: ERROR (python3 not found)"
             exit 2
@@ -359,7 +371,9 @@ case "$ACTION" in
         mkdir -p "$REPO/build/checks"
         XCRESULT="$REPO/build/checks/unit-$(date +%Y%m%d-%H%M%S)-$$.xcresult"
         rm -rf "$XCRESULT"
-        print "==> xcodebuild test (${UNIT_TIER}scheme $UNIT_SCHEME) — output captured"
+        UNIT_HOW=""
+        (( UNIT_PROCESSES == 1 )) || UNIT_HOW=", up to $UNIT_PROCESSES processes"
+        print "==> xcodebuild test (${UNIT_TIER}scheme $UNIT_SCHEME$UNIT_HOW) — output captured"
         # The first failure recorded in a newly linked test binary costs disk space
         # that grows with its symbols (#1321). So link without the debugger's
         # entries (-S) and without local symbols, except the test functions and
@@ -368,17 +382,21 @@ case "$ACTION" in
         UNIT_LDFLAGS="\$(inherited) -Xlinker -S -Xlinker -non_global_symbols_no_strip_list -Xlinker \"$REPO/tools/unit-keep-symbols.txt\""
         # The default on-failure diagnostics policy adds ~12 s after a full
         # passing run; check-report.py reads only the xcresult summary.
-        run_check unit "$XCRESULT" xcodebuild test \
-            -workspace "$WORKSPACE" \
-            -scheme "$UNIT_SCHEME" \
-            -destination "$DESTINATION" \
-            -resultBundlePath "$XCRESULT" \
-            -collect-test-diagnostics never \
-            -test-timeouts-enabled YES \
-            -default-test-execution-time-allowance "$UNIT_TEST_ALLOWANCE" \
-            -maximum-test-execution-time-allowance "$UNIT_TEST_ALLOWANCE" \
-            "OTHER_LDFLAGS=$UNIT_LDFLAGS" \
-            "${UNIT_ONLY[@]}" || exit $?
+        typeset -a UNIT_BOTH=(-workspace "$WORKSPACE" -scheme "$UNIT_SCHEME" -destination "$DESTINATION"
+            "OTHER_LDFLAGS=$UNIT_LDFLAGS")
+        typeset -a UNIT_TESTING=(-collect-test-diagnostics never -test-timeouts-enabled YES
+            -default-test-execution-time-allowance "$UNIT_TEST_ALLOWANCE"
+            -maximum-test-execution-time-allowance "$UNIT_TEST_ALLOWANCE")
+        if (( UNIT_PROCESSES == 1 )); then
+            run_check unit "$XCRESULT" xcodebuild test "${UNIT_BOTH[@]}" \
+                -resultBundlePath "$XCRESULT" "${UNIT_TESTING[@]}" "${UNIT_ONLY[@]}" || exit $?
+        else
+            typeset -a UNIT_FULL=()
+            [[ -z "$UNIT_TIER" ]] || UNIT_FULL=(--full)
+            run_check unit "$XCRESULT" python3 "$REPO/tools/unit-processes.py" \
+                --processes "$UNIT_PROCESSES" --targets "$UNIT_TARGETS" --xcresult "$XCRESULT" "${UNIT_FULL[@]}" \
+                "${(@)UNIT_TESTING/#/--test-only=}" -- "${UNIT_BOTH[@]}" || exit $?
+        fi
         exit 0
         ;;
 

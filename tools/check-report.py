@@ -88,11 +88,15 @@ RUN_END = re.compile(
     r"(?: with (\d+) issues?(?: \(including (\d+) known issues?\))?)?")
 LATE_ISSUE_CAP = 20
 # BattyTestFolder.m prints it when the test process ends.
+NO_FILE_EVENTS = "BattyTestBootstrap: macOS reported no file events"
+NOT_CHECKED = "unit-processes: not checked for files left behind: "
 LEFT_BEHIND = re.compile(r"BattyTestBootstrap: left behind: (.+)$")
 ST_STARTED = re.compile(r"◇ Test (?!run started|case passing )(.+) started\.$")
 ST_FINISHED = re.compile(
     r"Test (?!run with )(\S.*?) (?:(?:with \d+ test cases? )?(?:passed|failed) after [\d.]+ seconds|skipped\b)")
 UNFINISHED_NAME_CAP = 10
+# tools/unit-processes.py prints it at the end.
+PROCESSES = re.compile(r"unit-processes: \d+ processes took ")
 ST_RUN = re.compile(r"^[✔✘] Test run with (\d+) tests?.*?(passed|failed)")
 # The middle group absorbs any clause before the failure count ("N tests
 # skipped and ", or anything else xcodebuild adds there) so the count is kept.
@@ -414,8 +418,10 @@ def stalled_lines(stalled, log_path, rel):
     out = [f"==> the test process used no CPU time for {stalled.get('seconds', '?')} s and {why} ({place})",
            "==> possible causes: a macOS permission dialog that is still open (only the user answers it), "
            "or a test that hangs"]
-    unfinished = unfinished_unit_tests(log_path.read_text(errors="replace").splitlines()
-                                       if log_path.exists() else [])
+    # With several test processes the note names the log of the one that stood still.
+    own_log = Path(stalled.get("log") or log_path)
+    unfinished = unfinished_unit_tests(own_log.read_text(errors="replace").splitlines()
+                                       if own_log.exists() else [])
     if unfinished:
         path = Path(str(log_path) + ".unfinished.txt")
         try:
@@ -821,6 +827,7 @@ def prune(log_path, stage):
     runs = sorted(directory.glob(f"{stage}-*.log"), key=lambda p: p.stat().st_mtime, reverse=True)
     for old in runs[KEEP_RUNS:]:
         old.unlink(missing_ok=True)
+        shutil.rmtree(f"{old}.parts", ignore_errors=True)
         for suffix in (".failures.txt", ".stalled.txt", ".unfinished.txt"):
             Path(str(old) + suffix).unlink(missing_ok=True)
     bundles = sorted(directory.glob(f"{stage}-*.xcresult"), key=lambda p: p.stat().st_mtime, reverse=True)
@@ -986,6 +993,14 @@ def main():
                    f"{tests['skipped']} skipped; {errs}; {warn}")
     else:
         out.append(f"==> {args.stage}: {errs}; {warn}")
+    processes = next((line for line in reversed(log_lines) if PROCESSES.match(line)), None)
+    if args.stage == "unit" and processes:
+        out.append(f"==> {processes.partition(': ')[2]}")
+    # tools/unit-processes.py runs such a target again and says which are left.
+    unchecked = sum((NOT_CHECKED if processes else NO_FILE_EVENTS) in line for line in log_lines)
+    if args.stage == "unit" and unchecked:
+        out.append(f"==> macOS reported file events too late: files that the tests of {plural(unchecked, 'target')} "
+                   "left behind may be missing here")
     tail = f"==> {args.duration:.0f}s · " if args.duration is not None else "==> "
     tail += f"log {rel(log_path)}"
     if outcome != "PASSED":

@@ -219,7 +219,7 @@ def interrupt(p, how):
 # --- build.sh ------------------------------------------------------------------------
 
 XCODEBUILD = """#!/bin/zsh -f
-if [[ -e @DIR@/passes ]]; then
+if [[ -e @DIR@/passes || ( -e @DIR@/builds && "$1" == build-for-testing ) ]]; then
   print -r -- "$(/usr/bin/python3 -I -c 'import signal; print(signal.getsignal(signal.SIGINT) is signal.default_int_handler)')" > @DIR@/int-is-default
   print "** BUILD SUCCEEDED **"; exit 0
 fi
@@ -283,6 +283,17 @@ def build(scripts):
                 if during == b.before and action[0] != "release":
                     problems.append("Beta wasn't selected")
                 expect(f"build.sh {' '.join(action)}, {how.name}", problems)
+    for how in INTERRUPTS:
+        with bench() as b:
+            (b.dir / "builds").touch()
+            p = b.start("build.sh", "unit", BATTY_UNIT_PROCESSES="2")
+            pids = [int(x) for _ in range(2) for x in b.heard()]
+            interrupt(p, how)
+            rc, out = b.end(p)
+            problems = wrong(b, p, pids) + ([] if rc == 128 + how else [f"exit {rc}"]) + ([] if len(pids) == 4 else [pids])
+            if out[-1] != "CHECK UNIT: ERROR (interrupted)":
+                problems.append(out[-3:])
+            expect(f"build.sh unit, two test processes, {how.name}", problems)
     with bench(active=None) as b:
         p = b.start("build.sh")
         pids = [int(x) for x in b.heard()]
@@ -349,7 +360,7 @@ def build(scripts):
                                   (["ATests", "NoSuchTests"], None, None)):
         with bench() as b:
             b.stand_in("xcodebuild", '#!/bin/zsh -f\nprint -rl -- "$@" > @DIR@/called\nprint "✔ Test run with 3 tests passed after 1 seconds."\n')
-            rc, out = b.end(b.start("build.sh", "unit", "--full", *filters))
+            rc, out = b.end(b.start("build.sh", "unit", "--full", *filters, **({} if filters else {"BATTY_UNIT_PROCESSES": "1"})))
             called = (b.dir / "called").read_text().splitlines() if (b.dir / "called").exists() else None
             problems = wrong(b, None)
             if scheme is None:
@@ -363,6 +374,23 @@ def build(scripts):
             if (rc, out[-1]) != want:
                 problems.append((rc, out[-3:]))
             expect(f"build.sh unit --full {' '.join(filters)}".rstrip(), problems)
+    for processes, starts, last in (
+            ("2", ["build-for-testing", "test-without-building -only-testing:OneTests", "test-without-building -skip-testing:OneTests"],
+             (0, "CHECK UNIT: PASSED (6 tests)")),
+            ("0", [], (2, "CHECK UNIT: ERROR (BATTY_UNIT_PROCESSES must be a whole number, 1 or more)"))):
+        with bench() as b:
+            b.stand_in("xcodebuild", '''#!/bin/zsh -f
+print -r -- "$1" ${(M)@:#*-testing:*} >> @DIR@/called
+[[ "$1" == build-for-testing ]] && exit 0
+/bin/mkdir "${@[-1]}"
+print "✔ Test run with 3 tests passed after 1 seconds."
+''')
+            # Merges, and can read nothing, so the log is counted.
+            b.stand_in("xcrun", '#!/bin/zsh -f\n[[ "$2" == merge ]] && exec /bin/mkdir "${@[-1]}"\nexit 1\n')
+            rc, out = b.end(b.start("build.sh", "unit", BATTY_UNIT_PROCESSES=processes))
+            called = (b.dir / "called").read_text().splitlines() if (b.dir / "called").exists() else []
+            problems = wrong(b, None) + ([] if sorted(called) == starts else [called]) + ([] if (rc, out[-1]) == last else [(rc, out[-3:])])
+            expect(f"build.sh unit, BATTY_UNIT_PROCESSES={processes}", problems)
     for action in (["terminate"], ["clean", "terminate"]):
         with bench() as b:
             for name in ("pkill", "killall", "pgrep", "osascript", "xcodebuild"):

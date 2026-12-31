@@ -7,8 +7,7 @@ import Foundation
 
 /// A Mac that shows a running Project, with what its user can do to the Panes
 /// and Tabs, as Batty does it.
-@MainActor
-struct ArrangementMac {
+nonisolated struct ArrangementMac {
     typealias Pane = ShownArrangement.Pane
     typealias Tree = ShownArrangement.Tree
     typealias Random = RunningProjectRandom
@@ -29,6 +28,7 @@ struct ArrangementMac {
 
     /// Attaches to `arrangement` through `RunAttachPlan`. `hidden` are the
     /// places that this Mac may not see.
+    @MainActor
     init(_ name: String, on arrangement: RunArrangement, slots: [String], hidden: Set<String> = [], random: inout Random) {
         self.name = name
         let plan = RunAttachPlan.make(run: RunningProjectFixtures.run(slots.filter { !hidden.contains($0) }.map { RunningProjectFixtures.running($0) }),
@@ -37,6 +37,7 @@ struct ArrangementMac {
         shown = base
     }
 
+    @MainActor
     static func tree(_ layout: ProjectLayout, _ tabs: [RunAttachPlan.Tab], _ random: inout Random) -> Tree? {
         let fractions = layout.validFractions()
         var (pane, split) = (0, 0)
@@ -252,14 +253,14 @@ struct ArrangementMac {
     }
 }
 
-extension ShownArrangement.Pane {
+nonisolated extension ShownArrangement.Pane {
     var isTerminal: Bool { if case .terminals = content { true } else { false } }
     var slots: [String] { if case .terminals(let slots) = content { slots } else { [] } }
 }
 
 // MARK: - To read a failure
 
-extension ShownArrangement.Pane {
+nonisolated extension ShownArrangement.Pane {
     var text: String {
         switch content {
         case .terminals(let slots): "[" + slots.joined(separator: " ") + "]"
@@ -268,7 +269,7 @@ extension ShownArrangement.Pane {
     }
 }
 
-extension ArrangementTree {
+nonisolated extension ArrangementTree {
     func text(_ leaf: (Leaf) -> String) -> String {
         switch self {
         case .leaf(let value): return leaf(value)
@@ -277,7 +278,7 @@ extension ArrangementTree {
     }
 }
 
-extension RunArrangement.Node {
+nonisolated extension RunArrangement.Node {
     var text: String {
         switch self {
         case .terminals(let pane): return "[" + pane.slots.joined(separator: " ") + "]"

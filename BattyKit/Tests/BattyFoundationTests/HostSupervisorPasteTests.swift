@@ -14,6 +14,17 @@ import Testing
 nonisolated struct HostSupervisorPasteTests {
     private let rig = PasteRig()
 
+    /// Where a paste that never arrived has stopped. Closes the client, which the helper's state needs.
+    private func stopped(_ reader: PasteReader, _ expected: Int, _ id: UUID, _ pid: pid_t, _ client: TestFrameClient) async -> String {
+        let shell = kill(pid, 0) == 0 ? "lives" : "is gone"
+        let read = reader.received.map { "\($0.count)" } ?? "no file,"
+        client.close()
+        let closed = await rig.events.next(where: { $0 == .clientClosed }) != nil
+        let state = closed ? try? rig.supervisor.sync({ try rig.supervisor.exportHandoff() }) : nil
+        let waiting = state?.sessions.first { $0.id == id }.map { "\($0.pendingInput.count) bytes" } ?? "an unknown number"
+        return "the shell \(shell); its file has \(read) of \(expected) bytes; \(waiting) wait in the helper's queue"
+    }
+
     @Test func aFiveMegabytePasteReachesASlowReaderWhole() async throws {
         let paste = PasteFixture.bracketed(PasteFixture.text(bytes: 5 * 1024 * 1024))
         let reader = try PasteReader()
@@ -38,7 +49,9 @@ nonisolated struct HostSupervisorPasteTests {
         client.sendInput(paste, to: id)
         reader.go()
         keys.forEach { client.sendInput($0, to: id) }
-        #expect(await client.output(of: id, containing: "done") != nil)
+        if await client.output(of: id, containing: "done") == nil {
+            Issue.record("no output; \(await stopped(reader, expected.count, id, pid, client))")
+        }
         #expect(reader.received == expected)
         #expect(await rig.reaped(id, pid) == 0)
         client.close()

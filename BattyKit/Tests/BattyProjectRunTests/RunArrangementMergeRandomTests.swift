@@ -11,8 +11,10 @@ import Testing
 ///
 /// `TEST_RUNNER_BATTY_MERGE_SEEDS=7919,15838` runs these seeds alone, and
 /// `TEST_RUNNER_BATTY_MERGE_SEEDS=x50` fifty times as many, all others than the routine ones.
-@MainActor
-struct RunArrangementMergeRandomTests {
+///
+/// Merging hundreds of arrangements takes long, so it is done off the main actor, which other tests need.
+/// Only `RunAttachPlan` needs it, so each test asks for all of its rounds at once.
+nonisolated struct RunArrangementMergeRandomTests {
     private typealias Mac = ArrangementMac
 
     /// A server's arrangement, and two Macs that attached to it and changed
@@ -42,7 +44,6 @@ struct RunArrangementMergeRandomTests {
             (self.start, self.one, self.other, self.slots) = (start, one, other, slots)
         }
 
-        @MainActor
         func applying(_ mac: ArrangementMac, to arrangement: RunArrangement) -> RunArrangement {
             arrangement.applying(from: mac.base, to: mac.shown, keeping: slots)
         }
@@ -54,6 +55,11 @@ struct RunArrangementMergeRandomTests {
         if let times = UInt64(chosen.dropFirst()), chosen.hasPrefix("x") { return (1...count * times).map { $0 &* 86_028_121 &+ 17 } }
         let seeds = chosen.split(separator: ",").compactMap { UInt64($0) }
         return seeds.isEmpty ? (1...count).map { $0 &* 7_919 } : seeds
+    }
+
+    @MainActor
+    private static func rounds(_ count: UInt64, _ make: @MainActor (UInt64) -> Round = { Round($0) }) -> [(seed: UInt64, round: Round)] {
+        seeds(count).map { ($0, make($0)) }
     }
 
     private func round(_ seed: UInt64, _ round: Round, _ arrangements: RunArrangement...) -> Comment {
@@ -72,9 +78,8 @@ struct RunArrangementMergeRandomTests {
         return sizes.count == split.children.count && sizes.allSatisfy { $0 > 0.0005 && $0 < 1 || split.children.count == 1 } && abs(sizes.reduce(0, +) - 1) < 1e-6 && split.children.allSatisfy(sizesAreValid)
     }
 
-    @Test func noMergeLosesOrRepeatsAPlace() {
-        for seed in Self.seeds(60) {
-            let round = Round(seed)
+    @Test func noMergeLosesOrRepeatsAPlace() async {
+        for (seed, round) in await Self.rounds(60) {
             let theirs = round.applying(round.other, to: round.start)
             let merged = round.applying(round.one, to: theirs)
             guard merged != theirs else { continue }
@@ -120,9 +125,9 @@ struct RunArrangementMergeRandomTests {
         }
     }
 
-    @Test func nothingChangedMeansNothingToWrite() {
-        for seed in Self.seeds(45) {
-            var round = Round(seed)
+    @Test func nothingChangedMeansNothingToWrite() async {
+        for (seed, made) in await Self.rounds(45) {
+            var round = made
             let theirs = round.applying(round.other, to: round.start)
             var idle = round.one
             idle.shown = idle.base
@@ -138,10 +143,9 @@ struct RunArrangementMergeRandomTests {
         }
     }
 
-    @Test func applyingTwiceIsApplyingOnce() {
+    @Test func applyingTwiceIsApplyingOnce() async {
         var checked = 0
-        for seed in Self.seeds(60) {
-            let round = Round(seed)
+        for (seed, round) in await Self.rounds(60) {
             let theirs = round.applying(round.other, to: round.start)
             // An equal view that the other Mac closed or added can't be told from this one's.
             let (had, before) = (Mac.views(theirs), Mac.views(round.start))
@@ -156,13 +160,17 @@ struct RunArrangementMergeRandomTests {
     }
 
     /// Alone, the next attach shows what was shown here.
-    @Test func aloneTheNextAttachShowsTheSame() throws {
-        for seed in Self.seeds(45) {
-            // Without what keeps its place unseen.
-            let round = Round(seed, strange: false, only: [0, 1, 2, 3, 4, 5, 7], endsSome: false, hidesSome: false)
-            let merged = round.applying(round.one, to: round.start)
-            var random = RunningProjectRandom(state: seed)
-            let next = ArrangementMac("next", on: merged, slots: round.slots.sorted(), random: &random)
+    @Test func aloneTheNextAttachShowsTheSame() async throws {
+        // Without what keeps its place unseen.
+        let rounds = await Self.rounds(45) { Round($0, strange: false, only: [0, 1, 2, 3, 4, 5, 7], endsSome: false, hidesSome: false) }
+        let merges = rounds.map { $0.round.applying($0.round.one, to: $0.round.start) }
+        let attached = await MainActor.run {
+            zip(rounds, merges).map { made, merged in
+                var random = RunningProjectRandom(state: made.seed)
+                return ArrangementMac("next", on: merged, slots: made.round.slots.sorted(), random: &random)
+            }
+        }
+        for ((seed, round), (merged, next)) in zip(rounds, zip(merges, attached)) {
             guard round.one.shown.root != round.one.base.root else { continue }
             #expect(next.shown.root?.shape == round.one.shown.root?.shape, self.round(seed, round, merged))
             for (shown, pane) in zip(next.panes, round.one.panes) {
@@ -174,26 +182,25 @@ struct RunArrangementMergeRandomTests {
         }
     }
 
-    @Test func everyMergeCanBeAttached() throws {
-        for seed in Self.seeds(45) {
-            let round = Round(seed)
-            let merged = round.applying(round.one, to: round.applying(round.other, to: round.start))
+    @Test func everyMergeCanBeAttached() async throws {
+        let rounds = await Self.rounds(45)
+        let merges = rounds.map { $0.round.applying($0.round.one, to: $0.round.applying($0.round.other, to: $0.round.start)) }
+        await MainActor.run { for ((seed, round), merged) in zip(rounds, merges) {
             let slots = round.slots.sorted()
             let plan = RunAttachPlan.make(run: RunningProjectFixtures.run(slots.map { RunningProjectFixtures.running($0) }), terminals: [], arrangement: merged, savedLayout: nil)
             #expect(plan.tabs.map(\.slot).sorted() == slots && plan.layout != nil, "seed \(seed)")
             #expect(plan.layout?.panes.allSatisfy { $0.kind != .terminal || !$0.tabs.isEmpty } == true, "seed \(seed)")
-        }
+        } }
     }
 
     /// Whichever Mac is first, the same Panes with the same Tabs are there. The
     /// Splits are the same too, unless both changed them: then those of the first stay.
-    @Test func theOrderOfTwoMacsDecidesOnlyTheSplits() {
+    @Test func theOrderOfTwoMacsDecidesOnlyTheSplits() async {
         var same = 0
-        for seed in Self.seeds(60) {
-            // Without closed Tabs that come back in another Pane: where that leaves
-            // the Pane they came from, the order does decide.
-            // Ended Tabs and a terminal without a place leave open which Pane was meant.
-            let round = Round(seed, only: Array(0...8), endsSome: false, hasLate: false)
+        // Without closed Tabs that come back in another Pane: where that leaves
+        // the Pane they came from, the order does decide.
+        // Ended Tabs and a terminal without a place leave open which Pane was meant.
+        for (seed, round) in await Self.rounds(60, { Round($0, only: Array(0...8), endsSome: false, hasLate: false) }) {
             // Two equal views are one, and one view can't be closed and changed.
             let touched = [round.one, round.other].map { Set($0.closedViews + $0.addedViews) }
             if !touched[0].isDisjoint(with: touched[1]) { continue }
@@ -222,7 +229,7 @@ struct RunArrangementMergeRandomTests {
     }
 
     /// 64 Panes, and as many Tabs as fit into what a server takes.
-    @Test func theLargestArrangementIsMerged() throws {
+    @Test func theLargestArrangementIsMerged() async throws {
         var random = RunningProjectRandom(state: 64)
         func node(_ panes: Range<Int>, _ direction: SplitDirection) -> RunArrangement.Node {
             if panes.count == 1 { return .terminals(.init(slots: (0..<23).map { _ in random.uuid().uuidString.lowercased() })) }
@@ -233,7 +240,7 @@ struct RunArrangementMergeRandomTests {
         let start = RunArrangement(root: node(0..<64, .horizontal), saved: [:])
         let slots = Mac.slots(start)
         #expect(try #require(start.encoded()).utf8.count > 55_000)
-        var mac = ArrangementMac("mac", on: start, slots: slots, random: &random)
+        var mac = await ArrangementMac("mac", on: start, slots: slots, random: &random)
         mac.change(&random, times: 12, only: [0, 4, 5])
         let merged = start.applying(from: mac.base, to: mac.shown, keeping: Set(slots + mac.added))
         #expect(merged != start && Set(Mac.slots(merged)) == Set(slots + mac.added) && Mac.slots(merged).count == slots.count + mac.added.count)
@@ -241,6 +248,6 @@ struct RunArrangementMergeRandomTests {
     }
 }
 
-private extension ShownArrangement.Pane {
+private nonisolated extension ShownArrangement.Pane {
     var view: ShownArrangement.View? { if case .view(let view) = content { view } else { nil } }
 }

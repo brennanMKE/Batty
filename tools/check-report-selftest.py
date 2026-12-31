@@ -601,12 +601,35 @@ def main():
               and has_line == want_timeout and exported_ok)
         failures += not ok
         print(f"{'ok  ' if ok else 'FAIL'} {name}" + ("" if ok else f": exports {calls}\n{text}"))
+    with tempfile.TemporaryDirectory() as workdir:
+        own = Path(workdir) / "2.log"
+        own.write_text("◇ Test run started.\n◇ Test own() started.\n")
+        note = Path(workdir) / "note"
+        note.write_text("\n".join(ENDED + [f"log={own}"]) + "\n")
+        code, out = run("unit", 143, ["◇ Test run started.", "◇ Test other() started."], None, workdir, ["--stalled", str(note)])
+    ok = code == 2 and "    own()" in out and "    other()" not in out
+    failures += not ok
+    print(f"{'ok  ' if ok else 'FAIL'} unit stalled, one of several processes" + ("" if ok else f": {out}"))
+    with tempfile.TemporaryDirectory() as workdir:
+        code, out = run("unit", 0, [RUN_PASSED, "BattyTestBootstrap: macOS reported no file events, so",
+                                         "unit-processes: not checked for files left behind: ATests", "unit-processes: ATests 2.1", "unit-processes: 2 processes took 3, 4 s"], PASS_90, workdir)
+        log = Path(workdir) / "unit-0.log"
+        for i in range(cr.KEEP_RUNS + 1):
+            log = Path(workdir) / f"unit-{i}.log"
+            log.touch()
+            os.utime(log, (i, i))
+            Path(f"{log}.parts").mkdir()
+        cr.prune(log, "unit")
+        parts = len(list(Path(workdir).glob("*.parts")))
+    ok = code == 0 and "==> 2 processes took 3, 4 s" in out and "the tests of 1 target left" in "\n".join(out) and out[-1] == PASSED_90 and parts == cr.KEEP_RUNS - 1
+    failures += not ok
+    print(f"{'ok  ' if ok else 'FAIL'} unit, the times of the processes, and old runs are removed" + ("" if ok else f": {parts} {out}"))
     got = cr.timed_out_tests({"totalTestCount": 1})
     ok = got == []
     failures += not ok
     print(f"{'ok  ' if ok else 'FAIL'} timed_out_tests with no testFailures key" + ("" if ok else f": got {got}"))
     total = len(CASES) + len(EXECUTED_CASES) + len(UI_CASES) + len(UNIT_ISSUE_CASES) + len(SELECTION_CASES) + len(TIMEOUT_CASES) \
-        + len(STALLED_CASES) + len(TARGET_CASES) + 2
+        + len(STALLED_CASES) + len(TARGET_CASES) + 4
     print(f"{total - failures}/{total} passed")
     return 1 if failures else 0
 

@@ -56,6 +56,15 @@ FIND_CASES = [
     ("no xcodebuild", OTHER_RUN + RUN[:1], (None, None, None)),
 ]
 
+# Several test processes of one run: each watcher looks at its own.
+PARALLEL = RUN + [(16, 10, "0:01.00", "xcodebuild"), (17, 16, "0:07.00", "xctest")]
+ONLY_CASES = [
+    ("the first of two processes", 11, (11, 12, "0:05.00")),
+    ("the second of two processes", 16, (16, 17, "0:07.00")),
+    ("one that has ended, beside others", 99, (None, None, None)),
+]
+STEM_CASES = [("checks/unit-1.log", "unit-1"), ("checks/unit-1.log.parts/2.log", "unit-1-process-2")]
+
 KERNEL = "mach_msg2_trap  (in libsystem_kernel.dylib) + 8  [0x1]"
 MAIN = "Thread_1   DispatchQueue_1: com.apple.main-thread  (serial)"
 
@@ -144,6 +153,10 @@ def main():
         check(name, longest(samples), want)
     for name, table, want in FIND_CASES:
         check(name, uw.find_run(table, 10), want)
+    for name, only, want in ONLY_CASES:
+        check(name, uw.find_run(PARALLEL, 10, only), want)
+    for path, want in STEM_CASES:
+        check(f"the name of the run of {path}", uw.stem(Path(path)), want)
     for name, text, want in JUDGE_CASES:
         check(name, uw.judge(text), want)
     with tempfile.TemporaryDirectory() as folder:

@@ -1,0 +1,21 @@
+# Seconds of each unit test target while four processes run: in a routine run, and with --full.
+# A line <target>/<suite>,<suite> takes suites out of a target that is too long for one process; the
+# target's own line has the time of all its suites.
+# tools/unit-processes.py balances the processes with them; a whole run prints new ones to its log.
+BattyTestSupportTests 8 8
+BattyXPCCoreTests 1 1
+BattyCLICoreTests 1 1
+BattyHostTests 0 0
+BattyGatewayTests 0 0
+BattyCommandsTests 1 2
+BattyProjectRunTests 116 116
+BattyProjectRunTests/ProjectStartAgainTests,RunRestoreTests,RunSessionRestoreTests,RunSessionTests 68 68
+BattyStatusViewTests 21 26
+BattyRemoteTerminalTests 20 18
+BattyRemoteServerTests 4 5
+BattyAgentAccessTests 34 34
+BattyProjectTests 32 41
+BattyWorkspaceTests 49 61
+BattyAppearanceTests 38 38
+BattyFoundationTests 11 11
+BattyKitTests 47 47

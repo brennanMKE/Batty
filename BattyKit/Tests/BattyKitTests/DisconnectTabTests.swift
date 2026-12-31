@@ -27,6 +27,8 @@ struct DisconnectTabTests {
         channel.reply(RemoteFinishing.listing(RemoteFinishing.info(observers: 1, controller: "This Mac")))
         let tab = try await RemoteFinishing.openLive(f, channel: channel, role: role)
         tab.needsConfirmCloseOverride = true
+        // An observer asks once who has control, on a thread of its own.
+        if role == .observer { #expect(await channel.calls.next().map(RemoteFinishing.isList) == true) }
         let asked = channel.calls.buffered.count
 
         BattyShortcuts.perform(try #require(action(f)), in: f.window, appStore: f.store)

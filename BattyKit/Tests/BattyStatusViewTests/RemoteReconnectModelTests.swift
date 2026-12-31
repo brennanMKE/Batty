@@ -324,7 +324,8 @@ struct RemoteReconnectModelTests {
         #expect(open.handle.sent.buffered.allSatisfy { RemoteReconnectScreenTests.text($0) == nil }, "SEED \(seed) \(open.handle.sent.buffered)")
         hosted.output(Data(stream.dropFirst(attach)), on: open)
         let result = try await Self.modes(hosted, on: open)
-        #expect(try await Self.uncutModes(stream) == result, "SEED \(seed) from \(start) restore \(restore.debugDescription)")
+        let uncut = try await Self.uncutModes(stream)
+        #expect(uncut == result, "SEED \(seed) uncut \(uncut) cut \(result) from \(start) restore \(restore.debugDescription)")
     }
 
     /// A Tab that followed the terminal, and lost more than the server kept.
@@ -344,7 +345,8 @@ struct RemoteReconnectModelTests {
         #expect(hosted.session.waitForPendingOutput())
         #expect(second.handle.sent.buffered.allSatisfy { RemoteReconnectScreenTests.text($0) == nil }, "SEED \(seed) \(second.handle.sent.buffered)")
         let result = try await Self.modes(hosted, on: second)
-        #expect(try await Self.uncutModes(stream) == result, "SEED \(seed) live \(live) from \(start) restore \(restore.debugDescription)")
+        let uncut = try await Self.uncutModes(stream)
+        #expect(uncut == result, "SEED \(seed) uncut \(uncut) cut \(result) live \(live) from \(start) restore \(restore.debugDescription)")
     }
 
     /// The screens after a gap, whichever of them the program had before it and
