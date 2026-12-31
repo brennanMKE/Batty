@@ -6,6 +6,7 @@ import Foundation
 import SwiftUI
 import Testing
 @testable import BattyKit
+@testable import BattyHostTestSupport
 @testable import BattyKitTestSupport
 
 private func project(

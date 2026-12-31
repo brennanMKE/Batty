@@ -1,5 +1,6 @@
 // RemoteSessionAfterUpdateTests.swift
 
+@testable import BattyHostTestSupport
 import BelfryProtocol
 import Foundation
 import GatewayProtocol

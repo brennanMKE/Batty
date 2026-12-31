@@ -1,5 +1,6 @@
 // LogsPaneContentTests.swift
 
+@testable import BattyHostTestSupport
 import BelfryProtocol
 import Darwin
 import Foundation

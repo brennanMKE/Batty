@@ -1,5 +1,6 @@
 // PTYInputQueueTests.swift
 
+@testable import BattyHostTestSupport
 import Darwin
 import Foundation
 @testable import BattyKitTestSupport

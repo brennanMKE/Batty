@@ -1,5 +1,6 @@
 // PaneGateTests.swift
 
+@testable import BattyHostTestSupport
 import ArgumentParser
 import BattyCLICore
 import Foundation

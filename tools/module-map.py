@@ -39,6 +39,8 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
 SOURCES = REPO / "BattyKit" / "Sources" / "BattyKit"
+# The targets that left BattyKit already. Their files are named with the folder: BattyPaneModel/TypedLine.swift.
+MOVED = ("BattySystemSupport", "BattyPaneModel", "BattyHostTerminals")
 TESTS = REPO / "BattyKit" / "Tests"
 RULES = REPO / "tools" / "module-map-rules.txt"
 INDEX_LIBRARY = "Toolchains/XcodeDefault.xctoolchain/usr/lib/libIndexStore.dylib"
@@ -56,6 +58,22 @@ TEST = re.compile(r"^\s*(?:@\w+(?:\([^)]*\))?\s+)*@Test\b", re.M)
 def fail(message):
     print(f"module-map: {message}", file=sys.stderr)
     sys.exit(2)
+
+
+def source_files():
+    return sorted([str(p.relative_to(SOURCES)) for p in SOURCES.rglob("*.swift")]
+                  + [str(p.relative_to(SOURCES.parent)) for name in MOVED for p in (SOURCES.parent / name).rglob("*.swift")])
+
+
+def source_path(file):
+    return (SOURCES.parent if file.split("/")[0] in MOVED else SOURCES) / file
+
+
+def source_name(path):
+    """The name used here for a path that ends in Sources/<target>/…, or None for another target's file."""
+    _, _, rest = path.rpartition("/Sources/")
+    folder, _, file = rest.partition("/")
+    return file if folder == "BattyKit" and file else rest if folder in MOVED else None
 
 
 # Rules
@@ -266,14 +284,14 @@ def library(symbol):
 
 def uses_from_index(store, files, tests):
     index = Index(store)
-    marker, test_marker = "/Sources/BattyKit/", "/BattyKit/Tests/"
-    read = {path.split(marker)[1]: index.symbols(record)
-            for path, record in index.records("BattyKit").items() if marker in path}
+    test_marker = "/BattyKit/Tests/"
+    read = {source_name(path): index.symbols(record)
+            for path, record in index.records("BattyKit", *MOVED).items() if source_name(path)}
     missing = [f for f in files if f not in read]
     read = {f: r for f, r in read.items() if f in set(files)}
     if missing:
         print(f"Not in the index, so without uses here: {', '.join(missing)}")
-    old = [f for f, (defined, _) in read.items() if outdated((SOURCES / f).read_text(), defined)]
+    old = [f for f, (defined, _) in read.items() if outdated(source_path(f).read_text(), defined)]
     if old:
         print(f"Changed since the index was written: {', '.join(sorted(old))}")
     home = {symbol: (file, name) for file, (defined, _) in read.items() for symbol, (name, _) in defined.items()}
@@ -344,9 +362,9 @@ def reach(starts, uses):
 class Map:
     def __init__(self, arguments):
         self.targets = read_rules()
-        self.files = sorted(str(p.relative_to(SOURCES)) for p in SOURCES.rglob("*.swift"))
+        self.files = source_files()
         self.owner = assign(self.files, self.targets)
-        raw = {f: (SOURCES / f).read_text() for f in self.files}
+        raw = {f: source_path(f).read_text() for f in self.files}
         self.lines = {f: text.count("\n") for f, text in raw.items()}
         self.texts = {f: without_comments(text) for f, text in raw.items()}
         self.table = names_table(self.texts)
@@ -361,6 +379,9 @@ class Map:
         self.edges = collections.defaultdict(list)
         for file, found in self.uses.items():
             for other, names in found.items():
+                # The compiler refuses a use of BattyKit in a target that left it, so a shared name misled the names method.
+                if file.split("/")[0] in MOVED and other.split("/")[0] not in MOVED:
+                    continue
                 if self.owner[file] != self.owner[other]:
                     self.edges[self.owner[file], self.owner[other]].append((file, other, sorted(names)))
 
@@ -463,12 +484,13 @@ def report_api(m, name):
 
 
 def commits_since(date):
-    out = subprocess.run(["git", "log", f"--since={date}", "--format=%x00%h", "--name-only", "--", str(SOURCES)],
+    out = subprocess.run(["git", "log", f"--since={date}", "--format=%x00%h", "--name-only", "--", str(SOURCES),
+                          *(str(SOURCES.parent / name) for name in MOVED)],
                          cwd=REPO, capture_output=True, text=True, check=True).stdout
     changed = {}
     for entry in out.split("\0")[1:]:
         commit, *paths = entry.split("\n")
-        changed[commit] = {p.split("Sources/BattyKit/")[1] for p in paths if "Sources/BattyKit/" in p}
+        changed[commit] = {name for p in paths if (name := source_name("/" + p))}
     return changed
 
 
@@ -512,7 +534,7 @@ def report_order(m):
 
 
 def report_libraries(m):
-    local = {p.name for p in SOURCES.parent.iterdir() if p.is_dir()} - {"BattyKit"}
+    local = {p.name for p in SOURCES.parent.iterdir() if p.is_dir()} - {"BattyKit", *MOVED}
     known = local | {"GhosttyKit", "GhosttyTerminal", "GhosttyTheme", "Sparkle", "SlidingTabs", "Textual",
                      "BelfryProtocol"}
     for name in m.targets:

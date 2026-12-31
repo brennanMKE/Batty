@@ -5,6 +5,7 @@ import BattyCLICore
 import BattyXPCCore
 import Foundation
 import Testing
+@testable import BattyHostTestSupport
 @testable import BattyKitTestSupport
 @testable import batty
 

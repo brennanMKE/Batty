@@ -1,5 +1,6 @@
 // SessionSidebarOutlineTests.swift
 
+@testable import BattyHostTestSupport
 import AppKit
 import SwiftUI
 import Testing

@@ -3,6 +3,7 @@
 import Foundation
 import Testing
 @testable import BattyKit
+@testable import BattyHostTestSupport
 @testable import BattyKitTestSupport
 
 /// #0297 end-to-end: `AppStateStore.recordBell` /

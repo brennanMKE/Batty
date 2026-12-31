@@ -6,14 +6,12 @@ import Testing
 /// Which source files may end a remote terminal (#1331). A new caller fails
 /// here, so that somebody decides whether it may.
 struct TerminateCallAuditTests {
-    private static let sources = URL(filePath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-        .appending(path: "Sources/BattyKit", directoryHint: .isDirectory)
+    private static let packageRoot = URL(filePath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
 
     /// File name → how many lines of code call `call`. `Testing/` holds the UI tests' fake server.
     private static func callers(of call: String) throws -> [String: Int] {
         var found: [String: Int] = [:]
-        let files = try #require(FileManager.default.enumerator(at: sources, includingPropertiesForKeys: nil))
-        for case let file as URL in files where file.pathExtension == "swift" && !file.path().contains("/BattyKit/Testing/") {
+        for file in try TestSources.sourceSwiftFiles(packageRoot: packageRoot) where !file.path().contains("/BattyKit/Testing/") {
             let count = try String(contentsOf: file, encoding: .utf8).components(separatedBy: "\n").count { line in
                 let code = line.trimmingCharacters(in: .whitespaces)
                 return !code.hasPrefix("//") && !code.contains("func ") && code.contains(call)

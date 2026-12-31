@@ -1,6 +1,7 @@
 // GatewayChannelFixtures.swift
 
 @testable import BattyKit
+@testable import BattyHostTerminals
 import BattyGatewayCore
 import BelfryProtocol
 import Darwin

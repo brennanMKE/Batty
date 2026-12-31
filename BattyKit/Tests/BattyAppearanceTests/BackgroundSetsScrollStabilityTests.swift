@@ -4,6 +4,7 @@ import AppKit
 import SwiftUI
 import Testing
 @testable import BattyKit
+@testable import BattyHostTestSupport
 @testable import BattyKitTestSupport
 
 /// Hosts the real `BackgroundSetsView` with four sets of eight images, some

@@ -1,5 +1,6 @@
 // ProjectRunningInOwnBelfryTests.swift
 
+@testable import BattyHostTestSupport
 import AppKit
 import BattyXPCCore
 import BelfryProtocol

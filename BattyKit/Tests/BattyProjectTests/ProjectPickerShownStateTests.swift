@@ -4,6 +4,7 @@ import AppKit
 import SwiftUI
 import Testing
 @testable import BattyKit
+@testable import BattyHostTestSupport
 @testable import BattyKitTestSupport
 
 /// What the Open Project sheet draws. Texts are told apart by their number of

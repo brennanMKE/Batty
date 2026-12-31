@@ -1,6 +1,7 @@
 # Which proposed target holds each file of BattyKit/Sources/BattyKit, and what a target may import.
 # The order of the targets is the order of extraction.
-# Read by tools/module-map.py; the reasons are in docs/design/module-map.md. A proposal: nothing has moved.
+# Read by tools/module-map.py; the reasons are in docs/design/module-map.md. The first three targets
+# exist, each with a part of its files; those have the folder in front, BattyPaneModel/*. The rest is a proposal.
 #
 #   target NAME: what it may import, only targets above it in this file, so the rules have no cycles
 #   holds TEXT
@@ -10,29 +11,27 @@
 
 target SystemSupport:
 holds logging, clock, files, folders, processes and their clean end, clipboard, login agents
-  Util/Logging.swift Util/ShellQuote.swift Util/ArgvZeroGuard.swift Util/FilePathInsertion.swift
+  BattySystemSupport/* Util/Logging.swift Util/ShellQuote.swift Util/ArgvZeroGuard.swift Util/FilePathInsertion.swift
   Util/LoopbackLink.swift Util/PastedLines.swift Util/TUIAppRegistry.swift
-  Runtime/SchedulingClock.swift Testing/ManualSchedulingClock.swift Runtime/FailureLogGate.swift
+  Testing/ManualSchedulingClock.swift Runtime/FailureLogGate.swift
   Runtime/FirstAnswer.swift Runtime/FolderDisk.swift Runtime/FolderReads.swift Runtime/UserToolPath.swift
-  Runtime/ListeningPortScanner.swift Runtime/ProcessGroupStopper.swift Runtime/ProcessInspector.swift
-  Runtime/ServerJobOwnership.swift Runtime/TeardownReaper.swift Runtime/TeardownReapGate.swift
+  Runtime/TeardownReaper.swift Runtime/TeardownReapGate.swift
   Runtime/PendingTeardownReapRegistry.swift Runtime/ProcessIdentifierFormatting.swift
-  Runtime/FootprintReader.swift Runtime/ClipboardReader.swift Runtime/ServerHTTPProbe.swift Runtime/TabRuntimeCLIPathSeam.swift
-  Model/AtomicFileWriter.swift Model/UserDataFolders.swift Model/FolderLinks.swift
-  Settings/BrokerAgentController.swift Runtime/HostTerminal/HostAgentController.swift XPC/AppEventWatcher.swift
-  BattyCLICoreReexport.swift BattyXPCCoreReexport.swift
+  Runtime/FootprintReader.swift Runtime/ClipboardReader.swift Runtime/ServerHTTPProbe.swift
+  Model/AtomicFileWriter.swift Model/FolderLinks.swift
+  XPC/AppEventWatcher.swift
+  BattyCLICoreReexport.swift BattyXPCCoreReexport.swift ModuleReexports.swift
 
 target PaneModel: SystemSupport
 holds what every kind of Pane and terminal shares: directions, kinds, IDs, content lifecycle, typed input, alerts, Reminder values
-  Model/LayoutModel.swift Model/PaneLayout.swift Model/UnrecognizedProjectPane.swift Model/LocalFolder.swift Runtime/WindowID.swift
+  BattyPaneModel/* Model/LayoutModel.swift Model/PaneLayout.swift Model/UnrecognizedProjectPane.swift Model/LocalFolder.swift Runtime/WindowID.swift
   Runtime/PaneContentLifecycle.swift Runtime/ForegroundActivity.swift
-  Runtime/CloseRefusal.swift Runtime/CommandExitNotice.swift Runtime/TypedLine.swift Runtime/LostLineGuard.swift
-  Runtime/RemoteTerminal/RemoteInputKind.swift Runtime/AlertFlood.swift Runtime/TerminalAlertRelay.swift
+  Runtime/CloseRefusal.swift Runtime/CommandExitNotice.swift
   Runtime/PreconfirmedQuit.swift Commands/StuckMouseReportGuard.swift Model/SessionReminder.swift
 
 target HostTerminals: SystemSupport PaneModel
 holds local terminals that keep running when Batty quits: the helper, its connection, the bridge to a surface
-  Runtime/HostTerminal/*
+  BattyHostTerminals/*
 
 # More foundations: they know no feature. Split by subject, so that a change in one leaves the others alone.
 # RemoteModel is a small interface target, because 121 files use RemoteTerminalTypes.swift, most of them without
@@ -147,7 +146,7 @@ holds opening, reconnecting and closing Tabs of remote terminals
 target SavedLayout: SystemSupport PaneModel HostTerminals Appearance ImageFiles Preferences RemoteModel StatusViews SessionNames Alerts Projects RemoteTerminals Workspace RemoteTabs
 holds what Batty writes down when it quits, and how it brings Windows and terminals back
   Runtime/HostTerminal/HostLayout* Runtime/HostTerminal/LayoutDecodingLosses.swift Runtime/HostTerminal/HostRestore.swift
-  Runtime/HostTerminal/HostQuitSequence.swift
+  Runtime/HostTerminal/HostQuitSequence.swift Runtime/HostTerminal/HostTerminalLifecycle+Launch.swift
 
 target ProjectRuns: SystemSupport PaneModel Appearance Controls ImageFiles Preferences RemoteModel StatusViews SessionNames Alerts Projects RemoteTerminals Workspace RemoteTabs SavedLayout
 holds opening, saving, restoring and ending Projects in the workspace

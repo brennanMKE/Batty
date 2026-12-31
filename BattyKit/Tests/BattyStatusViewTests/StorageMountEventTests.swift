@@ -1,5 +1,6 @@
 // StorageMountEventTests.swift
 
+@testable import BattyHostTestSupport
 import Darwin
 import Foundation
 import Testing

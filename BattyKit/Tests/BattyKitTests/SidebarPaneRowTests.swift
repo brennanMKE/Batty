@@ -3,6 +3,7 @@
 import AppKit
 import Testing
 @testable import BattyKit
+@testable import BattyHostTestSupport
 @testable import BattyKitTestSupport
 
 /// A Pane's row in the real Sidebar.

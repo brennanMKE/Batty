@@ -1,9 +1,12 @@
 // ServerEntryTests.swift
 
+@testable import BattyHostTestSupport
 import Darwin
 import Foundation
 import Testing
 @testable import BattyKit
+@testable import BattyHostTerminals
+@testable import BattySystemSupport
 @testable import BattyKitTestSupport
 @testable import BattyServe
 

@@ -1,5 +1,6 @@
 // AgentContextNoteTests.swift
 
+@testable import BattyHostTestSupport
 import BattyCLICore
 import BattyXPCCore
 import Foundation

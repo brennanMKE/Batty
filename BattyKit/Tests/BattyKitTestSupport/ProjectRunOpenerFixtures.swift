@@ -1,6 +1,8 @@
 // ProjectRunOpenerFixtures.swift
 
+@testable import BattyHostTestSupport
 @testable import BattyKit
+@testable import BattySystemSupport
 import BelfryIdentity
 import BelfryProtocol
 import BelfryServer

@@ -4,6 +4,7 @@ import AppKit
 import SwiftUI
 import Testing
 @testable import BattyKit
+@testable import BattyHostTestSupport
 @testable import BattyKitTestSupport
 
 /// The picker's own shortcut, sent straight to the hosted view in a window

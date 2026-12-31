@@ -1,6 +1,8 @@
 // MissedAlertIntakeTests.swift
 
+@testable import BattyHostTestSupport
 @testable import BattyKit
+@testable import BattyHostTerminals
 @testable import BattyKitTestSupport
 import Foundation
 import HostProtocol

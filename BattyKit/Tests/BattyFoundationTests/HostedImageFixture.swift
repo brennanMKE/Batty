@@ -3,6 +3,7 @@
 import Foundation
 import Testing
 @testable import BattyKit
+@testable import BattyHostTestSupport
 @testable import BattyKitTestSupport
 
 /// A temporary hosted store, catalog cache and download folder behind a fake

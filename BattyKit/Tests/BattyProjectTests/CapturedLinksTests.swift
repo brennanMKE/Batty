@@ -4,6 +4,7 @@ import BattyXPCCore
 import Foundation
 import Testing
 @testable import BattyKit
+@testable import BattyHostTestSupport
 @testable import BattyKitTestSupport
 
 /// Capturing a Session never waits on the main thread for a folder whose disk

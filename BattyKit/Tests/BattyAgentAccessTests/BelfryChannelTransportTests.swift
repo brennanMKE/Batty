@@ -6,6 +6,7 @@ import Darwin
 import Foundation
 import os
 import Testing
+@testable import BattyHostTestSupport
 @testable import BattyKitTestSupport
 @testable import batty
 

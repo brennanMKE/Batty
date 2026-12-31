@@ -200,6 +200,16 @@
             skipped = "NO">
             <BuildableReference
                BuildableIdentifier = "primary"
+               BlueprintIdentifier = "BattyHostTerminalTests"
+               BuildableName = "BattyHostTerminalTests"
+               BlueprintName = "BattyHostTerminalTests"
+               ReferencedContainer = "container:BattyKit">
+            </BuildableReference>
+         </TestableReference>
+         <TestableReference
+            skipped = "NO">
+            <BuildableReference
+               BuildableIdentifier = "primary"
                BlueprintIdentifier = "BattyKitTests"
                BuildableName = "BattyKitTests"
                BlueprintName = "BattyKitTests"

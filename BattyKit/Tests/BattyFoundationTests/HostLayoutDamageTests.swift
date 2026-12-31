@@ -1,6 +1,7 @@
 // HostLayoutDamageTests.swift
 
 @testable import BattyKit
+@testable import BattyHostTestSupport
 @testable import BattyKitTestSupport
 import Foundation
 import HostProtocol

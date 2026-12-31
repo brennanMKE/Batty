@@ -1,8 +1,10 @@
 // GitStatusPaneContentTests.swift
 
+@testable import BattyHostTestSupport
 import Foundation
 import Testing
 @testable import BattyKit
+@testable import BattySystemSupport
 @testable import BattyKitTestSupport
 
 // The scan hooks live on the local source; these forward to it so the tests

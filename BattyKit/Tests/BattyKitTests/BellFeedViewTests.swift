@@ -4,6 +4,7 @@ import AppKit
 import SwiftUI
 import Testing
 @testable import BattyKit
+@testable import BattyHostTestSupport
 @testable import BattyKitTestSupport
 
 /// The real Bell Feed list, hosted in a window that is never shown. Texts are

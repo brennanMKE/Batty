@@ -14,6 +14,7 @@ import Foundation
 import GatewayProtocol
 import Observation
 import Testing
+@testable import BattyHostTestSupport
 @testable import BattyKitTestSupport
 @testable import batty
 

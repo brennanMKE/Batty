@@ -4,6 +4,7 @@ import BattyXPCCore
 import Foundation
 import Testing
 @testable import BattyKit
+@testable import BattyHostTestSupport
 @testable import BattyKitTestSupport
 
 /// Which Session, Pane or Tab a verb acts on: the one that is named, the

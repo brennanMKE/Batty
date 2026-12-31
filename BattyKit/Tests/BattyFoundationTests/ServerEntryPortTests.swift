@@ -1,5 +1,6 @@
 // ServerEntryPortTests.swift
 
+@testable import BattyHostTestSupport
 import BattyXPCCore
 import Darwin
 import Foundation

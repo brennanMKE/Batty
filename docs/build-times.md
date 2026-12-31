@@ -99,6 +99,29 @@ Times are for a whole `./build.sh unit <Suite>`, with the tests, two runs each, 
 - **Disk space:** each of the ten test bundles is 113 to 128 MB, 1.2 GB in all. The one bundle before was 290 MB.
 - An edit in `BattyKitTestSupport` builds all ten targets again when the whole suite is wanted, and one when a suite is.
 
+## Three modules out of `BattyKit`, December 30, 2026 (#1377)
+
+26 files moved to `BattySystemSupport`, `BattyPaneModel` and `BattyHostTerminals`, and their tests to `BattyHostTerminalTests`.
+`tools/build-timings.py`, three runs, medians in seconds. "Its suite" is `BattyFoundationTests` before, and after the split
+`BattyHostTerminalTests` for `HostClient.swift`.
+
+| Case | Before | After |
+|---|---:|---:|
+| Body in `HostClient.swift`, then its suite | 16.2 | 5.5 |
+| New function in `HostClient.swift`, then its suite | 32.4 | 9.1 |
+| Body in `HostClient.swift`, then the app | 23.2 | 13.8 |
+| New function in `HostClient.swift`, then the app | 27.7 | 26.9 |
+| Body in `AppStateStore.swift`, then its suite | 16.3 | 16.3 |
+| New function in `AppStateStore.swift`, then its suite | 33.5 | 30.9 |
+| Body in `AppStateStore.swift`, then the app | 23.3 | 23.5 |
+| New function in `AppStateStore.swift`, then the app | 32.0 | 35.0 |
+| Clean app build | 51.1 | 55.1 |
+
+- **It helps work on the moved files,** about three times with tests, and nothing else.
+- **A new function that `BattyKit` can see still compiles much of `BattyKit`,** so the app build after it isn't faster.
+- The app rows were measured after the third module, before the tests moved. The review then took away about 100 `import`
+  lines and 126 `package` words; the times weren't measured again. Disk space wasn't measured.
+
 ## Several test processes at once, December 30, 2026 (#1375, step 8)
 
 `BATTY_UNIT_PROCESSES=<n> ./build.sh unit` builds once and runs the sixteen targets in several test processes at once. "Tests" is the time of the slowest

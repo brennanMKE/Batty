@@ -1,5 +1,6 @@
 // RemoteTerminalBridgeProgramRequestTests.swift
 
+@testable import BattyHostTestSupport
 import BattyChannelCore
 @testable import BattyKit
 @testable import BattyKitTestSupport

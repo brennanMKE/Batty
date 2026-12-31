@@ -4,6 +4,7 @@ import CoreServices
 import Foundation
 import Testing
 @testable import BattyKit
+@testable import BattyHostTestSupport
 @testable import BattyKitTestSupport
 @testable import BattyServe
 

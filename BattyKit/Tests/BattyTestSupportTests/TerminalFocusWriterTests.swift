@@ -14,16 +14,15 @@ struct TerminalFocusWriterTests {
             .deletingLastPathComponent() // -> BattyTestSupportTests/
             .deletingLastPathComponent() // -> Tests/
             .deletingLastPathComponent() // -> BattyKit/
-            .appending(path: "Sources/BattyKit", directoryHint: .isDirectory)
     }
 
     @Test(arguments: ["focusWhenReady(", "releaseKeyboard("])
     func onlyWindowRuntimeRequestsTerminalFocus(call: String) throws {
-        let root = Self.sourcesURL()
-        let enumerator = try #require(FileManager.default.enumerator(at: root, includingPropertiesForKeys: nil))
+        let packageRoot = Self.sourcesURL()
+        let root = packageRoot.appending(path: "Sources", directoryHint: .isDirectory)
         var callers: Set<String> = []
         var scanned = 0
-        for case let url as URL in enumerator where url.pathExtension == "swift" {
+        for url in try TestSources.sourceSwiftFiles(packageRoot: packageRoot) {
             scanned += 1
             let text = try String(contentsOf: url, encoding: .utf8)
             if text.contains(call) {
@@ -31,6 +30,6 @@ struct TerminalFocusWriterTests {
             }
         }
         #expect(scanned > 0)
-        #expect(callers == ["Commands/TerminalSurfaceFocuser.swift", "Runtime/WindowRuntime.swift"])
+        #expect(callers == ["BattyKit/Commands/TerminalSurfaceFocuser.swift", "BattyKit/Runtime/WindowRuntime.swift"])
     }
 }

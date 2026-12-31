@@ -1,5 +1,6 @@
 // SessionNamingOffMainTests.swift
 
+@testable import BattyHostTestSupport
 import Foundation
 import Observation
 import Testing

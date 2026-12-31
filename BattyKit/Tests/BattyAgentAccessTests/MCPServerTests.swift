@@ -6,6 +6,7 @@ import HostProtocol
 import os
 import BattyCLICore
 import Testing
+@testable import BattyHostTestSupport
 @testable import BattyKitTestSupport
 @testable import batty
 

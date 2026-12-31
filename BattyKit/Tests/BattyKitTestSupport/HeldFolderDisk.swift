@@ -1,5 +1,6 @@
 // HeldFolderDisk.swift
 
+@testable import BattyHostTestSupport
 import Foundation
 @testable import BattyKit
 

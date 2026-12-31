@@ -1,5 +1,6 @@
 // AuxiliaryWindowGateTests.swift
 
+@testable import BattyHostTestSupport
 import AppKit
 import Foundation
 import SwiftUI

@@ -5,6 +5,7 @@ import Foundation
 import GatewayProtocol
 import Testing
 @testable import BattyKit
+@testable import BattyHostTestSupport
 @testable import BattyKitTestSupport
 
 /// The app side of `project create`/`edit`'s options for a server (#0911), of which nothing is

@@ -1,5 +1,6 @@
 // GatewayBelfryEndToEndFixtures.swift
 
+@testable import BattyHostTestSupport
 @testable import BattyKit
 import BattyGatewayCore
 import BattyXPCCore

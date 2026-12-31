@@ -4,6 +4,7 @@ import Foundation
 import SwiftUI
 import Testing
 @testable import BattyKit
+@testable import BattyHostTestSupport
 @testable import BattyKitTestSupport
 
 /// The whole editor on one stored Project. Texts are told apart by their

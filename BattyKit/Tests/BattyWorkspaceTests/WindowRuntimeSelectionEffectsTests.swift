@@ -4,6 +4,7 @@ import AppKit
 import Foundation
 import Testing
 @testable import BattyKit
+@testable import BattyHostTestSupport
 @testable import BattyKitTestSupport
 
 /// The selection effects `WindowRuntime.selectedSessionID`'s `didSet` runs

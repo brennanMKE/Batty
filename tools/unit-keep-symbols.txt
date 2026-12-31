@@ -43,6 +43,9 @@ _$s20BattyAppearanceTests*F
 _$s20BattyFoundationTests*FTY*_
 _$s20BattyFoundationTests*FTQ*_
 _$s20BattyFoundationTests*F
+_$s22BattyHostTerminalTests*FTY*_
+_$s22BattyHostTerminalTests*FTQ*_
+_$s22BattyHostTerminalTests*F
 _$s13BattyKitTests*FTY*_
 _$s13BattyKitTests*FTQ*_
 _$s13BattyKitTests*F

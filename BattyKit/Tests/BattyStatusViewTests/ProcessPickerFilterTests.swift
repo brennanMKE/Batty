@@ -2,6 +2,7 @@
 
 import Testing
 @testable import BattyKit
+@testable import BattySystemSupport
 
 struct ProcessPickerFilterTests {
     private func proc(_ id: pid_t, _ name: String, start: UInt64 = 0, micro: UInt64 = 0) -> ProcessInspector.RunningProcess {

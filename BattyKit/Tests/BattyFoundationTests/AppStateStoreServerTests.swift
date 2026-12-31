@@ -1,10 +1,12 @@
 // AppStateStoreServerTests.swift
 
+@testable import BattyHostTestSupport
 import AppKit
 import BattyXPCCore
 import Foundation
 import Testing
 @testable import BattyKit
+@testable import BattySystemSupport
 @testable import BattyKitTestSupport
 @testable import BattyServe
 

@@ -5,6 +5,7 @@ import Foundation
 import HostProtocol
 import Testing
 @testable import BattyKit
+@testable import BattyHostTerminals
 
 /// The last Window closing without a quit (#1098). Windows are real and never
 /// shown; the terminating mark is recorded, never the process-wide one.

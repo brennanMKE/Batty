@@ -1,10 +1,12 @@
 // TabRuntimeOutputTests.swift
 
+@testable import BattyHostTestSupport
 import BattyXPCCore
 import Foundation
 import GhosttyTerminal
 import Testing
 @testable import BattyKit
+@testable import BattyHostTerminals
 @testable import BattyKitTestSupport
 
 /// A screen with no input path, recording which rows were read.

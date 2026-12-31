@@ -1,10 +1,12 @@
 // ProcessFollowByNameTests.swift
 
+@testable import BattyHostTestSupport
 import Foundation
 import OSLog
 import Security
 import Testing
 @testable import BattyKit
+@testable import BattySystemSupport
 @testable import BattyKitTestSupport
 
 nonisolated private let logger = Logger(subsystem: Logging.subsystem, category: "ProcessFollowByNameTests")

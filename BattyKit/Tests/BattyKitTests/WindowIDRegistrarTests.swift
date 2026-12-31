@@ -1,5 +1,6 @@
 // WindowIDRegistrarTests.swift
 
+@testable import BattyHostTestSupport
 import AppKit
 import Foundation
 import Testing

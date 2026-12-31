@@ -5,6 +5,7 @@ import GhosttyTerminal
 import SwiftUI
 import Testing
 @testable import BattyKit
+@testable import BattyHostTestSupport
 @testable import BattyKitTestSupport
 
 /// #1319: two changes of a Session's Panes in quick succession. SwiftUI keeps

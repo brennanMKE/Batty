@@ -1,5 +1,6 @@
 // WindowRuntimeCreatePaneTests.swift
 
+@testable import BattyHostTestSupport
 import Foundation
 import GatewayProtocol
 import Testing

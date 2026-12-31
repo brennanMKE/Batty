@@ -5,6 +5,7 @@ import Foundation
 import SwiftUI
 import Testing
 @testable import BattyKit
+@testable import BattyHostTestSupport
 @testable import BattyKitTestSupport
 
 /// A released tab id never gets a terminal view or a placement again,

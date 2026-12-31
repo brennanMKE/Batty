@@ -4,6 +4,7 @@ import BattyXPCCore
 import Foundation
 import Testing
 @testable import BattyKit
+@testable import BattyHostTestSupport
 @testable import BattyKitTestSupport
 
 /// The pure part of bringing an edited Project up to date with the stored one.

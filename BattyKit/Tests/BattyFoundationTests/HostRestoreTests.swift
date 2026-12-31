@@ -1,7 +1,9 @@
 // HostRestoreTests.swift
 
+@testable import BattyHostTestSupport
 import AppKit
 @testable import BattyKit
+@testable import BattyHostTerminals
 @testable import BattyKitTestSupport
 import BattyXPCCore
 import Foundation

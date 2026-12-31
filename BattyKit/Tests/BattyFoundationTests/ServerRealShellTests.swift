@@ -1,6 +1,9 @@
 // ServerRealShellTests.swift
 
+@testable import BattyHostTestSupport
 @testable import BattyKit
+@testable import BattyHostTerminals
+@testable import BattySystemSupport
 @testable import BattyKitTestSupport
 import Darwin
 import Foundation

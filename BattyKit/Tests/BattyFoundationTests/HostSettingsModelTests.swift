@@ -1,6 +1,8 @@
 // HostSettingsModelTests.swift
 
+@testable import BattyHostTestSupport
 @testable import BattyKit
+@testable import BattyHostTerminals
 @testable import BattyKitTestSupport
 import BattyXPCCore
 import Foundation

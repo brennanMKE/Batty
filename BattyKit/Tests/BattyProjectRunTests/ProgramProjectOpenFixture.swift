@@ -1,5 +1,6 @@
 // ProgramProjectOpenFixture.swift
 
+@testable import BattyHostTestSupport
 import AppKit
 @testable import BattyChannelCore
 @testable import BattyKit

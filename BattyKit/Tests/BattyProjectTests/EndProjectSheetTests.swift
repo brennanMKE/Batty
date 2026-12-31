@@ -1,5 +1,6 @@
 // EndProjectSheetTests.swift
 
+@testable import BattyHostTestSupport
 import AppKit
 @testable import BattyKit
 @testable import BattyKitTestSupport

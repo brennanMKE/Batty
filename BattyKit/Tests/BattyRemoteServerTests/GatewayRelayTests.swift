@@ -1,5 +1,6 @@
 // GatewayRelayTests.swift
 
+@testable import BattyHostTestSupport
 @testable import BattyKit
 @testable import BattyGatewayCore
 @testable import BattyKitTestSupport

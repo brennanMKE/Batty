@@ -2,6 +2,7 @@
 
 import Testing
 @testable import BattyKit
+@testable import BattySystemSupport
 
 @MainActor
 struct TabRuntimeSpawnBaselineTests {

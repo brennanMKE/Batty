@@ -1,8 +1,10 @@
 // BellIntakeTests.swift
 
+@testable import BattyHostTestSupport
 import Foundation
 import Testing
 @testable import BattyKit
+@testable import BattyHostTerminals
 @testable import BattyKitTestSupport
 
 /// BEL and OSC 9/777 reach the Bell Feed from the libghostty delegate

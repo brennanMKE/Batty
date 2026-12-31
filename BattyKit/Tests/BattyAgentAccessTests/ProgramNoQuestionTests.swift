@@ -1,5 +1,6 @@
 // ProgramNoQuestionTests.swift
 
+@testable import BattyHostTestSupport
 @testable import BattyChannelCore
 @testable import BattyKit
 @testable import BattyKitTestSupport

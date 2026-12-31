@@ -4,6 +4,7 @@ import Foundation
 import GhosttyTerminal
 import Testing
 @testable import BattyKit
+@testable import BattyHostTestSupport
 @testable import BattyKitTestSupport
 
 /// An appearance change alters the font and cursor lines and nothing else. No

@@ -1,5 +1,6 @@
 // ServerRunCommandTests.swift
 
+@testable import BattyHostTestSupport
 @testable import BattyKitTestSupport
 @testable import BattyServe
 import BattyXPCCore

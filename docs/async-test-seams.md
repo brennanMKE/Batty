@@ -57,7 +57,7 @@ gets correct, real-time behavior; a test that forgets to override it gets
 slow, real-time waits it will notice immediately as a flake, not silent
 wrongness. Every test call site still injects the fake explicitly.
 
-**Test fake — `TestClock`** (`BattyKit/Tests/BattyKitTestSupport/TestClock.swift`,
+**Test fake — `TestClock`** (`BattyKit/Tests/BattyHostTestSupport/TestClock.swift`,
 `nonisolated`/`@unchecked Sendable`, lock-guarded, not `@MainActor`; not
 `public`, test-target-internal). Time never passes on its own:
 

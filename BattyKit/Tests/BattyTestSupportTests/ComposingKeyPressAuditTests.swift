@@ -15,11 +15,10 @@ import Testing
     @Test func textFieldsUseTheComposingCheck() throws {
         let sources = URL(fileURLWithPath: #filePath)
             .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-            .appendingPathComponent("Sources/BattyKit")
-        let enumerator = try #require(FileManager.default.enumerator(at: sources, includingPropertiesForKeys: nil))
+
         var withField = 0
         var found: [String: Int] = [:]
-        for case let url as URL in enumerator where url.pathExtension == "swift" {
+        for url in try TestSources.sourceSwiftFiles(packageRoot: sources) {
             let source = try String(contentsOf: url, encoding: .utf8)
             guard source.contains(/\b(TextField|SecureField|TextEditor)\(/) else { continue }
             withField += 1

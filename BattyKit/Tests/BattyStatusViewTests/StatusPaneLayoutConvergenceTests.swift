@@ -1,10 +1,12 @@
 // StatusPaneLayoutConvergenceTests.swift
 
+@testable import BattyHostTestSupport
 import AppKit
 import ObjectiveC
 import SwiftUI
 import Testing
 @testable import BattyKit
+@testable import BattySystemSupport
 @testable import BattyKitTestSupport
 
 private nonisolated final class TickingGitScanner: GitStatusScanning, @unchecked Sendable {

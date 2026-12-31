@@ -3,6 +3,7 @@
 import SwiftUI
 import Testing
 @testable import BattyKit
+@testable import BattyHostTestSupport
 @testable import BattyKitTestSupport
 
 /// Settings › Appearance › Background Catalogs as the user sees it.

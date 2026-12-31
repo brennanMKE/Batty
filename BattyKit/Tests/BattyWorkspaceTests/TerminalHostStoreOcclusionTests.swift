@@ -5,6 +5,7 @@ import Foundation
 import GhosttyTerminal
 import Testing
 @testable import BattyKit
+@testable import BattyHostTestSupport
 @testable import BattyKitTestSupport
 
 /// Coverage for #0288: `TerminalHostStore` signalling surface occlusion to

@@ -8,6 +8,7 @@ import SwiftUI
 import Testing
 import UniformTypeIdentifiers
 @testable import BattyKit
+@testable import BattyHostTestSupport
 @testable import BattyKitTestSupport
 
 /// Renders the production Session detail tree to a bitmap over a picture whose

@@ -1,5 +1,6 @@
 // StorageViewGateTests.swift
 
+@testable import BattyHostTestSupport
 import AppKit
 import BattyXPCCore
 import Foundation

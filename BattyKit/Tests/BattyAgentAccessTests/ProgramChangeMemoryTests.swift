@@ -4,6 +4,7 @@
 import Foundation
 import Testing
 @testable import BattyKit
+@testable import BattyHostTestSupport
 @testable import BattyKitTestSupport
 
 /// A Session whose first Tab is local has a folder that remembers its name, color and symbol for

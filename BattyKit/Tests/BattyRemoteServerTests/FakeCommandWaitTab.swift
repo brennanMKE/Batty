@@ -1,7 +1,9 @@
 // FakeCommandWaitTab.swift
 
+@testable import BattyHostTestSupport
 import Foundation
 @testable import BattyKit
+@testable import BattySystemSupport
 @testable import BattyKitTestSupport
 
 /// A ``CommandWaitTab`` around a real ``CommandRunTracker``: the test drives

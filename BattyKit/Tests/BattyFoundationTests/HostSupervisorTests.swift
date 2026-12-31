@@ -1,5 +1,6 @@
 // HostSupervisorTests.swift
 
+@testable import BattyHostTestSupport
 @testable import BattyKitTestSupport
 import BattyHostCore
 import Darwin

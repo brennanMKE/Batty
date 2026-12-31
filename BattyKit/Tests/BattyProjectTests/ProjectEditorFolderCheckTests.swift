@@ -4,6 +4,7 @@ import Foundation
 import Observation
 import Testing
 @testable import BattyKit
+@testable import BattyHostTestSupport
 @testable import BattyKitTestSupport
 
 /// The Project Editor asks about folders off the main thread and draws from

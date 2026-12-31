@@ -1,7 +1,9 @@
 // ReminderTestSupport.swift
 
+@testable import BattyHostTestSupport
 import Foundation
 @testable import BattyKit
+@testable import BattySystemSupport
 
 /// Fixed anchor for Reminder tests: 2026-10-14 15:00:00 in America/Los_Angeles
 /// (PDT, UTC-7), a non-default instant so nothing passes by matching

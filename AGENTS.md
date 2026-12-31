@@ -109,6 +109,11 @@ open Batty.xcworkspace
   the whole suite once, before the merge.
 - Put a new test into the target of the highest module that it uses. Ten targets test `BattyKit`, by area; `BattyKit/Package.swift`
   says what each holds. Put the test beside the tests of the same area, and keep a target at about 120 files at most.
+- Three modules lie below `BattyKit` (#1377): `BattySystemSupport` (processes, ports, login agents, folders), `BattyPaneModel`
+  (alerts, typed input) and `BattyHostTerminals` (the local terminals that BattyHost keeps running). New code for these goes
+  there when it needs no settings, store, view or libghostty; what `BattyKit` uses of it is `package`, the rest stays internal.
+  `BattyKit` re-exports them, so its files need no `import`. Their tests go to `BattyHostTerminalTests` and their fixtures to
+  `BattyHostTestSupport`; neither may depend on `BattyKit`. A new module goes into `TestSources.sourceFolders`, or the audits miss it.
 - A fixture goes to `BattyKitTestSupport` only when a second target needs it, because every edit there builds all ten again.
   It is imported with `@testable import BattyKitTestSupport`.
 - One build at a time in a worktree, always through `./build.sh`, with its own flags. An agent that only reads doesn't build.

@@ -1,5 +1,6 @@
 // PasteConfirmationTests.swift
 
+@testable import BattyHostTestSupport
 import AppKit
 import Foundation
 import Synchronization

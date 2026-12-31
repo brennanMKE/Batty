@@ -1,5 +1,6 @@
 // ProjectBackgroundFixture.swift
 
+@testable import BattyHostTestSupport
 import BattyXPCCore
 import CoreGraphics
 import CryptoKit

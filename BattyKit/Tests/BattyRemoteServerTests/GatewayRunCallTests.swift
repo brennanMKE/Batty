@@ -1,5 +1,6 @@
 // GatewayRunCallTests.swift
 
+@testable import BattyHostTestSupport
 @testable import BattyGatewayCore
 @testable import BattyKit
 @testable import BattyKitTestSupport

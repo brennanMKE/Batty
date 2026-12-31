@@ -3,6 +3,7 @@
 import SwiftUI
 import Testing
 @testable import BattyKit
+@testable import BattyHostTestSupport
 @testable import BattyKitTestSupport
 
 /// Each layout preset, applied to a Session that is drawn: its Panes are where

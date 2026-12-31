@@ -1,6 +1,7 @@
 // RunAttachPlanTests.swift
 
 @testable import BattyKit
+@testable import BattyHostTestSupport
 @testable import BattyKitTestSupport
 import BelfryProtocol
 import Foundation

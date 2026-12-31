@@ -1,6 +1,7 @@
 // HostEndedRecordTests.swift
 
 @testable import BattyKit
+@testable import BattySystemSupport
 import BattyXPCCore
 import Foundation
 @testable import HostProtocol

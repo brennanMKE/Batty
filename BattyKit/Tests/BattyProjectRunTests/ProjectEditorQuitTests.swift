@@ -5,6 +5,8 @@ import BattyXPCCore
 import Foundation
 import Testing
 @testable import BattyKit
+@testable import BattyHostTerminals
+@testable import BattyHostTestSupport
 @testable import BattyKitTestSupport
 
 /// Quitting with unsaved Project Editor edits (#0481). Everything goes

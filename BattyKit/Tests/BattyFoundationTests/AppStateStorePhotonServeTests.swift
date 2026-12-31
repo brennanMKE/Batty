@@ -1,5 +1,6 @@
 // AppStateStorePhotonServeTests.swift
 
+@testable import BattyHostTestSupport
 import BattyXPCCore
 import Foundation
 import Testing

@@ -1,6 +1,7 @@
 // RunRestartTests.swift
 
 @testable import BattyKit
+@testable import BattyHostTestSupport
 @testable import BattyKitTestSupport
 import BelfryIdentity
 import BelfryProtocol

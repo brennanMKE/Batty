@@ -3,6 +3,7 @@
 import Foundation
 import Testing
 @testable import BattyKit
+@testable import BattySystemSupport
 
 /// The tests that use a real variant's identifier compare paths only; none
 /// builds a store on them.

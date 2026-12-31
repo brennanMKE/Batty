@@ -2,6 +2,8 @@
 
 import AppKit
 @testable import BattyKit
+@testable import BattyPaneModel
+@testable import BattyHostTestSupport
 @testable import BattyKitTestSupport
 import BelfryProtocol
 import BelfryShell

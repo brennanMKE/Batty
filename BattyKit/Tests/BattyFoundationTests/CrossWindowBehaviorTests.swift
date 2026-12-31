@@ -4,6 +4,8 @@ import AppKit
 import Foundation
 import Testing
 @testable import BattyKit
+@testable import BattySystemSupport
+@testable import BattyHostTestSupport
 @testable import BattyKitTestSupport
 
 /// Unit tests for #0239 cross-window behaviors:

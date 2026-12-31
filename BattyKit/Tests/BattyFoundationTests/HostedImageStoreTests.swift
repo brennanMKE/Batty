@@ -4,6 +4,7 @@ import Foundation
 import Testing
 import UniformTypeIdentifiers
 @testable import BattyKit
+@testable import BattyHostTestSupport
 @testable import BattyKitTestSupport
 
 @MainActor

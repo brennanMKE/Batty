@@ -4,6 +4,7 @@ import Foundation
 import GatewayProtocol
 import Testing
 @testable import BattyKit
+@testable import BattyHostTestSupport
 @testable import BattyKitTestSupport
 
 /// Where a Project opens is what the user chose this time, whatever was chosen before.

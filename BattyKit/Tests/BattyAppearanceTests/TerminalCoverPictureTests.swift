@@ -3,6 +3,7 @@
 import AppKit
 import Testing
 @testable import BattyKit
+@testable import BattyHostTestSupport
 @testable import BattyKitTestSupport
 
 /// What lies over and under an ordinary terminal, by pixel. Everything that a

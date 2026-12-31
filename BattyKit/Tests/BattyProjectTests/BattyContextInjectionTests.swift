@@ -3,6 +3,7 @@
 import Foundation
 import Testing
 @testable import BattyKit
+@testable import BattySystemSupport
 
 /// Covers #0281's env-injection plumbing: `BATTY_SESSION_ID`/`BATTY_PANE_ID`/
 /// `BATTY_TAB_ID` land in the libghostty config text (via the `env =`

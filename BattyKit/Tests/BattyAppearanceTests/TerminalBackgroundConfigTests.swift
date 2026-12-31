@@ -4,6 +4,8 @@ import Foundation
 import GhosttyTerminal
 import Testing
 @testable import BattyKit
+@testable import BattySystemSupport
+@testable import BattyHostTestSupport
 @testable import BattyKitTestSupport
 
 /// `renderedConfig` only reflects a config libghostty's own diagnostics

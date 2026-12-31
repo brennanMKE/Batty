@@ -17,5 +17,6 @@ BattyAgentAccessTests 34 34
 BattyProjectTests 32 41
 BattyWorkspaceTests 49 61
 BattyAppearanceTests 38 38
-BattyFoundationTests 11 11
+BattyFoundationTests 15 15
+BattyHostTerminalTests 9 9
 BattyKitTests 47 47

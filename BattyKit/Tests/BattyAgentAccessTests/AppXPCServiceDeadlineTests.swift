@@ -1,11 +1,13 @@
 // AppXPCServiceDeadlineTests.swift
 
+@testable import BattyHostTestSupport
 import BattyXPCCore
 import Foundation
 import Testing
 @testable import BattyKitTestSupport
 @testable import batty
 @testable import BattyKit
+@testable import BattySystemSupport
 
 /// Every wait on it is over at once.
 private nonisolated final class ExpiredClock: SchedulingClock {

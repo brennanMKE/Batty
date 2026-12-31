@@ -5,6 +5,7 @@ import Foundation
 import GhosttyTerminal
 import Testing
 @testable import BattyKit
+@testable import BattyHostTestSupport
 @testable import BattyKitTestSupport
 
 @MainActor

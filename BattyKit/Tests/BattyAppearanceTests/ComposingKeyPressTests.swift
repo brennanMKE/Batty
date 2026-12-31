@@ -4,6 +4,8 @@ import AppKit
 import SwiftUI
 import Testing
 @testable import BattyKit
+@testable import BattySystemSupport
+@testable import BattyHostTestSupport
 @testable import BattyKitTestSupport
 
 /// Keys that belong to an input method composing in a picker's text field. The

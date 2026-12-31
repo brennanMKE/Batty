@@ -1,9 +1,11 @@
 // ReminderSchedulerTests.swift
 
+@testable import BattyHostTestSupport
 import AppKit
 import Foundation
 import Testing
 @testable import BattyKit
+@testable import BattySystemSupport
 @testable import BattyKitTestSupport
 
 /// Drives `ReminderScheduler` through `TestClock`: time moves only when a

@@ -4,6 +4,7 @@
 import BelfryProtocol
 import Foundation
 import GatewayProtocol
+@testable import BattyHostTestSupport
 @testable import BattyKitTestSupport
 @testable import HostProtocol
 import Testing

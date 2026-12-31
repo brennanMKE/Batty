@@ -1,9 +1,11 @@
 // ServerEntryJobTests.swift
 
+@testable import BattyHostTestSupport
 import Darwin
 import Foundation
 import Testing
 @testable import BattyKit
+@testable import BattySystemSupport
 @testable import BattyKitTestSupport
 
 /// Stop and Restart of a server that runs without a listener on its port

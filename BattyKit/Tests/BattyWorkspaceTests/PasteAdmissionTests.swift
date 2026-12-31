@@ -1,6 +1,9 @@
 // PasteAdmissionTests.swift
 
+@testable import BattyHostTestSupport
 @testable import BattyKit
+@testable import BattyHostTerminals
+@testable import BattyPaneModel
 @testable import BattyKitTestSupport
 import Foundation
 import Testing

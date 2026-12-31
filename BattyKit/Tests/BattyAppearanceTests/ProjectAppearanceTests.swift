@@ -8,6 +8,7 @@ import os
 import SwiftUI
 import Testing
 @testable import BattyKit
+@testable import BattyHostTestSupport
 @testable import BattyKitTestSupport
 
 private let noContent: @MainActor (PaneContentKind) -> (any PaneContentLifecycle)? = { _ in nil }

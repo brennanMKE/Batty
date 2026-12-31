@@ -1,6 +1,7 @@
 // ProgramLaunchGuardTests.swift
 
 @testable import BattyKit
+@testable import BattyHostTerminals
 import Foundation
 import Testing
 

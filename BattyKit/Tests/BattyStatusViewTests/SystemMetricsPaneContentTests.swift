@@ -1,10 +1,12 @@
 // SystemMetricsPaneContentTests.swift
 
+@testable import BattyHostTestSupport
 import BelfryProtocol
 import Foundation
 import Observation
 import Testing
 @testable import BattyKit
+@testable import BattySystemSupport
 @testable import BattyKitTestSupport
 
 /// Records sampler creation/sampling activity independent of

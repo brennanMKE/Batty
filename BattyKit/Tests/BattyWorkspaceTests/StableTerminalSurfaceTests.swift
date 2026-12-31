@@ -5,6 +5,7 @@ import Foundation
 import GhosttyTerminal
 import Testing
 @testable import BattyKit
+@testable import BattyHostTestSupport
 @testable import BattyKitTestSupport
 
 /// Model-level invariants of the per-window host architecture. The visual

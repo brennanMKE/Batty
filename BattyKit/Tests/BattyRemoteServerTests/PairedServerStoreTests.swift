@@ -1,5 +1,6 @@
 // PairedServerStoreTests.swift
 
+@testable import BattyHostTestSupport
 @testable import BattyKitTestSupport
 import BattyGatewayCore
 import BattyXPCCore

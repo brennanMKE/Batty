@@ -1,6 +1,8 @@
 // RemoteProcessStatusSourceTests.swift
 
+@testable import BattyHostTestSupport
 @testable import BattyKit
+@testable import BattySystemSupport
 @testable import BattyKitTestSupport
 import BelfryProtocol
 import Foundation

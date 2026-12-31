@@ -4,6 +4,7 @@ import AppKit
 import Foundation
 import Testing
 @testable import BattyKit
+@testable import BattyHostTestSupport
 @testable import BattyKitTestSupport
 
 /// The question about a conflict that a quit waits for (#1167). No alert is

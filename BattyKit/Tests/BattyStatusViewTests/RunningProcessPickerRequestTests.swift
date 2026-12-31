@@ -3,6 +3,7 @@
 import Foundation
 import Testing
 @testable import BattyKit
+@testable import BattySystemSupport
 
 /// Guards the shape that makes #0626 impossible: one `RunningProcessPickerRequest`
 /// per open, carrying that open's list, presented through `.popover(item:)`.

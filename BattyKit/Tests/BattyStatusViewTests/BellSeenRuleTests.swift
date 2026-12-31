@@ -5,6 +5,7 @@ import Foundation
 import Observation
 import Testing
 @testable import BattyKit
+@testable import BattyHostTestSupport
 @testable import BattyKitTestSupport
 
 private nonisolated final class ChangeFlag: @unchecked Sendable {

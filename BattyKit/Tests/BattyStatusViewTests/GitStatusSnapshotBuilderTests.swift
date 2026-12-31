@@ -1,5 +1,6 @@
 // GitStatusSnapshotBuilderTests.swift
 
+@testable import BattyHostTestSupport
 import BelfryProtocol
 import Foundation
 import Testing

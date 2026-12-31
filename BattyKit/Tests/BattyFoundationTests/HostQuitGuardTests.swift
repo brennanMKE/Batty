@@ -1,7 +1,9 @@
 // HostQuitGuardTests.swift
 
+@testable import BattyHostTestSupport
 @testable import BattyHostCore
 @testable import BattyKit
+@testable import BattyHostTerminals
 @testable import BattyKitTestSupport
 import Foundation
 import Testing

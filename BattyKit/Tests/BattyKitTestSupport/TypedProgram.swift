@@ -1,8 +1,10 @@
 // TypedProgram.swift
 
+@testable import BattyHostTestSupport
 import Darwin
 import Foundation
 @testable import BattyKit
+@testable import BattyHostTerminals
 
 /// Tabs on a fake terminal helper with a fake process table: a zsh, with
 /// `program` typed into it and in front, or at its prompt.

@@ -85,10 +85,8 @@ nonisolated enum TabFolderAudit {
     static func sources(filePath: String = #filePath) throws -> [(file: String, text: String)] {
         let root = URL(fileURLWithPath: filePath)
             .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-            .appendingPathComponent("Sources/BattyKit")
-        let enumerator = try #require(FileManager.default.enumerator(at: root, includingPropertiesForKeys: nil))
         var result: [(file: String, text: String)] = []
-        for case let url as URL in enumerator where url.pathExtension == "swift" {
+        for url in try TestSources.sourceSwiftFiles(packageRoot: root) {
             result.append((url.lastPathComponent, try String(contentsOf: url, encoding: .utf8)))
         }
         try #require(!result.isEmpty, "no sources found from \(filePath)")

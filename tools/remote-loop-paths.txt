@@ -44,6 +44,9 @@ Configuration/co.sstools.Batty.beta.gateway.plist
 
 # BattyHost: a remote Tab comes back after a relaunch only with it
 BattyKit/Sources/BattyKit/Runtime/HostTerminal
+BattyKit/Sources/BattyHostTerminals
+BattyKit/Sources/BattyPaneModel
+BattyKit/Sources/BattySystemSupport
 
 # Remote terminals in the app
 BattyKit/Sources/BattyKit/Runtime/Gateway
@@ -64,7 +67,6 @@ BattyKit/Sources/BattyKit/Runtime/SessionRuntime.swift
 BattyKit/Sources/BattyKit/Runtime/TabRuntime.swift
 BattyKit/Sources/BattyKit/Runtime/TerminalHostStore.swift
 BattyKit/Sources/BattyKit/Runtime/WindowRuntime.swift
-BattyKit/Sources/BattyKit/Runtime/HostTerminal/TerminalTransport.swift
 BattyKit/Sources/BattyKit/Model/PaneSource.swift
 BattyKit/Sources/BattyKit/Model/SplitTree.swift
 BattyKit/Sources/BattyKit/Model/RunningProject

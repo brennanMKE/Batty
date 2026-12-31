@@ -1,5 +1,6 @@
 // TerminalHostStoreTabVisibilityTests.swift
 
+@testable import BattyHostTestSupport
 import AppKit
 import GhosttyTerminal
 import Testing

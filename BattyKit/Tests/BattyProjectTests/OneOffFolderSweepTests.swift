@@ -1,5 +1,6 @@
 // OneOffFolderSweepTests.swift
 
+@testable import BattyHostTestSupport
 import BattyXPCCore
 import BelfryProtocol
 import Foundation

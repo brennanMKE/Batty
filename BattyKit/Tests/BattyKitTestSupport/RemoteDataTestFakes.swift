@@ -1,6 +1,7 @@
 // RemoteDataTestFakes.swift
 
 @testable import BattyKit
+@testable import BattySystemSupport
 import BelfryProtocol
 import Foundation
 

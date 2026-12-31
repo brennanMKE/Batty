@@ -1,5 +1,6 @@
 // PickerTypeAheadTests.swift
 
+@testable import BattyHostTestSupport
 import AppKit
 import Testing
 @testable import BattyKit

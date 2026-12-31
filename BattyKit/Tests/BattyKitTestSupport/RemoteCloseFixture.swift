@@ -1,7 +1,9 @@
 // RemoteCloseFixture.swift
 
+@testable import BattyHostTestSupport
 import AppKit
 @testable import BattyKit
+@testable import BattySystemSupport
 import BelfryProtocol
 import Foundation
 import GatewayProtocol

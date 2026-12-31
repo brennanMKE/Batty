@@ -42,11 +42,8 @@ import Testing
     }
 
     @Test func onlyTheClipboardFileNamesItInSources() throws {
-        let sources = URL(fileURLWithPath: #filePath)
-            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-            .appendingPathComponent("Sources/BattyKit")
-        let enumerator = try #require(FileManager.default.enumerator(at: sources, includingPropertiesForKeys: nil))
-        let files = enumerator.compactMap { $0 as? URL }.filter { $0.pathExtension == "swift" }
+        let files = try TestSources.sourceSwiftFiles(packageRoot: URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent())
         #expect(try Self.filesNamingTheGeneralPasteboard(in: files) == ["ClipboardReader.swift"])
     }
 

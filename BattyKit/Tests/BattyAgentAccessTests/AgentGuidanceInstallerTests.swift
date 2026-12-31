@@ -1,5 +1,6 @@
 // AgentGuidanceInstallerTests.swift
 
+@testable import BattyHostTestSupport
 @testable import BattyKitTestSupport
 import BattyCLICore
 import Foundation

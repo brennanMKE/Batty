@@ -6,6 +6,7 @@ import Foundation
 import SwiftUI
 import Testing
 @testable import BattyKit
+@testable import BattyHostTestSupport
 @testable import BattyKitTestSupport
 
 /// The Logs Pane is invisible and inert with the `remoteViews` flag off: no menu or palette entry,

@@ -7,6 +7,17 @@ Phase 4, step 1 of the plan under #0588 (#1374). Counted on December 30, 2026, a
 "Measured" means that `tools/module-map.py` or Git counted it. "Judgement" means that I decided or expect it, and no
 number proves it.
 
+**State:** the first three targets exist since #1377, as `BattySystemSupport`, `BattyPaneModel` and `BattyHostTerminals`, each with
+only the files that `BattyHostTerminals` needs. The text and numbers below are from before. What differs from it:
+
+- `HostBridgeFactory` stays in `BattyKit`, where settings and the bridge meet, and so does what the bridge needs of libghostty
+  (`HostTerminalBridge+Surface.swift`).
+- `connectIfEnabled`, `launch` and `nudgeIfEnabled` are in `HostTerminalLifecycle+Launch.swift`, not in `HostRestore.swift`.
+- `Logging` stays in `BattyKit`; the new targets use the one of `BattyXPCCore`.
+- One test target, `BattyHostTerminalTests`, serves all three.
+
+In `tools/module-map-rules.txt` a moved file has its folder in front: `BattyPaneModel/*`.
+
 ## In short
 
 - **Measured: 354 of the 622 files (109,876 lines) depend on each other in one circle.** The December report said 235.

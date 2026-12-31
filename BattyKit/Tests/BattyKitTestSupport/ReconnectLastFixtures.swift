@@ -1,5 +1,6 @@
 // ReconnectLastFixtures.swift
 
+@testable import BattyHostTestSupport
 import AppKit
 @testable import BattyKit
 import BelfryProtocol

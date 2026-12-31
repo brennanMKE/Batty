@@ -1,5 +1,6 @@
 // ProjectEditorRearrangedRunTests.swift
 
+@testable import BattyHostTestSupport
 @testable import BattyKit
 @testable import BattyKitTestSupport
 import BattyXPCCore

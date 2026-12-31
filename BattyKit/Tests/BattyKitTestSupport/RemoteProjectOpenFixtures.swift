@@ -1,5 +1,6 @@
 // RemoteProjectOpenFixtures.swift
 
+@testable import BattyHostTestSupport
 @testable import BattyKit
 import BelfryProtocol
 import Foundation

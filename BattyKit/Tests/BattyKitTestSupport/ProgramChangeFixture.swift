@@ -1,5 +1,6 @@
 // ProgramChangeFixture.swift
 
+@testable import BattyHostTestSupport
 @testable import BattyChannelCore
 @testable import BattyKit
 import Foundation

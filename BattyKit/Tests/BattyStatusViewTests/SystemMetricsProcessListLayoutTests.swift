@@ -1,5 +1,6 @@
 // SystemMetricsProcessListLayoutTests.swift
 
+@testable import BattyHostTestSupport
 import Foundation
 import SwiftUI
 import Testing

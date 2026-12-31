@@ -3,6 +3,7 @@
 import Foundation
 import Testing
 @testable import BattyKit
+@testable import BattySystemSupport
 @testable import BattyServe
 
 struct PhotonExecutableLocatorTests {

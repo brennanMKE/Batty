@@ -1,11 +1,13 @@
 // ProcessInspectorTests.swift
 
+@testable import BattyHostTestSupport
 import Darwin
 import Foundation
 import HostProtocol
 import Testing
 @testable import BattyKit
 @testable import BattyKitTestSupport
+@testable import BattySystemSupport
 
 /// Covers `ProcessInspector` (`#0305`) against real, live processes — the
 /// unit-testable slice of `docs/design/process-status-view.md`'s spike:

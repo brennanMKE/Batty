@@ -1,5 +1,6 @@
 // RemoteTerminalBridgeFixtures.swift
 
+@testable import BattyHostTestSupport
 @testable import BattyKit
 import BattyXPCCore
 import BelfryProtocol

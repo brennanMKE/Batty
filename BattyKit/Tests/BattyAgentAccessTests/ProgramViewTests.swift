@@ -2,6 +2,7 @@
 
 @testable import BattyChannelCore
 @testable import BattyKit
+@testable import BattyHostTestSupport
 @testable import BattyKitTestSupport
 import BattyXPCCore
 import BelfryProtocol

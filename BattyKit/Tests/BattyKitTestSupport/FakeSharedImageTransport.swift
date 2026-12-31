@@ -1,5 +1,6 @@
 // FakeSharedImageTransport.swift
 
+@testable import BattyHostTestSupport
 import Foundation
 import Testing
 @testable import BattyKit

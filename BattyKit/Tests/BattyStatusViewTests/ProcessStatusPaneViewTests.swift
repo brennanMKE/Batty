@@ -4,6 +4,8 @@ import AppKit
 import SwiftUI
 import Testing
 @testable import BattyKit
+@testable import BattySystemSupport
+@testable import BattyHostTestSupport
 @testable import BattyKitTestSupport
 
 /// The Process Status Pane's own controls. The texts of a process that runs

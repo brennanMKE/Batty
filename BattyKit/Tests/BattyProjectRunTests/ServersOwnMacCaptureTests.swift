@@ -5,6 +5,7 @@ import Foundation
 import GatewayProtocol
 import Testing
 @testable import BattyKit
+@testable import BattyHostTestSupport
 @testable import BattyKitTestSupport
 
 /// Saving a Session that opened on this Mac because this Mac is the remote that

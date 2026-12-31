@@ -4,6 +4,7 @@ import AppKit
 import GhosttyTerminal
 import Testing
 @testable import BattyKit
+@testable import BattyHostTestSupport
 @testable import BattyKitTestSupport
 
 /// #0736: a Tab created by an action starts its terminal in that action,

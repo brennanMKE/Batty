@@ -4,6 +4,7 @@ import AppKit
 import SwiftUI
 import Testing
 @testable import BattyKit
+@testable import BattyHostTestSupport
 @testable import BattyKitTestSupport
 
 /// The menu bar's Layouts…, Background Images… and Exit Shell, as the `NSMenu` that SwiftUI makes

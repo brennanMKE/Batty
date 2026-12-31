@@ -1,5 +1,6 @@
 // TabForegroundTests.swift
 
+@testable import BattyHostTestSupport
 import AppKit
 import Darwin
 import Foundation
@@ -7,6 +8,8 @@ import GhosttyTerminal
 import HostProtocol
 import Testing
 @testable import BattyKit
+@testable import BattyHostTerminals
+@testable import BattySystemSupport
 @testable import BattyKitTestSupport
 
 /// The program in front of a Tab whose PTY libghostty doesn't hold, at each

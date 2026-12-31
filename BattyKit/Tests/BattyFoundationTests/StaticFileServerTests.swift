@@ -1,5 +1,6 @@
 // StaticFileServerTests.swift
 
+@testable import BattyHostTestSupport
 import CoreServices
 import Foundation
 import Testing

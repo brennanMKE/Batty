@@ -2,6 +2,7 @@
 
 @testable import BattyHostCore
 @testable import BattyKit
+@testable import BattyHostTerminals
 import Foundation
 
 nonisolated final class RecordingSuddenTermination: SuddenTerminationControlling, @unchecked Sendable {

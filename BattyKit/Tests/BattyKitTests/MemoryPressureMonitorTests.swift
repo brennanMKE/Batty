@@ -1,5 +1,6 @@
 // MemoryPressureMonitorTests.swift
 
+@testable import BattyHostTestSupport
 import Dispatch
 import Foundation
 import Testing

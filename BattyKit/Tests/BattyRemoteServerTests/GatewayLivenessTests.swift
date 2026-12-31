@@ -1,5 +1,6 @@
 // GatewayLivenessTests.swift
 
+@testable import BattyHostTestSupport
 @testable import BattyGatewayCore
 @testable import BattyKitTestSupport
 import Foundation
