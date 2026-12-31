@@ -4,6 +4,7 @@ import Foundation
 import SwiftUI
 import Testing
 @testable import BattyKit
+@testable import BattyKitTestSupport
 
 /// The Command Palette's Remind Me entries, exercised against the
 /// production types.

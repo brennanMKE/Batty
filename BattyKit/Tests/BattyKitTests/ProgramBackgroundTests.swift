@@ -2,6 +2,7 @@
 
 @testable import BattyChannelCore
 @testable import BattyKit
+@testable import BattyKitTestSupport
 import BattyXPCCore
 import Foundation
 import Testing

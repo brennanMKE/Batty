@@ -2,6 +2,7 @@
 
 import AppKit
 @testable import BattyKit
+@testable import BattyKitTestSupport
 import BattyXPCCore
 import BelfryProtocol
 import Foundation
@@ -71,7 +72,7 @@ struct RemoteTerminalsPopoverFilterTests {
         }
 
         var window: NSWindow { snapshot.probe.window }
-        var field: NSTextField? { SessionPickerViewTests.textField(in: snapshot.probe.root) }
+        var field: NSTextField? { SessionPickerViewFixtures.textField(in: snapshot.probe.root) }
         var isInField: Bool { (window.firstResponder as? NSTextView)?.isFieldEditor == true }
         var opened: [String?] { f.requests.map(\.1.reopenedTerminalID) }
         /// Its title is as long as the popover's, above it.
@@ -840,7 +841,7 @@ extension PickerTypeAhead {
         schedule = { work in
             let wasInField = isInField()
             DispatchQueue.main.async {
-                if wasInField, !isInField(), let field = window.contentView.flatMap(SessionPickerViewTests.textField) { window.makeFirstResponder(field) }
+                if wasInField, !isInField(), let field = window.contentView.flatMap(SessionPickerViewFixtures.textField) { window.makeFirstResponder(field) }
                 work()
             }
         }

@@ -76,6 +76,96 @@
             skipped = "NO">
             <BuildableReference
                BuildableIdentifier = "primary"
+               BlueprintIdentifier = "BattyProjectRunTests"
+               BuildableName = "BattyProjectRunTests"
+               BlueprintName = "BattyProjectRunTests"
+               ReferencedContainer = "container:BattyKit">
+            </BuildableReference>
+         </TestableReference>
+         <TestableReference
+            skipped = "NO">
+            <BuildableReference
+               BuildableIdentifier = "primary"
+               BlueprintIdentifier = "BattyStatusViewTests"
+               BuildableName = "BattyStatusViewTests"
+               BlueprintName = "BattyStatusViewTests"
+               ReferencedContainer = "container:BattyKit">
+            </BuildableReference>
+         </TestableReference>
+         <TestableReference
+            skipped = "NO">
+            <BuildableReference
+               BuildableIdentifier = "primary"
+               BlueprintIdentifier = "BattyRemoteTerminalTests"
+               BuildableName = "BattyRemoteTerminalTests"
+               BlueprintName = "BattyRemoteTerminalTests"
+               ReferencedContainer = "container:BattyKit">
+            </BuildableReference>
+         </TestableReference>
+         <TestableReference
+            skipped = "NO">
+            <BuildableReference
+               BuildableIdentifier = "primary"
+               BlueprintIdentifier = "BattyRemoteServerTests"
+               BuildableName = "BattyRemoteServerTests"
+               BlueprintName = "BattyRemoteServerTests"
+               ReferencedContainer = "container:BattyKit">
+            </BuildableReference>
+         </TestableReference>
+         <TestableReference
+            skipped = "NO">
+            <BuildableReference
+               BuildableIdentifier = "primary"
+               BlueprintIdentifier = "BattyAgentAccessTests"
+               BuildableName = "BattyAgentAccessTests"
+               BlueprintName = "BattyAgentAccessTests"
+               ReferencedContainer = "container:BattyKit">
+            </BuildableReference>
+         </TestableReference>
+         <TestableReference
+            skipped = "NO">
+            <BuildableReference
+               BuildableIdentifier = "primary"
+               BlueprintIdentifier = "BattyProjectTests"
+               BuildableName = "BattyProjectTests"
+               BlueprintName = "BattyProjectTests"
+               ReferencedContainer = "container:BattyKit">
+            </BuildableReference>
+         </TestableReference>
+         <TestableReference
+            skipped = "NO">
+            <BuildableReference
+               BuildableIdentifier = "primary"
+               BlueprintIdentifier = "BattyWorkspaceTests"
+               BuildableName = "BattyWorkspaceTests"
+               BlueprintName = "BattyWorkspaceTests"
+               ReferencedContainer = "container:BattyKit">
+            </BuildableReference>
+         </TestableReference>
+         <TestableReference
+            skipped = "NO">
+            <BuildableReference
+               BuildableIdentifier = "primary"
+               BlueprintIdentifier = "BattyAppearanceTests"
+               BuildableName = "BattyAppearanceTests"
+               BlueprintName = "BattyAppearanceTests"
+               ReferencedContainer = "container:BattyKit">
+            </BuildableReference>
+         </TestableReference>
+         <TestableReference
+            skipped = "NO">
+            <BuildableReference
+               BuildableIdentifier = "primary"
+               BlueprintIdentifier = "BattyFoundationTests"
+               BuildableName = "BattyFoundationTests"
+               BlueprintName = "BattyFoundationTests"
+               ReferencedContainer = "container:BattyKit">
+            </BuildableReference>
+         </TestableReference>
+         <TestableReference
+            skipped = "NO">
+            <BuildableReference
+               BuildableIdentifier = "primary"
                BlueprintIdentifier = "BattyKitTests"
                BuildableName = "BattyKitTests"
                BlueprintName = "BattyKitTests"

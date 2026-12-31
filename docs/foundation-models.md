@@ -327,7 +327,7 @@ on it is kept separate so it can be tested on any machine:
   `AppStateStore` → `BellFeedStore.updateSummary` path, using fake
   summarizers.
 
-All live in `BattyKit/Tests/BattyKitTests/`.
+They are in the test targets under `BattyKit/Tests/`.
 
 To check real model behavior, watch the `SessionNameSuggester` and
 `NotificationSummarizer` log categories in Console.app. Each request logs

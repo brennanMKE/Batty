@@ -3,6 +3,7 @@
 import Foundation
 import Testing
 @testable import BattyKit
+@testable import BattyKitTestSupport
 
 /// Pane > Background Images…: a pick writes the Pane's own image through the
 /// gear sheet's editor.

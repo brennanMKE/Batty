@@ -4,6 +4,7 @@ import AppKit
 import Foundation
 import Testing
 @testable import BattyKit
+@testable import BattyKitTestSupport
 
 struct PlainShellKeyRewriteTests {
     private func rewritten(

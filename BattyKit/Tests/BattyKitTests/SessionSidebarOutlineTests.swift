@@ -4,6 +4,7 @@ import AppKit
 import SwiftUI
 import Testing
 @testable import BattyKit
+@testable import BattyKitTestSupport
 
 /// #0619: the Sidebar's `NSOutlineView` keeps `List`'s selection, keyboard,
 /// type-select, disclosure and reorder behaviour, with the model and the

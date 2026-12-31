@@ -2,6 +2,7 @@
 
 import AppKit
 @testable import BattyKit
+@testable import BattyKitTestSupport
 import BelfryProtocol
 import Foundation
 import GatewayProtocol
@@ -38,8 +39,8 @@ struct CloseRemoteTabTests {
     @Test func aRestoredTabThatWasNeverShownClosesToo() async throws {
         let f = Fixture()
         defer { f.tearDown() }
-        f.channel.reply(RemoteTerminalBridgeTests.serving([Fixture.terminal { ($0.controller, $0.controlledBy, $0.controllerStream) = (nil, nil, nil) }],
-                                                          capabilities: RemoteTerminalBridgeTests.offered))
+        f.channel.reply(RemoteTerminalBridgeFixtures.serving([Fixture.terminal { ($0.controller, $0.controlledBy, $0.controllerStream) = (nil, nil, nil) }],
+                                                          capabilities: RemoteTerminalBridgeFixtures.offered))
         let spec = RemoteTabSpec(server: Fixture.server, request: .restore(terminalID: "t1", savedRole: .controller), channel: f.channel, clock: f.tabClock)
         let tab = try #require(f.store.openRemoteTerminal(spec, inPaneID: f.base.firstPane.id))
         let bridge = try #require(tab.remoteBridge)

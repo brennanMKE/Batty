@@ -3,14 +3,15 @@
 import AppKit
 import Testing
 @testable import BattyKit
+@testable import BattyKitTestSupport
 
 /// Keys pressed before a picker or another sheet can take them.
 /// The windows are never ordered in.
 @MainActor
 struct PickerTypeAheadTests {
     private let typeAhead = PickerTypeAhead()
-    private let host = SessionPickerViewTests.KeyWindow(contentRect: CGRect(x: 0, y: 0, width: 300, height: 200), styleMask: [.titled], backing: .buffered, defer: false)
-    private let sheet = SessionPickerViewTests.KeyWindow(contentRect: CGRect(x: 0, y: 0, width: 200, height: 100), styleMask: [.titled], backing: .buffered, defer: false)
+    private let host = SessionPickerViewFixtures.KeyWindow(contentRect: CGRect(x: 0, y: 0, width: 300, height: 200), styleMask: [.titled], backing: .buffered, defer: false)
+    private let sheet = SessionPickerViewFixtures.KeyWindow(contentRect: CGRect(x: 0, y: 0, width: 200, height: 100), styleMask: [.titled], backing: .buffered, defer: false)
 
     init() {
         host.isReleasedWhenClosed = false

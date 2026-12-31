@@ -4,6 +4,7 @@ import AppKit
 import SwiftUI
 import Testing
 @testable import BattyKit
+@testable import BattyKitTestSupport
 
 /// The toolbar's popovers: their commands hold what is typed next, and each
 /// takes it. No popover may open here: a test that posts a toggle posts it
@@ -20,8 +21,8 @@ struct PopoverTypeAheadTests {
             characters: characters, charactersIgnoringModifiers: characters, isARepeat: isARepeat, keyCode: code))
     }
 
-    private func makeWindow() -> SessionPickerViewTests.KeyWindow {
-        let window = SessionPickerViewTests.KeyWindow(contentRect: CGRect(x: 0, y: 0, width: 860, height: 600), styleMask: [.titled], backing: .buffered, defer: false)
+    private func makeWindow() -> SessionPickerViewFixtures.KeyWindow {
+        let window = SessionPickerViewFixtures.KeyWindow(contentRect: CGRect(x: 0, y: 0, width: 860, height: 600), styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         return window
     }

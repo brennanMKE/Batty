@@ -4,6 +4,7 @@ import AppKit
 import SwiftUI
 import Testing
 @testable import BattyKit
+@testable import BattyKitTestSupport
 
 /// The real Bell Feed list, hosted in a window that is never shown. Texts are
 /// told apart by their number of characters.
@@ -106,8 +107,8 @@ struct BellFeedViewTests {
             let save = try key("\r", 36, .command)
             let menu = try #require(try await feed.rowMenu(at: "rate this entry"))
             try menu.choose(Self.ratingItems[2])
-            await feed.wait { feed.text(Self.editorTitle) != nil && SessionPickerViewTests.textField(in: feed.probe.root) != nil }
-            let field = try #require(SessionPickerViewTests.textField(in: feed.probe.root))
+            await feed.wait { feed.text(Self.editorTitle) != nil && SessionPickerViewFixtures.textField(in: feed.probe.root) != nil }
+            let field = try #require(SessionPickerViewFixtures.textField(in: feed.probe.root))
             #expect(window.makeFirstResponder(field))
 
             window.sendEvent(try key(" ", 49))

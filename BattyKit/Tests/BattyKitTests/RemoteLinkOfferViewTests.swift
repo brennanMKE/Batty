@@ -4,6 +4,7 @@ import AppKit
 import SwiftUI
 import Testing
 @testable import BattyKit
+@testable import BattyKitTestSupport
 
 /// Sends key equivalents straight to the hosted view, in a window that is
 /// never ordered in or made key. Covers keyboard shortcuts only: what a

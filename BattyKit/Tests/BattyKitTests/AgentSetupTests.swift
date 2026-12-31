@@ -4,6 +4,7 @@
 import Foundation
 import Testing
 @testable import BattyKit
+@testable import BattyKitTestSupport
 
 nonisolated struct AgentInstallPlanRestrictionTests {
     private let claude = URL(filePath: "/fake/bin/claude")

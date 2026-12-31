@@ -4,6 +4,7 @@ import AppKit
 import SwiftUI
 import Testing
 @testable import BattyKit
+@testable import BattyKitTestSupport
 
 /// Hosts the real `SplitContainerView` -> `PaneView` hierarchy in an
 /// `NSHostingView` and reads back the production `PaneFrameTracker`

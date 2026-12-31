@@ -2,6 +2,7 @@
 
 import AppKit
 @testable import BattyKit
+@testable import BattyKitTestSupport
 import BattyXPCCore
 import BelfryProtocol
 import Foundation
@@ -39,7 +40,7 @@ struct RemoteTerminalsPopoverViewTests {
     private func twelve() async throws -> RemoteCreateFixture {
         var list = (0..<11).map { R.own("t\($0)", inputAt: 50) }
         list[0].attention = TerminalAttention(level: .question)
-        list[1] = RemoteNamedAgentTests.agent("t1", name: "Reviewer of patches")
+        list[1] = RemoteNamedAgentFixtures.agent("t1", name: "Reviewer of patches")
         list[2].title = Self.name
         let (f, _) = await R.fixture(listing: list + [R.own("shown", inputAt: 90)])
         let server = try #require(f.store.remoteTerminalRegistry.serverRef(pin: "aa11"))
@@ -144,9 +145,9 @@ struct RemoteTerminalsPopoverViewTests {
             (nil, .control, ["Observe", "Open in Split", "End Remote Terminal\u{2026}"]),
         ] as [(String?, RemoteTerminalListModel.Action, [String])] {
             let row = RemoteTerminalListModel.row(
-                R.own("t1", controller: controller), server: RemoteTerminalListModelTests.gordon,
+                R.own("t1", controller: controller), server: RemoteTerminalListModelFixtures.gordon,
                 access: RemoteServerAccess(server: nil, device: DeviceInfo(deviceName: "Batty", keyHash: R.me, permissions: ["controlOwn"]), clientName: "batty"),
-                open: [], disconnected: controller == nil, now: RemoteTerminalListModelTests.now)
+                open: [], disconnected: controller == nil, now: RemoteTerminalListModelFixtures.now)
             var ran: [RemoteTerminalListModel.Action] = []
             let view = RemoteTerminalRow(row: row, isSelected: false, run: { ran.append($0) })
             let menu = NSHostingMenu(rootView: view.moreItems)

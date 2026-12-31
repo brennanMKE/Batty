@@ -2,6 +2,7 @@
 
 import AppKit
 @testable import BattyKit
+@testable import BattyKitTestSupport
 import BelfryProtocol
 import Foundation
 import GatewayProtocol

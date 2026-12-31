@@ -4,6 +4,7 @@ import AppKit
 import SwiftUI
 import Testing
 @testable import BattyKit
+@testable import BattyKitTestSupport
 
 /// The symbols-only rail's headless question: does the
 /// `NSSplitView` behind `NavigationSplitView` hold the rail width set through

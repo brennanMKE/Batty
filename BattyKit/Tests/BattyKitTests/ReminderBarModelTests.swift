@@ -3,6 +3,7 @@
 import Foundation
 import Testing
 @testable import BattyKit
+@testable import BattyKitTestSupport
 
 /// The Quick Reminder bar's rules: rows, highlight, keys and what each
 /// commit asks the store for. No path may drop the typed text.

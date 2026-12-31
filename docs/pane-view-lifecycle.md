@@ -201,7 +201,7 @@ PaneContentLifecycle.swift`). It has no dependency on any view, watcher,
 or AppKit type, so the full transition table is unit-testable without
 constructing anything resource-bearing — see
 `PaneLifecycleStateMachineTests` in
-`BattyKit/Tests/BattyKitTests/PaneContentLifecycleTests.swift`.
+`BattyKit/Tests/BattyFoundationTests/PaneContentLifecycleTests.swift`.
 
 `PaneLifecycleTransitionResult` distinguishes three outcomes, deliberately
 not collapsed into "phase changed / didn't":
@@ -681,7 +681,7 @@ each call returns — start work on a transition landing in `.active`,
 stop and release on a transition landing in `.suspended` or `.tornDown`.
 
 **The proof pattern**, demonstrated end to end by the test double
-`RecordingPaneContent` in `BattyKit/Tests/BattyKitTests/
+`RecordingPaneContent` in `BattyKit/Tests/BattyFoundationTests/
 PaneContentLifecycleTests.swift` (there is no real conformer yet — this
 *is* how the contract is verified ahead of one existing, per `#0303`'s
 Expected behavior):

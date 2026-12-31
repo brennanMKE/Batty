@@ -81,6 +81,24 @@ Three runs each for `BattyXPCCore` with its own tests, otherwise two. "Before" f
   are still in one target.
 - The whole suite didn't get faster. The test processes run one after the other.
 
+## Ten test targets for `BattyKit`, December 30, 2026 (#1376)
+
+`BattyKitTests` was split into ten test targets of 49 to 118 test files, with the shared fixtures in `BattyKitTestSupport`.
+Times are for a whole `./build.sh unit <Suite>`, with the tests, two runs each, with other work on the Mac (load 5 to 17).
+"Before" is `TabTitleFormatterTests` while it was in the target with about 850 files; "After" is the same suite in `BattyWorkspaceTests`.
+
+| Case | Before | After | `BattyAgentAccessTests` | `BattyRemoteTerminalTests` |
+|---|---:|---:|---:|---:|
+| Nothing changed | 11 s | 7 s | 8 s | 7 s |
+| Edit of a test file | 65, 57 s | 13, 13 s | 15, 18 s | 15, 15 s |
+| New function in `AppStateStore.swift` | 142 s (one run) | 39, 39 s | 41, 39 s | 46, 48 s |
+
+- **An edit of a test file is about four times faster, a new declaration in `BattyKit` about three times,** when one suite is wanted.
+- **The whole suite** took 328 s in one run. It isn't faster, since the test processes still run one after the other.
+- **A clean test build after the app** took 143 s in one run at load 17.5, against 155 s in the baseline.
+- **Disk space:** each of the ten test bundles is 113 to 128 MB, 1.2 GB in all. The one bundle before was 290 MB.
+- An edit in `BattyKitTestSupport` builds all ten targets again when the whole suite is wanted, and one when a suite is.
+
 ## Trials for the whole suite, December 30, 2026 (#1373)
 
 - **`-parallel-testing-enabled YES` with 4 workers:** no gain, 326 s. Xcode still used one test process.

@@ -57,7 +57,7 @@ gets correct, real-time behavior; a test that forgets to override it gets
 slow, real-time waits it will notice immediately as a flake, not silent
 wrongness. Every test call site still injects the fake explicitly.
 
-**Test fake — `TestClock`** (`BattyKit/Tests/BattyKitTests/TestClock.swift`,
+**Test fake — `TestClock`** (`BattyKit/Tests/BattyKitTestSupport/TestClock.swift`,
 `nonisolated`/`@unchecked Sendable`, lock-guarded, not `@MainActor`; not
 `public`, test-target-internal). Time never passes on its own:
 
@@ -208,7 +208,7 @@ let task = Task.detached { [weak self] in
 }
 ```
 
-A test injects `TestTeardownReapGate()` (`BattyKit/Tests/BattyKitTests/TestTeardownReapGate.swift`)
+A test injects `TestTeardownReapGate()` (`BattyKit/Tests/BattyKitTestSupport/TestTeardownReapGate.swift`)
 held closed, triggers the deferred path, and **awaits
 `gate.waitForParkedWaiter()` before asserting anything**: a closed gate only
 proves something if a caller is actually parked on it, not merely that the
@@ -249,7 +249,7 @@ For every shape:
 - **Who creates it.** The production type itself, at the point it starts
   the work — never the test reaching in and fabricating one. A test-only
   accessor (`…ForTesting`, `internal` not `private`) exposes it to
-  `BattyKitTests` via `@testable import`.
+  the test targets via `@testable import`.
 - **Test-only vs. always-on.** Exposing a `Task` or wiring a callback that
   already exists in production (`terminateHandler`) is fine to leave
   always-on — it changes nothing about when or whether the work runs, only

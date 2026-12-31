@@ -5,6 +5,7 @@ import Foundation
 import Synchronization
 import Testing
 @testable import BattyKit
+@testable import BattyKitTestSupport
 
 nonisolated private final class PostCounter: Sendable {
     private let value = Mutex(0)

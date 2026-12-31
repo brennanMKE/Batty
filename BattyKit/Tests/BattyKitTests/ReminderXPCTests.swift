@@ -4,6 +4,7 @@ import BattyXPCCore
 import Foundation
 import Testing
 @testable import BattyKit
+@testable import BattyKitTestSupport
 
 @MainActor
 private func fire(_ store: AppStateStore, _ session: SessionRuntime, minutes: Int, note: String? = nil) throws -> UUID {

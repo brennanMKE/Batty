@@ -1,6 +1,7 @@
 // NewRemoteTerminalPresentTests.swift
 
 @testable import BattyKit
+@testable import BattyKitTestSupport
 import Foundation
 import GatewayProtocol
 import Testing

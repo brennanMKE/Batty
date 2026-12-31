@@ -586,7 +586,7 @@ things `#0315` says must be settled with the user directly.
   the `list`/`sessionInfo` JSON shape as a contract `#0274` froze for
   `#0257`/`#0266`, and `TopologyPayloadTests
   .listJSONTopLevelKeysAreStableNotCompilerSynthesized`
-  (`BattyKit/Tests/BattyKitTests/TopologyPayloadTests.swift:183`) pins it
+  (`BattyKit/Tests/BattyRemoteServerTests/TopologyPayloadTests.swift`) pins it
   by *exact* set equality: `Set(paneBody.keys) == ["id", "isHidden",
   "isFocused", "activeTabID", "tabs"]`. Swift's synthesized `Codable`
   conformance encodes an `Optional` property via `encodeIfPresent` — a `nil`

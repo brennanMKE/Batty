@@ -5,6 +5,7 @@ import Foundation
 import SwiftUI
 import Testing
 @testable import BattyKit
+@testable import BattyKitTestSupport
 
 private nonisolated final class ChangeFlag: @unchecked Sendable {
     var fired = false

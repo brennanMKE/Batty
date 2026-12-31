@@ -1098,7 +1098,7 @@ automatic-signing pass re-signs a loose `Resources/bin/*` Mach-O; `#0249`'s
 
 ### 7. Testing
 
-Unit tests (Swift Testing, `BattyKit/Tests/BattyKitTests/`):
+Unit tests (Swift Testing, in the test targets under `BattyKit/Tests/`):
 
 - **`SessionURLBuilderTests.swift`** — path resolution (`.`, relative,
   absolute, `~`, nonexistent path → nil, file-not-directory → nil),
@@ -1461,11 +1461,11 @@ Grounded directly in the code above, not aspirational:
 | `Configuration/Build.xcconfig` | `ENABLE_APP_SANDBOX = NO` (relevant: no automation-events entitlement needed for `NSAppleScript`); `CODE_SIGN_STYLE = Automatic`. |
 | `Batty/Batty.entitlements` | Confirms no sandbox key and no `com.apple.security.automation.apple-events` entry. |
 | `scripts/release.sh` | Archive/export/notarize pipeline; explicitly re-signs `batty` and `BattyBroker` with the Developer ID identity after export, then re-signs the app so its resource seal covers those binaries. |
-| `BattyKit/Tests/BattyKitTests/SessionURLBuilderTests.swift` | Unit tests for path resolution and URL build/parse. |
-| `BattyKit/Tests/BattyKitTests/BattyURLHandlerRoutingTests.swift` | Unit tests for the `#0251` window-targeting/working-directory-propagation fix. |
-| `BattyKit/Tests/BattyKitTests/CLIInstallerTests.swift` | Includes `#0279`'s per-variant refusal-copy test. |
+| `BattyKit/Tests/BattyAgentAccessTests/SessionURLBuilderTests.swift` | Unit tests for path resolution and URL build/parse. |
+| `BattyKit/Tests/BattyAgentAccessTests/BattyURLHandlerRoutingTests.swift` | Unit tests for the `#0251` window-targeting/working-directory-propagation fix. |
+| `BattyKit/Tests/BattyStatusViewTests/CLIInstallerTests.swift` | Includes `#0279`'s per-variant refusal-copy test. |
 | `BattyKit/Tests/BattyKitTests/LoggingSubsystemTests.swift` | `#0279`: `BattyXPCCore.Logging.resolvedSubsystem` per-variant fallback. |
-| `BattyKit/Tests/BattyKitTests/SessionNameCacheTests.swift` | Includes `#0279`'s per-variant cache-directory tests. |
+| `BattyKit/Tests/BattyAppearanceTests/SessionNameCacheTests.swift` | Includes `#0279`'s per-variant cache-directory tests. |
 | `BattyKit/Sources/BattyKit/Model/SessionNameCache.swift` | `resolvedDirectoryName`/`canonicalFileURL` derive the Application Support directory from the running variant's bundle identifier instead of a hardcoded `"Batty"` literal — Prod's path stays byte-identical (`#0279`). |
 | `BattyKit/Sources/BattyXPCCore/Logging.swift`, `BattyKit/Sources/batty/Logging.swift`, `BattyKit/Sources/BattyBroker/Logging.swift` | The bare-Mach-O broker/CLI logging-subsystem fallback now resolves to `ServiceNames.appBundleIdentifier` (the compile-time-baked variant) instead of the Prod literal (`#0279`). |
 | `Configuration/Beta.xcconfig` | `PRODUCT_NAME = Batty Beta` so the Beta build produces a distinctly-named bundle that can sit in `/Applications` next to `Batty.app` (`#0279`). |

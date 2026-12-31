@@ -82,7 +82,7 @@ skipped. See section 10.
 upstream name, Batty wins — `BattyThemeCatalog.merge(_:_:)`
 deduplicates the Batty bucket into the merge first, so a same-named
 upstream entry is dropped. Pinned by
-`BattyKit/Tests/BattyKitTests/BattyThemeCatalogTests.swift`.
+`BattyKit/Tests/BattyAppearanceTests/BattyThemeCatalogTests.swift`.
 
 **A previous round of `#0310` got this wrong**: it landed the eight
 Batty-original themes inside the `brennanMKE/libghostty-spm` fork
@@ -263,7 +263,7 @@ internal renderer; the theme catalog does not enumerate them.
 `.ghostty` config format from disk. **This is dead code on the active
 path** — the runtime selection and propagation route through
 `BattyThemeCatalog`, not `ThemeStore`. The parser is still exercised
-by `BattyKit/Tests/BattyKitTests/ThemeTests.swift` against a hand-rolled
+by `BattyKit/Tests/BattyAppearanceTests/ThemeTests.swift` against a hand-rolled
 fixture; treat it as a placeholder for a future user-themes-on-disk
 feature.
 
@@ -552,7 +552,7 @@ Two different paths, depending on where the theme comes from:
    name while the dark companion takes the modifier. Preserve whatever
    naming was authored; don't force every pair into `<Name> Day`.
 4. Add or extend tests in
-   `BattyKit/Tests/BattyKitTests/BattyThemeCatalogTests.swift`.
+   `BattyKit/Tests/BattyAppearanceTests/BattyThemeCatalogTests.swift`.
 5. `./build.sh unit` — the new theme name appears in the Theme
    menu, Settings picker, Command Palette, and Theme Selector
    immediately; no package change, no revision bump, no

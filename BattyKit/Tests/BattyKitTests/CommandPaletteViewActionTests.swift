@@ -6,6 +6,7 @@ import Foundation
 import SwiftUI
 import Testing
 @testable import BattyKit
+@testable import BattyKitTestSupport
 
 /// #0316: `CommandPaletteView`'s "Duplicate Session" action and `dispatch(_:)`
 /// both read `store.keyWindowRuntime() ?? store.windows[0]` before this

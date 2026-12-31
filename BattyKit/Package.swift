@@ -272,13 +272,67 @@ let package = Package(
             ],
             swiftSettings: swiftSettings
         ),
-        // Everything that needs BattyKit itself, and tests that share a fixture with those.
-        .testTarget(
-            name: "BattyKitTests",
+        // Fixtures that need BattyKit and that several of the test targets below use. It also defines the C functions
+        // that BattyKit asks before it shows an alert and that BattyTestBootstrap calls to start libghostty; no other
+        // target may define them. Every edit here builds all those targets again. Never `batty`: only a test target can link a program.
+        .target(
+            name: "BattyKitTestSupport",
             dependencies: [
-                "BattyKit", "batty", "BattyHostCore", "HostProtocol", "PTYShim", "BattyTestBootstrap", "BattyTestSupport",
-                "BattyGatewayCore", "GatewayProtocol", "BattyChannelCore", "BattyServe",
-                .product(name: "ArgumentParser", package: "swift-argument-parser"),
+                "BattyKit", "BattyChannelCore", "BattyCLICore", "BattyGatewayCore", "BattyHostCore", "BattyServe", "BattyXPCCore",
+                "GatewayProtocol", "HostProtocol", "PTYShim", "BattyTestSupport", "BattyTestBootstrap",
+                .product(name: "BelfryProtocol", package: "Belfry"),
+                .product(name: "BelfryIdentity", package: "Belfry"),
+                .product(name: "BelfryClient", package: "Belfry"),
+                .product(name: "BelfryServer", package: "Belfry"),
+                .product(name: "BelfryShell", package: "Belfry"),
+            ],
+            path: "Tests/BattyKitTestSupport",
+            resources: [
+                .copy("Fixtures"),
+            ],
+            swiftSettings: swiftSettings
+        ),
+        // Runs of a Project, the saved layout and Tabs that come back from a server.
+        .testTarget(
+            name: "BattyProjectRunTests",
+            dependencies: [
+                "BattyKit", "BattyKitTestSupport", "BattyChannelCore", "BattyXPCCore", "GatewayProtocol", "HostProtocol",
+                "BattyTestSupport", "BattyTestBootstrap",
+                .product(name: "BelfryProtocol", package: "Belfry"),
+                .product(name: "BelfryIdentity", package: "Belfry"),
+                .product(name: "BelfryServer", package: "Belfry"),
+            ],
+            swiftSettings: swiftSettings
+        ),
+        // Status views, the Bell Feed and alerts.
+        .testTarget(
+            name: "BattyStatusViewTests",
+            dependencies: [
+                "BattyKit", "BattyKitTestSupport", "BattyServe", "BattyXPCCore", "GatewayProtocol", "HostProtocol",
+                "BattyTestSupport", "BattyTestBootstrap",
+                .product(name: "BelfryProtocol", package: "Belfry"),
+                // `TerminalModes` only; no test starts a shell with it.
+                .product(name: "BelfryShell", package: "Belfry"),
+            ],
+            swiftSettings: swiftSettings
+        ),
+        // Remote terminals: the bridge, their Tabs and the lists.
+        .testTarget(
+            name: "BattyRemoteTerminalTests",
+            dependencies: [
+                "BattyKit", "BattyKitTestSupport", "batty", "BattyChannelCore", "BattyCLICore", "BattyGatewayCore", "BattyServe",
+                "BattyXPCCore", "GatewayProtocol", "HostProtocol", "BattyTestSupport", "BattyTestBootstrap",
+                .product(name: "BelfryProtocol", package: "Belfry"),
+                .product(name: "BelfryIdentity", package: "Belfry"),
+            ],
+            swiftSettings: swiftSettings
+        ),
+        // Servers of remote terminals, their data, and the gateway end to end.
+        .testTarget(
+            name: "BattyRemoteServerTests",
+            dependencies: [
+                "BattyKit", "BattyKitTestSupport", "batty", "BattyChannelCore", "BattyCLICore", "BattyGatewayCore",
+                "BattyXPCCore", "GatewayProtocol", "HostProtocol", "BattyTestSupport", "BattyTestBootstrap",
                 .product(name: "BelfryProtocol", package: "Belfry"),
                 .product(name: "BelfryIdentity", package: "Belfry"),
                 .product(name: "BelfryClient", package: "Belfry"),
@@ -286,8 +340,76 @@ let package = Package(
                 // `TerminalModes` only; no test starts a shell with it.
                 .product(name: "BelfryShell", package: "Belfry"),
             ],
+            swiftSettings: swiftSettings
+        ),
+        // What `batty`, the MCP server and agents ask of the app.
+        .testTarget(
+            name: "BattyAgentAccessTests",
+            dependencies: [
+                "BattyKit", "BattyKitTestSupport", "batty", "BattyChannelCore", "BattyCLICore", "BattyServe", "BattyXPCCore",
+                "GatewayProtocol", "HostProtocol", "PTYShim", "BattyTestSupport", "BattyTestBootstrap",
+                .product(name: "ArgumentParser", package: "swift-argument-parser"),
+                .product(name: "BelfryProtocol", package: "Belfry"),
+                .product(name: "BelfryIdentity", package: "Belfry"),
+                .product(name: "BelfryServer", package: "Belfry"),
+                // `TerminalModes` only; no test starts a shell with it.
+                .product(name: "BelfryShell", package: "Belfry"),
+            ],
+            swiftSettings: swiftSettings
+        ),
+        // Projects and their screens.
+        .testTarget(
+            name: "BattyProjectTests",
+            dependencies: [
+                "BattyKit", "BattyKitTestSupport", "BattyChannelCore", "BattyXPCCore", "GatewayProtocol", "HostProtocol",
+                "BattyTestSupport", "BattyTestBootstrap",
+                .product(name: "BelfryProtocol", package: "Belfry"),
+                .product(name: "BelfryIdentity", package: "Belfry"),
+                .product(name: "BelfryServer", package: "Belfry"),
+            ],
+            swiftSettings: swiftSettings
+        ),
+        // Windows' content: Sessions, Tabs, Panes and the store.
+        .testTarget(
+            name: "BattyWorkspaceTests",
+            dependencies: [
+                "BattyKit", "BattyKitTestSupport", "BattyChannelCore", "BattyXPCCore", "GatewayProtocol", "HostProtocol",
+                "BattyTestSupport", "BattyTestBootstrap",
+                .product(name: "BelfryProtocol", package: "Belfry"),
+            ],
+            swiftSettings: swiftSettings
+        ),
+        // Themes, controls, pictures, Backgrounds, names of Sessions and Settings.
+        .testTarget(
+            name: "BattyAppearanceTests",
+            dependencies: [
+                "BattyKit", "BattyKitTestSupport", "batty", "BattyChannelCore", "BattyXPCCore", "GatewayProtocol",
+                "BattyTestSupport", "BattyTestBootstrap",
+                .product(name: "BelfryProtocol", package: "Belfry"),
+            ],
+            swiftSettings: swiftSettings
+        ),
+        // Panes, terminals of the host, servers and what the system offers. It has the Fixtures folder.
+        .testTarget(
+            name: "BattyFoundationTests",
+            dependencies: [
+                "BattyKit", "BattyKitTestSupport", "BattyHostCore", "BattyServe", "BattyXPCCore", "GatewayProtocol",
+                "HostProtocol", "PTYShim", "BattyTestSupport", "BattyTestBootstrap",
+                .product(name: "BelfryProtocol", package: "Belfry"),
+            ],
             resources: [
                 .copy("Fixtures"),
+            ],
+            swiftSettings: swiftSettings
+        ),
+        // Everything that needs BattyKit itself, and tests that share a fixture with those.
+        .testTarget(
+            name: "BattyKitTests",
+            dependencies: [
+                "BattyKit", "BattyKitTestSupport", "batty", "BattyChannelCore", "BattyCLICore", "BattyServe", "BattyXPCCore",
+                "GatewayProtocol", "BattyTestSupport", "BattyTestBootstrap",
+                .product(name: "ArgumentParser", package: "swift-argument-parser"),
+                .product(name: "BelfryProtocol", package: "Belfry"),
             ],
             swiftSettings: swiftSettings
         ),

@@ -1,6 +1,7 @@
 // MenuBarSnapshotTests.swift
 
 @testable import BattyKit
+@testable import BattyKitTestSupport
 import BelfryProtocol
 import Foundation
 import GatewayProtocol
@@ -152,7 +153,7 @@ struct MenuBarSnapshotTests {
     // MARK: - Running Projects (#1133)
 
     private static func run(_ id: String, _ name: String, state: RunState = .running, terminals: Int = 2) -> RunSummary {
-        RunningProjectRowTests.run(id, run: "run-\(name)", name: name, icon: RunIcon(symbol: "hammer.fill"), state: state, running: terminals)
+        RunningProjectRowFixtures.run(id, run: "run-\(name)", name: name, icon: RunIcon(symbol: "hammer.fill"), state: state, running: terminals)
     }
 
     private static func id(_ n: Int) -> String { String(format: "6f1c1d2a-6e43-4c49-9c1b-%012x", n) }

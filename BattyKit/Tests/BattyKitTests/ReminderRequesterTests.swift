@@ -5,6 +5,7 @@ import Foundation
 import SwiftUI
 import Testing
 @testable import BattyKit
+@testable import BattyKitTestSupport
 
 /// A Reminder that a program on a server asked for is marked, and the mark goes wherever its text
 /// goes. The user's own Reminders have none and are worded as before.

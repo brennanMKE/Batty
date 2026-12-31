@@ -1,0 +1,100 @@
+# file:first-last line at 3122932d37<TAB>kind<TAB>name<TAB>private or -<TAB>targets that use it
+AgentGuidanceInstallerTests.swift:8-24	class	RecordingCommandRunner	-	BattyAgentAccessTests, BattyAppearanceTests, BattyKitTests, BattyRemoteServerTests, BattyRemoteTerminalTests
+AgentGuidanceInstallerTests.swift:26-82	struct	AgentInstallFixture	-	BattyAgentAccessTests, BattyAppearanceTests, BattyKitTests, BattyRemoteServerTests, BattyRemoteTerminalTests
+AppStateStoreNotifyTests.swift:398-402	extension	AppStateStore.NotifyOutcome	-	BattyFoundationTests, BattyRemoteTerminalTests, BattyStatusViewTests, BattyWorkspaceTests
+AppStateStoreReadFromTests.swift:9-26	class	SourceRecordingContent	-	BattyFoundationTests, BattyRemoteTerminalTests
+AppStateStoreReadFromTests.swift:28-37	class	ContentFactoryRecorder	-	BattyFoundationTests, BattyRemoteTerminalTests
+AppStateStoreReminderTests.swift:7-43	class	SpyReminderNotifier	-	BattyAgentAccessTests, BattyAppearanceTests, BattyFoundationTests, BattyKitTests, BattyProjectTests, BattyRemoteTerminalTests, BattyStatusViewTests, BattyWorkspaceTests
+BackgroundCatalogParserTests.swift:7-76	enum	CatalogJSON	-	BattyAgentAccessTests, BattyAppearanceTests, BattyFoundationTests, BattyKitTests, BattyProjectRunTests, BattyProjectTests, BattyRemoteServerTests, BattyRemoteTerminalTests, BattyWorkspaceTests
+BackgroundCatalogSettingsTests.swift:7-28	struct	HostedCatalogServer	-	BattyAppearanceTests, BattyFoundationTests
+BelfryLocalStatusTests.swift:10-19	func	BelfryLocalStatusTests.report	-	BattyProjectRunTests, BattyRemoteServerTests
+CaptureTextTests.swift:11-11	let	CaptureTextTests.view	-	BattyProjectTests, BattyWorkspaceTests
+GatewayBelfryAccountEndToEndTests.swift:13-55	class	TestOIDCIssuer	-	BattyRemoteServerTests, BattyRemoteTerminalTests
+GatewayBelfryEndToEndTests.swift:16-76	class	ScriptedTestAttachment	-	BattyAgentAccessTests, BattyProjectRunTests, BattyProjectTests, BattyRemoteServerTests, BattyRemoteTerminalTests
+GatewayBelfryEndToEndTests.swift:78-390	class	InMemoryTestPTYProvider	-	BattyAgentAccessTests, BattyProjectRunTests, BattyProjectTests, BattyRemoteServerTests, BattyRemoteTerminalTests
+GatewayBelfryEndToEndTests.swift:392-584	class	EndToEndHarness	-	BattyAgentAccessTests, BattyProjectRunTests, BattyProjectTests, BattyRemoteServerTests, BattyRemoteTerminalTests
+GatewayCallCodingTests.swift:409-412	func	GatewayCallCodingTests.deviceRefused	-	BattyRemoteServerTests, BattyRemoteTerminalTests
+GatewayChannelTests.swift:13-21	enum	GatewaySocketPair	-	BattyAgentAccessTests, BattyProjectRunTests, BattyProjectTests, BattyRemoteServerTests, BattyRemoteTerminalTests
+GatewayChannelTests.swift:23-37	class	GatewaySocketPairOpener	-	BattyAgentAccessTests, BattyProjectRunTests, BattyProjectTests, BattyRemoteServerTests, BattyRemoteTerminalTests
+GatewayChannelTests.swift:51-55	struct	FailingGatewayOpener	-	BattyRemoteServerTests, BattyRemoteTerminalTests
+GatewayChannelTests.swift:169-169	let	GatewayChannelTests.readyKey	-	BattyAgentAccessTests, BattyAppearanceTests, BattyFoundationTests, BattyKitTests, BattyProjectRunTests, BattyProjectTests, BattyRemoteServerTests, BattyRemoteTerminalTests, BattyStatusViewTests, BattyWorkspaceTests
+GatewayPairingsTests.swift:63-75	class	NowBox	-	BattyAgentAccessTests, BattyProjectRunTests, BattyProjectTests, BattyRemoteServerTests, BattyRemoteTerminalTests
+GatewayRelayTests.swift:31-35	let	GatewayRelayTests.usage	-	BattyRemoteServerTests, BattyRemoteTerminalTests
+GatewayRunCallTests.swift:15-15	let	GatewayRunCallTests.project	-	BattyRemoteServerTests
+GatewayRunCallTests.swift:16-16	let	GatewayRunCallTests.date	-	BattyRemoteServerTests
+GatewayRunCallTests.swift:20-26	let	GatewayRunCallTests.run	-	BattyRemoteServerTests
+GatewayRunCallTests.swift:27-28	let	GatewayRunCallTests.summary	-	BattyRemoteServerTests
+GatewayRunCallTests.swift:29-32	let	GatewayRunCallTests.ended	-	BattyRemoteServerTests
+HostClientTests.swift:29-33	struct	FailingOpener	-	BattyFoundationTests, BattyProjectRunTests, BattyWorkspaceTests
+HostQuitGuardTests.swift:8-21	class	RecordingSuddenTermination	-	BattyFoundationTests, BattyProjectRunTests
+HostSettingsModelTests.swift:9-40	class	FakeHostAgent	-	BattyFoundationTests, BattyRemoteTerminalTests
+HostSupervisorProcessTests.swift:15-22	class	HostSupervisorProcessTests.AuditedSpawner	-	BattyFoundationTests
+HostTerminalBridgeTests.swift:8-85	class	FakeTransport	-	BattyFoundationTests, BattyKitTests, BattyProjectRunTests, BattyWorkspaceTests
+HostTerminalBridgeTests.swift:133-138	func	restoredScreensParsed	-	BattyFoundationTests, BattyWorkspaceTests
+ICloudKeyValueProjectSyncBackendTests.swift:7-25	class	FakeKeyValueStore	-	BattyFoundationTests, BattyProjectTests
+InAppStaticServerTests.swift:49-93	class	AsyncGate	-	BattyAgentAccessTests, BattyFoundationTests, BattyProjectRunTests, BattyProjectTests
+LogsPaneContentTests.swift:10-72	class	FakeLogsSource	-	BattyKitTests, BattyProjectTests, BattyStatusViewTests
+LoopbackLinkTests.swift:13-23	let	LoopbackLinkTests.loopbackHosts	-	BattyFoundationTests, BattyRemoteTerminalTests
+PairedServerStoreTests.swift:11-50	class	PairedServerFolder	-	BattyAgentAccessTests, BattyProjectRunTests, BattyProjectTests, BattyRemoteServerTests, BattyRemoteTerminalTests
+PasteAdmissionTests.swift:79-96	class	RefusalRecorder	-	BattyFoundationTests, BattyWorkspaceTests
+ProjectNoLocalFolderStorageTests.swift:7-98	enum	ProjectCompatFixture	-	BattyFoundationTests, BattyProjectTests
+ProjectRunOpenerTests.swift:18-105	class	RunCallProxy	-	BattyKitTests, BattyProjectRunTests, BattyProjectTests, BattyStatusViewTests
+ProjectRunOpenerTests.swift:107-127	class	PollClock	-	BattyAppearanceTests, BattyKitTests, BattyProjectRunTests, BattyProjectTests, BattyRemoteTerminalTests, BattyStatusViewTests
+ProjectWriteXPCTests.swift:10-25	enum	HostedCatalogFixture	-	BattyAgentAccessTests, BattyProjectTests, BattyRemoteServerTests
+ReconnectLastTests.swift:10-35	enum	RemoteRelaunch	-	BattyKitTests, BattyProjectRunTests, BattyRemoteTerminalTests
+RemoteAgentTerminalTests.swift:10-26	enum	AgentTerminalFixture	-	BattyRemoteTerminalTests, BattyWorkspaceTests
+RemoteCLIAppTests.swift:10-66	class	RemoteCLIFixture	-	BattyAgentAccessTests, BattyProjectRunTests, BattyProjectTests, BattyRemoteTerminalTests
+RemoteCreateTests.swift:9-51	class	RemoteCreateFixture	-	BattyAgentAccessTests, BattyKitTests, BattyProjectRunTests, BattyRemoteServerTests, BattyRemoteTerminalTests, BattyWorkspaceTests
+RemoteNamedAgentTests.swift:12-12	let	RemoteNamedAgentTests.me	-	BattyKitTests, BattyProjectRunTests, BattyRemoteTerminalTests
+RemoteNamedAgentTests.swift:14-31	func	RemoteNamedAgentTests.agent	-	BattyKitTests, BattyProjectRunTests, BattyRemoteTerminalTests
+RemoteProjectOpenTests.swift:10-106	class	RemoteProjectFixture	-	BattyAppearanceTests, BattyProjectRunTests, BattyProjectTests, BattyRemoteTerminalTests, BattyStatusViewTests
+RemoteProjectRunOpenTests.swift:12-12	typealias	ProjectOpenOutcome	-	BattyProjectRunTests, BattyProjectTests
+RemoteProjectRunOpenTests.swift:14-110	class	ProjectRunOpenWorld	-	BattyProjectRunTests, BattyProjectTests
+RemoteRunMemberTabTests.swift:97-102	func	RemoteRunMemberTabTests.isWrite	-	BattyProjectRunTests, BattyRemoteTerminalTests
+RemoteServerDirectoryTests.swift:12-12	let	RemoteServerDirectoryTests.connected	-	BattyFoundationTests, BattyRemoteServerTests, BattyRemoteTerminalTests
+RemoteServerDirectoryTests.swift:13-13	let	RemoteServerDirectoryTests.joe	-	BattyRemoteServerTests, BattyRemoteTerminalTests
+RemoteServerHomesTests.swift:21-23	func	RemoteServerHomesTests.answer	-	BattyRemoteServerTests, BattyWorkspaceTests
+RemoteServerPairingModelTests.swift:8-36	class	GatedGatewayCalls	-	BattyAgentAccessTests, BattyKitTests, BattyRemoteServerTests, BattyRemoteTerminalTests, BattyWorkspaceTests
+RemoteServersModelTests.swift:11-30	class	FakeGatewayCalls	-	BattyAgentAccessTests, BattyAppearanceTests, BattyFoundationTests, BattyKitTests, BattyProjectRunTests, BattyProjectTests, BattyRemoteServerTests, BattyRemoteTerminalTests, BattyStatusViewTests, BattyWorkspaceTests
+RemoteSignInPreflightTests.swift:13-13	let	RemoteSignInPreflightTests.details	-	BattyProjectRunTests, BattyProjectTests, BattyRemoteTerminalTests
+RemoteSignInPreflightTests.swift:14-15	let	RemoteSignInPreflightTests.boundGordon	-	BattyProjectRunTests, BattyProjectTests, BattyRemoteTerminalTests
+RemoteSignInPreflightTests.swift:16-16	let	RemoteSignInPreflightTests.gordon	-	BattyProjectTests, BattyRemoteTerminalTests
+RemoteSlotCreateTests.swift:83-83	let	RemoteSlotCreateTests.noAnswer	-	BattyProjectTests, BattyRemoteTerminalTests
+RemoteTabFinishingTests.swift:10-75	enum	RemoteFinishing	-	BattyAgentAccessTests, BattyKitTests, BattyRemoteTerminalTests, BattyWorkspaceTests
+RemoteTerminalBridgeLinkRequestTests.swift:42-44	func	RemoteTerminalBridgeLinkRequestTests.replies	-	BattyAgentAccessTests, BattyRemoteTerminalTests
+RemoteTerminalBridgeListenTests.swift:712-720	extension	FakeRemoteChannel.Open	-	BattyKitTests, BattyProjectRunTests, BattyProjectTests, BattyRemoteTerminalTests, BattyStatusViewTests
+RemoteTerminalBridgeNetworkTests.swift:12-12	let	RemoteTerminalBridgeTests.lost	-	BattyRemoteTerminalTests, BattyStatusViewTests
+RemoteTerminalBridgeProgramRequestTests.swift:11-25	enum	RemoteTerminalBridgeProgramRequestTests.Frames	-	BattyAgentAccessTests, BattyRemoteTerminalTests
+RemoteTerminalBridgeTests.swift:11-26	class	FakeRemoteHandle	-	BattyAgentAccessTests, BattyAppearanceTests, BattyFoundationTests, BattyKitTests, BattyProjectRunTests, BattyProjectTests, BattyRemoteServerTests, BattyRemoteTerminalTests, BattyStatusViewTests, BattyWorkspaceTests
+RemoteTerminalBridgeTests.swift:28-85	class	FakeRemoteChannel	-	BattyAgentAccessTests, BattyAppearanceTests, BattyFoundationTests, BattyKitTests, BattyProjectRunTests, BattyProjectTests, BattyRemoteServerTests, BattyRemoteTerminalTests, BattyStatusViewTests, BattyWorkspaceTests
+RemoteTerminalBridgeTests.swift:87-154	class	RecordingRemoteSink	-	BattyAgentAccessTests, BattyProjectRunTests, BattyRemoteServerTests, BattyRemoteTerminalTests, BattyWorkspaceTests
+RemoteTerminalBridgeTests.swift:179-179	let	RemoteTerminalBridgeTests.server	-	BattyAppearanceTests, BattyKitTests, BattyProjectRunTests, BattyProjectTests, BattyRemoteServerTests, BattyRemoteTerminalTests, BattyStatusViewTests, BattyWorkspaceTests
+RemoteTerminalBridgeTests.swift:180-180	let	RemoteTerminalBridgeTests.grid	-	BattyAgentAccessTests, BattyProjectRunTests, BattyProjectTests, BattyRemoteServerTests, BattyRemoteTerminalTests, BattyStatusViewTests, BattyWorkspaceTests
+RemoteTerminalBridgeTests.swift:182-212	class	RemoteTerminalBridgeTests.Harness	-	BattyRemoteServerTests, BattyRemoteTerminalTests, BattyWorkspaceTests
+RemoteTerminalBridgeTests.swift:766-774	func	RemoteTerminalBridgeTests.info	-	BattyAppearanceTests, BattyKitTests, BattyProjectTests, BattyRemoteServerTests, BattyRemoteTerminalTests, BattyStatusViewTests, BattyWorkspaceTests
+RemoteTerminalBridgeTests.swift:776-777	let	RemoteTerminalBridgeTests.ackKeyHash	-	BattyAgentAccessTests, BattyAppearanceTests, BattyKitTests, BattyProjectTests, BattyRemoteServerTests, BattyRemoteTerminalTests, BattyStatusViewTests, BattyWorkspaceTests
+RemoteTerminalBridgeTests.swift:779-788	func	RemoteTerminalBridgeTests.serving	-	BattyKitTests, BattyProjectRunTests, BattyProjectTests, BattyRemoteTerminalTests, BattyStatusViewTests
+RemoteTerminalBridgeTests.swift:790-790	let	RemoteTerminalBridgeTests.offered	-	BattyKitTests, BattyProjectRunTests, BattyProjectTests, BattyRemoteTerminalTests, BattyStatusViewTests
+RemoteTerminalBridgeTests.swift:792-797	func	RemoteTerminalBridgeTests.listing	-	BattyAppearanceTests, BattyRemoteServerTests, BattyRemoteTerminalTests
+RemoteTerminalBridgeTests.swift:1315-1316	func	RemoteTerminalBridgeTests.withoutCreateID	-	BattyAgentAccessTests, BattyRemoteTerminalTests
+RemoteTerminalErrorTests.swift:10-10	let	RemoteTerminalErrorTests.usage	-	BattyRemoteServerTests, BattyRemoteTerminalTests
+RemoteTerminalErrorTests.swift:172-172	let	RemoteTerminalErrorTests.account	-	BattyProjectRunTests, BattyRemoteTerminalTests
+RemoteTerminalGroupsTests.swift:291-299	func	RemoteTerminalStartedFromMineGroupTests.child	-	BattyKitTests, BattyRemoteTerminalTests
+RemoteTerminalListModelTests.swift:10-36	class	FakeTargetedGatewayCalls	-	BattyAgentAccessTests, BattyKitTests, BattyProjectRunTests, BattyProjectTests, BattyRemoteServerTests, BattyRemoteTerminalTests
+RemoteTerminalListModelTests.swift:40-40	let	RemoteTerminalListModelTests.me	-	BattyKitTests, BattyProjectRunTests, BattyRemoteTerminalTests
+RemoteTerminalListModelTests.swift:41-41	let	RemoteTerminalListModelTests.now	-	BattyKitTests, BattyProjectRunTests, BattyRemoteTerminalTests
+RemoteTerminalListModelTests.swift:42-42	let	RemoteTerminalListModelTests.gordon	-	BattyKitTests, BattyRemoteTerminalTests
+RemoteTerminalListModelTests.swift:89-97	func	RemoteTerminalListModelTests.terminal	-	BattyKitTests, BattyProjectRunTests, BattyRemoteTerminalTests
+RemoteTerminalRegistryTests.swift:11-94	class	RemoteRegistryFixture	-	BattyKitTests, BattyProjectRunTests, BattyRemoteServerTests, BattyRemoteTerminalTests
+RunMemberControlTests.swift:10-10	let	RunMemberControlTests.myKey	-	BattyProjectRunTests, BattyRemoteTerminalTests
+RunMemberControlTests.swift:11-11	let	RunMemberControlTests.otherKey	-	BattyProjectRunTests, BattyRemoteTerminalTests
+RunMemberControlTests.swift:13-15	func	RunMemberControlTests.device	-	BattyProjectRunTests, BattyRemoteTerminalTests
+RunMemberControlTests.swift:17-17	let	RunMemberControlTests.ownStream	-	BattyProjectRunTests, BattyRemoteTerminalTests
+RunMemberControlTests.swift:18-19	let	RunMemberControlTests.otherStream	-	BattyAgentAccessTests, BattyProjectRunTests, BattyRemoteTerminalTests
+RunMemberControlTests.swift:21-29	func	RunMemberControlTests.info	-	BattyProjectRunTests, BattyRemoteTerminalTests
+RunningProjectRowTests.swift:11-11	let	RunningProjectRowTests.id	-	BattyKitTests, BattyProjectRunTests, BattyProjectTests
+RunningProjectRowTests.swift:13-17	func	RunningProjectRowTests.run	-	BattyKitTests, BattyProjectRunTests, BattyProjectTests
+ServerEntryTests.swift:40-115	class	FakeProcessTable	-	BattyFoundationTests, BattyKitTests, BattyProjectRunTests, BattyStatusViewTests, BattyWorkspaceTests
+SessionMuteTests.swift:7-26	class	SpyBellNotifier	-	BattyAgentAccessTests, BattyFoundationTests, BattyKitTests, BattyProjectRunTests, BattyRemoteTerminalTests, BattyStatusViewTests, BattyWorkspaceTests
+SessionPickerViewTests.swift:96-99	func	SessionPickerViewTests.textField	-	BattyAppearanceTests, BattyKitTests, BattyProjectRunTests, BattyProjectTests
+SessionPickerViewTests.swift:101-104	class	SessionPickerViewTests.KeyWindow	-	BattyAppearanceTests, BattyKitTests, BattyProjectRunTests, BattyProjectTests

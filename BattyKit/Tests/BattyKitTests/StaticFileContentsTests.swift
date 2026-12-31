@@ -3,6 +3,7 @@
 import Foundation
 import Testing
 @testable import BattyKit
+@testable import BattyKitTestSupport
 @testable import BattyServe
 
 nonisolated struct StaticFileContentsTests {

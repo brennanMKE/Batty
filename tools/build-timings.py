@@ -131,7 +131,12 @@ def probe(options):
 
 def tests(options):
     run(TESTS(), "tests-setup")
-    suites = [f"-only-testing:{suite if '/' in suite else 'BattyKitTests/' + suite}" for suite in options.arguments]
+    suites = []
+    if options.arguments:
+        found = subprocess.run([sys.executable, "-I", str(REPO / "tools" / "unit-targets.py"), *options.arguments], capture_output=True, text=True)
+        if found.returncode:
+            fail(found.stdout.strip())
+        suites = ["-only-testing:" + line.partition("=")[2] for line in found.stdout.splitlines() if line.startswith("only=")]
     case = "tests: " + (", ".join(options.arguments) or "all")
     if options.full:
         os.environ["TEST_RUNNER_BATTY_FULL_TESTS"] = "1"

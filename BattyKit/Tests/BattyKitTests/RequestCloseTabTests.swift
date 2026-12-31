@@ -3,6 +3,7 @@
 import Foundation
 import Testing
 @testable import BattyKit
+@testable import BattyKitTestSupport
 
 @MainActor
 struct RequestCloseTabTests {

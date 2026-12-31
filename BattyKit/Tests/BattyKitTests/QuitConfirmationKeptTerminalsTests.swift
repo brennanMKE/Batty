@@ -1,6 +1,7 @@
 // QuitConfirmationKeptTerminalsTests.swift
 
 @testable import BattyKit
+@testable import BattyKitTestSupport
 import Foundation
 import Testing
 

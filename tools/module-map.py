@@ -39,7 +39,7 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
 SOURCES = REPO / "BattyKit" / "Sources" / "BattyKit"
-TESTS = REPO / "BattyKit" / "Tests" / "BattyKitTests"
+TESTS = REPO / "BattyKit" / "Tests"
 RULES = REPO / "tools" / "module-map-rules.txt"
 INDEX_LIBRARY = "Toolchains/XcodeDefault.xctoolchain/usr/lib/libIndexStore.dylib"
 MAX_FILES, MAX_LINES = 100, 20000
@@ -189,8 +189,8 @@ class Index:
     def pointer(self, name, *arguments):
         return ctypes.c_void_p(self.call(name, ctypes.c_void_p, *arguments))
 
-    def records(self, module):
-        """The newest record of each source file of the module: path -> record name."""
+    def records(self, *modules):
+        """The newest record of each source file of these modules: path -> record name."""
         names, newest = [], {}
         self.call("store_units_apply_f", ctypes.c_bool, ctypes.c_void_p(self.store), 0, None,
                   self.each_text(lambda _, name: names.append(str(name)) or True))
@@ -198,7 +198,7 @@ class Index:
             unit = self.pointer("unit_reader_create", ctypes.c_void_p(self.store), name.encode(), None)
             if not unit.value:
                 continue
-            if str(self.call("unit_reader_get_module_name", Text, unit)) == module:
+            if str(self.call("unit_reader_get_module_name", Text, unit)) in modules:
                 main, found = str(self.call("unit_reader_get_main_file", Text, unit)), []
 
                 def dependency(_, raw):
@@ -266,7 +266,7 @@ def library(symbol):
 
 def uses_from_index(store, files, tests):
     index = Index(store)
-    marker, test_marker = "/Sources/BattyKit/", "/Tests/BattyKitTests/"
+    marker, test_marker = "/Sources/BattyKit/", "/BattyKit/Tests/"
     read = {path.split(marker)[1]: index.symbols(record)
             for path, record in index.records("BattyKit").items() if marker in path}
     missing = [f for f in files if f not in read]
@@ -287,8 +287,10 @@ def uses_from_index(store, files, tests):
                     found[home[symbol][0]].add(re.sub(r"^\w+:", "", home[symbol][1]))
             uses[file] = found
         return uses
+    # Test files may have moved to another target since, and the index keeps their old record.
     test_records = {path.split(test_marker)[1]: index.symbols(record)
-                    for path, record in index.records("BattyKitTests").items() if test_marker in path} if tests else {}
+                    for path, record in index.records(*(p.name for p in TESTS.iterdir() if p.is_dir())).items()
+                    if test_marker in path and (TESTS / path.split(test_marker)[1]).is_file()} if tests else {}
     libraries = {f: {library(symbol) for symbol in used} for f, (_, used) in read.items()}
     return {**{f: {} for f in missing}, **graph(read)}, graph(test_records), libraries
 

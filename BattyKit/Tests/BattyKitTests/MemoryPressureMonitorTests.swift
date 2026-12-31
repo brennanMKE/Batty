@@ -4,6 +4,7 @@ import Dispatch
 import Foundation
 import Testing
 @testable import BattyKit
+@testable import BattyKitTestSupport
 
 @MainActor
 private final class FakeMemoryPressureEventSource: MemoryPressureEventSource {

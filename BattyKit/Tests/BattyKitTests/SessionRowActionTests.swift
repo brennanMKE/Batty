@@ -4,6 +4,7 @@ import AppKit
 import SwiftUI
 import Testing
 @testable import BattyKit
+@testable import BattyKitTestSupport
 
 /// A Session row of the real Sidebar: its context menu, which is never opened,
 /// and what selecting it does to its bells and its Reminder.

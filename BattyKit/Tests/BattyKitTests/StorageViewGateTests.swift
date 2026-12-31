@@ -6,6 +6,7 @@ import Foundation
 import SwiftUI
 import Testing
 @testable import BattyKit
+@testable import BattyKitTestSupport
 
 /// The Storage Pane is invisible and inert with the `storageView` flag off.
 @MainActor

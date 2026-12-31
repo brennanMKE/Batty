@@ -4,6 +4,7 @@ import ArgumentParser
 import BattyCLICore
 import Foundation
 import Testing
+@testable import BattyKitTestSupport
 @testable import batty
 
 struct PaneGateTests {

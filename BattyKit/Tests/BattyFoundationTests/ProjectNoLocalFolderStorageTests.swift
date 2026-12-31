@@ -1,0 +1,202 @@
+// ProjectNoLocalFolderStorageTests.swift
+
+import Foundation
+import Testing
+@testable import BattyKit
+@testable import BattyKitTestSupport
+
+/// What this Batty reads of a Project that an older one stored with a server, or
+/// with `Project.noLocalFolderPath` in place of a folder. Every older Batty
+/// leaves out a Project whose folder isn't absolute, so none is ever written.
+@MainActor
+struct ProjectNoLocalFolderStorageTests {
+    private typealias F = ProjectCompatFixture
+
+    private func roots(inFile data: Data) throws -> [String] {
+        let object = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+        return try #require(object["projects"] as? [[String: Any]]).map { $0["rootPath"] as? String ?? "absent" }
+    }
+
+    /// The record inside its envelope, or bare.
+    private func roots(inKeyValues data: Data) throws -> [String] {
+        try JSONDecoder().decode([String: String].self, from: data).sorted { $0.key < $1.key }.map { _, value in
+            let object = try #require(try JSONSerialization.jsonObject(with: Data(value.utf8)) as? [String: Any])
+            return (object["record"] as? [String: Any] ?? object)["rootPath"] as? String ?? "absent"
+        }
+    }
+
+    private func decode(_ edit: (inout [String: Any]) -> Void) throws -> Project {
+        var object = try #require(try JSONSerialization.jsonObject(with: ProjectsFile.encoder.encode(F.notes)) as? [String: Any])
+        edit(&object)
+        return try ProjectsFile.decoder().decode(Project.self, from: JSONSerialization.data(withJSONObject: object))
+    }
+
+    @Test func everyWrittenRootIsAbsolute() throws {
+        var folderless = F.local
+        folderless.rootPath = ""
+        #expect(try roots(inFile: ProjectsFile.encoder.encode(ProjectsFile(projects: F.allWithOnePath + [folderless])))
+            == ["/Users/test/Developer/notes", "/Users/test/Code/site", "/Users/test/Code/api", "/no-local-folder"])
+        #expect(F.notes.syncRecord(home: F.home).rootPath == "~/Developer/notes")
+        #expect(folderless.syncRecord(home: F.home).rootPath == "/no-local-folder")
+    }
+
+    @Test func theFileOf1610ReadsWithOnePath() throws {
+        let read = try F.projects("new.json")
+        #expect(read == F.allWithOnePath)
+        #expect(ProjectStartupTrust.decide(read[0].opening(on: F.gordon)) == .runWithoutPrompt)
+        #expect(ProjectStartupTrust.decide(read[0]) == .prompt)
+        #expect(Project(name: "A", rootPath: "/no-local-folder").rootPath == "")
+    }
+
+    @Test func whatBatty165SavedReadsWithOnePath() throws {
+        let read = try F.projects("resaved-1.6.5.json")
+        #expect(read.map(\.id) == F.all.map(\.id))
+        // Its edit: a palette color, stamped when it was saved.
+        var expected = F.notes
+        expected.color = .red
+        expected.customColorHex = nil
+        expected.modifiedAt = Date(timeIntervalSince1970: 1_795_000_000)
+        #expect(read[0] == expected)
+        #expect(read[1].rootPath == F.local.rootPath)
+        #expect(read[2] == F.api)
+    }
+
+    @Test func whatBatty165PublishedReadsWithOnePath() throws {
+        #expect(try roots(inKeyValues: F.data("republished-1.6.5-kvs.json")) == ["/no-local-folder", "~/Code/api"])
+        let snapshot = F.backend(try F.keyValues("republished-1.6.5-kvs.json")).snapshot()
+        guard case .record(let record)? = snapshot[F.serverOnlyID] else {
+            Issue.record("the record is gone")
+            return
+        }
+        for home in ["/Users/test", "/Users/ann"] {
+            let project = Project(syncRecord: record, home: home)
+            #expect(project.rootPath == home + "/Developer/notes")
+            #expect(project.color == .red && project.name == "Notes")
+            #expect(project.remote == nil && !project.opensRemotely && project.hosts.isEmpty)
+            #expect(project.layout == F.serverOnly.layout)
+        }
+    }
+
+    @Test func batty15KeepsTheProject() throws {
+        #expect(try roots(inFile: F.data("resaved-1.5.json")).first == Project.noLocalFolderPath)
+        let read = try F.projects("resaved-1.5.json")
+        #expect(read.map(\.name) == F.all.map(\.name))
+        #expect(read[0].rootPath == "")
+        #expect(read[0].layout == F.serverOnly.layout)
+        #expect(read[0].customColorHex == F.serverOnly.customColorHex && read[0].theme == F.serverOnly.theme)
+        #expect(read[0].remote == nil, "1.5 drops every server on its first write")
+    }
+
+    @Test func absentAndEmptyRootsKeepTheProject() throws {
+        #expect(try decode { $0["rootPath"] = nil }.rootPath == "")
+        #expect(try decode { $0["rootPath"] = "" }.rootPath == "")
+    }
+
+    @Test func aRelativeRootIsStillRefused() {
+        #expect(throws: DecodingError.self) { try decode { $0["rootPath"] = "Code/app" } }
+        #expect(throws: DecodingError.self) { try decode { $0["rootPath"] = 7 } }
+    }
+
+    /// One that an older Batty stored without a folder and without a server.
+    @Test func aSyncToAnotherHomeAndBackStaysWithoutAFolder() throws {
+        var project = F.local
+        project.rootPath = ""
+        let there = Project(syncRecord: project.syncRecord(home: "/Users/test"), home: "/Users/ann")
+        #expect(there.rootPath == "")
+        let record = there.syncRecord(home: "/Users/ann")
+        #expect(record.rootPath == Project.noLocalFolderPath)
+        #expect(Project(syncRecord: record, home: "/Users/test").rootPath == "")
+    }
+
+    @Test func anEmptyRecordRootNeverBecomesTheDisk() {
+        var record = F.serverOnly.syncRecord(home: F.home)
+        record.rootPath = ""
+        #expect(Project(syncRecord: record, home: F.home).rootPath == "")
+        record.rootPath = "~ann/x"
+        #expect(Project(syncRecord: record, home: F.home).rootPath == "/~ann/x")
+    }
+
+    /// One without a server.
+    @Test func anUnchangedFileIsWrittenBackByteForByte() throws {
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent("batty-compat-\(UUID().uuidString).json")
+        defer { try? FileManager.default.removeItem(at: file) }
+        // What 1.5.2 wrote, so the bytes are an older version's own.
+        let before = try F.data("resaved-1.5.json")
+        try before.write(to: file)
+        try ProjectStore(fileURL: file, home: F.home).save()
+        #expect(try Data(contentsOf: file) == before)
+    }
+
+    @Test func theApprovalHashIsTheOneOlderVersionsCompute() {
+        #expect(F.serverOnly.startupCommandsHash == "43c26ca8c179571e5317525c9b0d22d91bcf1007497d1bc036b02d95461937a9")
+    }
+}
+
+/// A Shared Project whose name clashes on this Mac, as this Batty stores and
+/// publishes it, and what Batty 1.6.5 made of that: on the same Mac after an
+/// open, and on another Mac that had none of the Projects and edited one.
+@MainActor
+struct ProjectSharedNameCompatTests {
+    private typealias F = ProjectCompatFixture
+
+    private static let localID = UUID(uuidString: "11010000-0000-4000-8000-000000000001")!
+    private static let clashID = UUID(uuidString: "11010000-0000-4000-8000-000000000002")!
+    private static let siteID = UUID(uuidString: "11010000-0000-4000-8000-000000000003")!
+    private static let ids = [localID, clashID, siteID]
+
+    private static var all: [Project] {
+        [
+            Project(id: localID, name: "Clash", rootPath: "/Users/test/Code/mine", color: .red, modifiedAt: Date(timeIntervalSince1970: 1_790_000_000)),
+            Project(id: clashID, name: "Clash 2", rootPath: "/Users/test/Code/clash", color: .teal, symbol: .chip,
+                    isShared: true, modifiedAt: Date(timeIntervalSince1970: 1_790_000_100.001), sharedName: "Clash"),
+            // Dated by the rule "later than the version it replaces": past the clock below.
+            Project(id: siteID, name: "Site", rootPath: "/Users/test/Code/site", color: .violet, symbol: .hammer,
+                    isShared: true, modifiedAt: Date(timeIntervalSince1970: 1_795_000_000.999)),
+        ]
+    }
+
+    static func written() throws -> (file: Data, keyValues: Data) {
+        let store = FakeKeyValueStore()
+        let backend = F.backend(store)
+        for project in all where project.isShared { try backend.publish(project.syncRecord(home: F.home)) }
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        return (try ProjectsFile.encoder.encode(ProjectsFile(projects: all)),
+                try encoder.encode(store.values.mapValues { String(decoding: $0, as: UTF8.self) }))
+    }
+
+    /// A Mac with this Batty, a fixture's file and a fixture's iCloud values.
+    private func mac(file: String?, keyValues: String) throws -> (files: ProjectsFolderFixture, store: ProjectStore) {
+        let files = try ProjectsFolderFixture()
+        if let file { try F.data(file).write(to: files.file) }
+        let store = ProjectStore(fileURL: files.file, backend: F.backend(try F.keyValues(keyValues)), home: F.home)
+        store.mergeRemote()
+        return (files, store)
+    }
+
+    @Test func theNewCodeWritesExactlyTheFixture() throws {
+        let written = try Self.written()
+        #expect(written.file == (try F.data("shared-name.json")))
+        #expect(written.keyValues == (try F.data("shared-name-kvs.json")))
+    }
+
+    /// It drops `sharedName`, which the equal date shows was never published.
+    @Test func whatBatty165SavedKeepsTheSuffixedProject() throws {
+        #expect(!String(decoding: try F.data("shared-name-resaved-1.6.5.json"), as: UTF8.self).contains("sharedName"))
+        let mac = try mac(file: "shared-name-resaved-1.6.5.json", keyValues: "shared-name-kvs.json")
+        #expect(mac.store.projects.map(\.id) == Self.ids)
+        #expect(mac.store.projects.map(\.name) == ["Clash", "Clash 2", "Site"])
+        #expect(mac.store.project(id: Self.clashID)?.sharedName == "Clash")
+        #expect(!mac.files.hasHistory)
+    }
+
+    @Test func whatBatty165PublishedMergesWithoutADuplicate() throws {
+        let mac = try mac(file: "shared-name.json", keyValues: "shared-name-republished-1.6.5-kvs.json")
+        #expect(mac.store.projects.map(\.id) == Self.ids)
+        #expect(mac.store.projects.map(\.name) == ["Clash", "Clash 2", "Site"])
+        #expect(mac.store.project(id: Self.clashID)?.color == .orange, "its edit arrived")
+        #expect(mac.store.project(id: Self.clashID)?.sharedName == "Clash")
+        let other = try self.mac(file: nil, keyValues: "shared-name-republished-1.6.5-kvs.json")
+        #expect(Set(other.store.projects.map(\.name)) == ["Clash", "Site"])
+    }
+}

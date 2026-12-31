@@ -1,11 +1,11 @@
 // BattyKitTestsGuardTests.swift
 
-import BattyTestSupport
+@testable import BattyKitTestSupport
 import Testing
 
-/// See `TestProcessGuards`.
+/// See `KitTestProcessGuards`.
 @Suite struct BattyKitTestsGuardTests {
     @Test func theTestProcessIsGuarded() {
-        #expect(TestProcessGuards.problems() == [])
+        #expect(KitTestProcessGuards.problems() == [])
     }
 }

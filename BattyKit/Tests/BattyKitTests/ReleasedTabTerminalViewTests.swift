@@ -5,6 +5,7 @@ import Foundation
 import SwiftUI
 import Testing
 @testable import BattyKit
+@testable import BattyKitTestSupport
 
 /// A released tab id never gets a terminal view or a placement again,
 /// even when a closing Pane's placeholder body is evaluated after the

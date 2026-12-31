@@ -2,6 +2,7 @@
 
 import AppKit
 @testable import BattyKit
+@testable import BattyKitTestSupport
 import BelfryProtocol
 import Foundation
 import SwiftUI
@@ -11,18 +12,18 @@ import Testing
 @MainActor
 struct RemoteTerminalRowLayoutTests {
     private static let width: CGFloat = 420 - 2 * 14
-    private static let now = RemoteTerminalListModelTests.now
+    private static let now = RemoteTerminalListModelFixtures.now
     private static let longName = "Nightly build of the customer support website for the northern region"
 
     private static func row(name: String, disconnected: TimeInterval?, created: TimeInterval = -500 * 86_400, lastOutput: TimeInterval = -400 * 86_400,
-                            server: RemoteServerRef = RemoteTerminalListModelTests.gordon, folder: String = "/src", namesServer: Bool = false) -> RemoteTerminalListModel.Row {
-        var terminal = RemoteTerminalListModelTests.terminal("t1", created: created, lastOutput: lastOutput)
+                            server: RemoteServerRef = RemoteTerminalListModelFixtures.gordon, folder: String = "/src", namesServer: Bool = false) -> RemoteTerminalListModel.Row {
+        var terminal = RemoteTerminalListModelFixtures.terminal("t1", created: created, lastOutput: lastOutput)
         terminal.description = name
         terminal.workingDirectory = folder
         terminal.lastControlledAt = disconnected.map { now.addingTimeInterval($0) }
         return RemoteTerminalListModel.row(
             terminal, server: server,
-            access: RemoteServerAccess(server: nil, device: DeviceInfo(deviceName: "Batty", keyHash: RemoteTerminalListModelTests.me, permissions: ["controlOwn"]), clientName: "batty"),
+            access: RemoteServerAccess(server: nil, device: DeviceInfo(deviceName: "Batty", keyHash: RemoteTerminalListModelFixtures.me, permissions: ["controlOwn"]), clientName: "batty"),
             open: [], disconnected: true, namesServer: namesServer,
             projectName: "Customer support website for the northern region", now: now)
     }
@@ -65,11 +66,11 @@ struct RemoteTerminalRowLayoutTests {
     }
 
     @Test func whoStartedItIsNeverCut() async throws {
-        var child = RemoteTerminalStartedFromMineGroupTests.child()
+        var child = RemoteTerminalStartedFromMineGroupFixtures.child()
         child.description = Self.longName
         let row = RemoteTerminalListModel.row(
-            child, server: RemoteTerminalListModelTests.gordon,
-            access: RemoteServerAccess(server: nil, device: DeviceInfo(deviceName: "Batty", keyHash: RemoteTerminalListModelTests.me, permissions: ["controlOwn"]), clientName: "batty"),
+            child, server: RemoteTerminalListModelFixtures.gordon,
+            access: RemoteServerAccess(server: nil, device: DeviceInfo(deviceName: "Batty", keyHash: RemoteTerminalListModelFixtures.me, permissions: ["controlOwn"]), clientName: "batty"),
             open: [], needsYou: true, now: Self.now)
         let lead = "Needs an answer · Started from another terminal"
         #expect(row.statusLine.hasPrefix(lead + " · "))
@@ -80,10 +81,10 @@ struct RemoteTerminalRowLayoutTests {
     }
 
     @Test func anAgentsStatusIsNeverCut() async throws {
-        let info = RemoteNamedAgentTests.agent(name: Self.longName, attention: TerminalAttention(level: .approval, reason: Self.longName), controller: "MacBook Pro")
+        let info = RemoteNamedAgentFixtures.agent(name: Self.longName, attention: TerminalAttention(level: .approval, reason: Self.longName), controller: "MacBook Pro")
         let row = RemoteTerminalListModel.row(
-            info, server: RemoteTerminalListModelTests.gordon,
-            access: RemoteServerAccess(server: nil, device: DeviceInfo(deviceName: "Batty", keyHash: RemoteTerminalListModelTests.me, permissions: ["controlOwn"]), clientName: "batty"),
+            info, server: RemoteTerminalListModelFixtures.gordon,
+            access: RemoteServerAccess(server: nil, device: DeviceInfo(deviceName: "Batty", keyHash: RemoteTerminalListModelFixtures.me, permissions: ["controlOwn"]), clientName: "batty"),
             open: [], needsYou: true, now: Self.now)
         let lead = "Needs approval: "
         #expect(row.statusLine.hasPrefix(lead))

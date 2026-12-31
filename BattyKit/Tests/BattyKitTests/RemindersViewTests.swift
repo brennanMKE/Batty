@@ -4,6 +4,7 @@ import AppKit
 import SwiftUI
 import Testing
 @testable import BattyKit
+@testable import BattyKitTestSupport
 
 /// The real Reminders list and Quick Reminder bar, hosted in a window that is
 /// never shown: what they show at first and what their buttons do. Texts are
@@ -123,14 +124,14 @@ struct RemindersViewTests {
 
     /// Types into the bar on a pending Reminder and returns how often it closed.
     private func typeInBar(_ keys: [(String, UInt16)]) throws -> Int {
-        let sheet = SessionPickerViewTests.KeyWindow(
+        let sheet = SessionPickerViewFixtures.KeyWindow(
             contentRect: CGRect(x: 0, y: 0, width: 560, height: 460), styleMask: [.titled], backing: .buffered, defer: false)
         sheet.isReleasedWhenClosed = false
         var closed = 0
         let content = NSHostingView(rootView: ReminderBarSheetHost(store: store, session: store.sessions[0], onClose: { closed += 1 }))
         sheet.contentView = content
         content.layoutSubtreeIfNeeded()
-        let field = try #require(SessionPickerViewTests.textField(in: content))
+        let field = try #require(SessionPickerViewFixtures.textField(in: content))
         #expect(sheet.makeFirstResponder(field))
         for (key, code) in keys {
             sheet.sendEvent(try #require(NSEvent.keyEvent(

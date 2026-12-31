@@ -4,6 +4,7 @@ import AppKit
 import SwiftUI
 import Testing
 @testable import BattyKit
+@testable import BattyKitTestSupport
 
 /// The picker's own shortcut, sent straight to the hosted view in a window
 /// that is never ordered in or made key.
@@ -47,12 +48,12 @@ struct SessionPickerViewTests {
     @Test func returnRightAfterTheLastLetterChoosesWhatTheWholeSearchFinds() throws {
         var chosen: [UUID] = []
         let rows = ["Alpha", "Beta"].map { SessionPickerRow(id: UUID(), title: $0, systemName: "circle.fill", color: .blue) }
-        let window = KeyWindow(contentRect: CGRect(x: 0, y: 0, width: 540, height: 380), styleMask: [.titled], backing: .buffered, defer: false)
+        let window = SessionPickerViewFixtures.KeyWindow(contentRect: CGRect(x: 0, y: 0, width: 540, height: 380), styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         let host = NSHostingView(rootView: SessionPickerView(isPresented: .constant(true), rows: { _ in rows }, onChoose: { chosen.append($0) }))
         window.contentView = host
         host.layoutSubtreeIfNeeded()
-        let field = try #require(Self.textField(in: host))
+        let field = try #require(SessionPickerViewFixtures.textField(in: host))
         window.makeFirstResponder(field)
         for letter in ["b", "e"] { window.sendEvent(try keyDown(letter, [], windowNumber: window.windowNumber)) }
         #expect(field.stringValue == "be")
@@ -71,7 +72,7 @@ struct SessionPickerViewTests {
         defer { snapshot.probe.tearDown() }
         await snapshot.probe.settleConverged()
         #expect(snapshot.text("Twelve chars") != nil && snapshot.text("No Results") == nil, "\(snapshot.texts)")
-        let field = try #require(Self.textField(in: snapshot.probe.root))
+        let field = try #require(SessionPickerViewFixtures.textField(in: snapshot.probe.root))
         #expect(snapshot.probe.window.makeFirstResponder(field))
         let editor = try #require(field.currentEditor() as? NSTextView)
         editor.insertText("zzzz", replacementRange: editor.selectedRange())
@@ -91,15 +92,5 @@ struct SessionPickerViewTests {
         await snapshot.wait { snapshot.text("Twelve chars") != nil }
         try pressReturn()
         #expect(!isPresented && chosen == [row.id])
-    }
-
-    static func textField(in view: NSView) -> NSTextField? {
-        if let field = view as? NSTextField, field.isEditable { return field }
-        return view.subviews.lazy.compactMap { textField(in: $0) }.first
-    }
-
-    final class KeyWindow: OffscreenTestWindow {
-        var isKey = true
-        override var isKeyWindow: Bool { isKey }
     }
 }

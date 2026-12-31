@@ -3,6 +3,7 @@
 import Foundation
 import Testing
 @testable import BattyKit
+@testable import BattyKitTestSupport
 
 /// #0309: `ExitDispatcher` resolves its target the same way `PasteDispatcher`
 /// does (`store.keyWindowOrFirstRegistered()?.selectedSession?.focusedPaneAnyKind

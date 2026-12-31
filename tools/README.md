@@ -655,4 +655,6 @@ python3 -I tools/unit-test-list-selftest.py
 
 `python3 tools/unit-watch-selftest.py` covers the logic and samples two small programs that it starts itself (about 5 s). `python3 tools/check-report-selftest.py` covers the report.
 
+A new test target needs a folder in `BattyKit/Tests` with a `TestSupport.swift` and a guard test, a `.testTarget` in `Package.swift`, a scheme of its own and an entry in `BattyKit Unit Tests`, `Batty (Beta)` and `Batty (Prod)`, and three lines in `unit-keep-symbols.txt`. The guard test of a target that uses `BattyKit` expects no problem from `KitTestProcessGuards`, of any other from `TestProcessGuards`. Write it before you run the target.
+
 `unit-keep-symbols.txt` lists the local symbols that each unit test binary keeps (#1321), three patterns for each test target: test functions, helpers and their async parts, so that a sample and a printed stack still name them. Patterns only, no comments: the linker reads the file.

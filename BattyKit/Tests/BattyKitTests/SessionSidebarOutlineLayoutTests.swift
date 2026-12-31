@@ -4,6 +4,7 @@ import AppKit
 import SwiftUI
 import Testing
 @testable import BattyKit
+@testable import BattyKitTestSupport
 
 /// #0627: the `NSOutlineView` Sidebar draws its chevron, indentation, insets
 /// and selected title as the pre-#0619 `List(.sidebar)` did, measured there.

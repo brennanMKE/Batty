@@ -4,6 +4,7 @@ import AppKit
 import SwiftUI
 import Testing
 @testable import BattyKit
+@testable import BattyKitTestSupport
 
 /// Every sheet a shortcut or a menu opens: keys pressed before it has the
 /// keyboard are held from the command on and reach the sheet. The windows are
@@ -18,8 +19,8 @@ struct SheetTypeAheadTests {
             characters: characters, charactersIgnoringModifiers: characters, isARepeat: false, keyCode: keyCode))
     }
 
-    private func makeWindow() -> SessionPickerViewTests.KeyWindow {
-        let window = SessionPickerViewTests.KeyWindow(contentRect: CGRect(x: 0, y: 0, width: 860, height: 600), styleMask: [.titled], backing: .buffered, defer: false)
+    private func makeWindow() -> SessionPickerViewFixtures.KeyWindow {
+        let window = SessionPickerViewFixtures.KeyWindow(contentRect: CGRect(x: 0, y: 0, width: 860, height: 600), styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         return window
     }
@@ -35,7 +36,7 @@ struct SheetTypeAheadTests {
         // window can have taken the focus since.
         typeAhead.schedule = { work in
             DispatchQueue.main.async {
-                if !(sheet.firstResponder is NSTextView), let field = sheet.contentView.flatMap({ SessionPickerViewTests.textField(in: $0) }) {
+                if !(sheet.firstResponder is NSTextView), let field = sheet.contentView.flatMap({ SessionPickerViewFixtures.textField(in: $0) }) {
                     sheet.makeFirstResponder(field)
                 }
                 work()
@@ -90,7 +91,7 @@ struct SheetTypeAheadTests {
         let content = NSHostingView(rootView: view)
         sheet.contentView = content
         content.layoutSubtreeIfNeeded()
-        sheet.makeFirstResponder(SessionPickerViewTests.textField(in: content))
+        sheet.makeFirstResponder(SessionPickerViewFixtures.textField(in: content))
         for key in query { sheet.sendEvent(try press(key, in: sheet)) }
         for _ in 0..<2 { sheet.sendEvent(try press("\r", in: sheet, keyCode: 36)) }
         #expect(saved == 1, "the second Return comes while the palette closes")
@@ -109,7 +110,7 @@ struct SheetTypeAheadTests {
             let content = NSHostingView(rootView: view)
             sheet.contentView = content
             content.layoutSubtreeIfNeeded()
-            sheet.makeFirstResponder(SessionPickerViewTests.textField(in: content))
+            sheet.makeFirstResponder(SessionPickerViewFixtures.textField(in: content))
             for key in shown { sheet.sendEvent(try press(key, in: sheet, keyCode: key == "\r" ? 36 : 11)) }
             try await type("a", before: view)
         }
@@ -268,7 +269,7 @@ struct SheetTypeAheadTests {
         let content = NSHostingView(rootView: view)
         sheet.contentView = content
         content.layoutSubtreeIfNeeded()
-        sheet.makeFirstResponder(SessionPickerViewTests.textField(in: content))
+        sheet.makeFirstResponder(SessionPickerViewFixtures.textField(in: content))
         for (key, code) in keys { sheet.sendEvent(try press(key, in: sheet, keyCode: code)) }
     }
 

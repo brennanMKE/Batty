@@ -4,6 +4,7 @@ import AppKit
 import SwiftUI
 import Testing
 @testable import BattyKit
+@testable import BattyKitTestSupport
 
 /// The Tab bar row of a real `PaneView`: what its chips say, what their menu
 /// and the menu of the + offer, and that its controls stay inside the Pane.

@@ -199,7 +199,7 @@ layout pass** (`_NSViewLayout`). Two hard rules follow:
 display-cycle frames. The real chain lives in the *thrown exception's*
 backtrace — `asiBacktraces` / `lastExceptionBacktrace` in the `.ips`. Read
 that first. To check that a new hosting composition settles, host it in
-`LayoutConvergenceProbe` (`BattyKit/Tests/BattyKitTests/LayoutConvergenceProbe.swift`),
+`LayoutConvergenceProbe` (`BattyKit/Tests/BattyKitTestSupport/LayoutConvergenceProbe.swift`),
 as `SessionDetailLayoutConvergenceTests` and `StatusPaneLayoutConvergenceTests`
 do. It counts the window's update-constraints and layout requests per
 settle, and AppKit's own pass cap fires in that harness, so a real loop
