@@ -12,6 +12,8 @@ You move code. You don't improve, rename, reorder or reformat it, and you don't 
 4. Run all suites of the step in **one** command: `./build.sh unit SuiteA SuiteB SuiteC`. With no suite it runs everything; don't.
 5. Commit, measure if the plan says so, report.
 
+A task has about 30 files. A move of 94 files at once ended in seven failed test builds.
+
 ## Access
 
 - `package` goes only on what another target uses. Take the plan's list, then what the compiler asks for. Never mark a whole
@@ -25,6 +27,7 @@ You move code. You don't improve, rename, reorder or reformat it, and you don't 
 
 - `BattyKit` re-exports its modules in `ModuleReexports.swift`. So **files in `BattyKit` get no import line** for a new module.
 - A test file needs `@testable import NewModule` only if it uses something of it that isn't `package` or `public`.
+- Apply every row of the plan's import list by script, then check by script that none is missing, before the first build.
 - No import twice. No target depends on `BattyKit` or `BattyKitTestSupport` if the plan says that it must not.
 
 ## Traps
@@ -34,6 +37,7 @@ You move code. You don't improve, rename, reorder or reformat it, and you don't 
 - `BattyKit/Logging.swift` stays. A module outside uses `BattyXPCCore.Logging`. A cut-out file that logs keeps the old category.
 - `ProcessSignal` is an alias in `BattyKit`; elsewhere import `BattyServe`.
 - `Bundle.module` means the target's own bundle: a file that reads a resource takes the resource along, or stays.
+- Tests that name the path of a source file: check that each path exists after the move.
 - Tests that read source files by folder: add the new folder to `TestSources.sourceFolders`.
 
 ## Also part of a move
