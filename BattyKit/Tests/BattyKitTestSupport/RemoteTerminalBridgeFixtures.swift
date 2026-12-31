@@ -20,6 +20,16 @@ nonisolated final class FakeRemoteHandle: RemoteStreamHandle, @unchecked Sendabl
         sent.put(frame)
     }
     func close() { closed.put(true) }
+    /// Runs once, when the bridge has this handle.
+    func whenBridgeHasIt(_ body: @escaping @Sendable () -> Void) { lock.withLock { whenKept = body } }
+    func bridgeHasIt() {
+        lock.withLock { () -> (@Sendable () -> Void)? in
+            defer { whenKept = nil }
+            return whenKept
+        }?()
+    }
+    private let lock = NSLock()
+    private var whenKept: (@Sendable () -> Void)?
     /// Gives what a test puts in `flushes`.
     let flushes = AsyncMailbox<Bool>()
     func flushed() async -> Bool { await flushes.next() ?? false }
@@ -58,6 +68,14 @@ nonisolated final class FakeRemoteChannel: RemoteGatewayChannel, @unchecked Send
     func duringWait(_ count: Int, _ body: @escaping @Sendable () -> Void) { lock.withLock { waitHook = (count, body) } }
     private var waitHook: (left: Int, body: @Sendable () -> Void)?
 
+    /// Runs in each open, before the bridge has the stream's handle. The real
+    /// client's events come on its own queue, so they can be that early too.
+    var duringOpen: (@Sendable (Open) -> Void)? {
+        get { lock.withLock { openHook } }
+        set { lock.withLock { openHook = newValue } }
+    }
+    private var openHook: (@Sendable (Open) -> Void)?
+
     func awaitConnected() async -> GatewayClient.Status {
         let hook = lock.withLock { () -> (@Sendable () -> Void)? in
             waitHook?.left -= 1
@@ -71,7 +89,10 @@ nonisolated final class FakeRemoteChannel: RemoteGatewayChannel, @unchecked Send
 
     func openRemoteStream(target: GatewayServerTarget, terminalID: String, role: TerminalRole, ifUncontrolled: Bool, since: UInt64?, advertisement: ClientAdvertisement?, events: @escaping @Sendable (GatewayStreamEvent) -> Void) -> any RemoteStreamHandle {
         let handle = FakeRemoteHandle()
-        opens.put(Open(terminalID: terminalID, role: role, ifUncontrolled: ifUncontrolled, since: since, advertisement: advertisement, events: events, handle: handle))
+        let open = Open(terminalID: terminalID, role: role, ifUncontrolled: ifUncontrolled, since: since, advertisement: advertisement, events: events, handle: handle)
+        // Not before the bridge has the handle: then what a test sends is handled at once.
+        handle.whenBridgeHasIt { [opens] in opens.put(open) }
+        duringOpen?(open)
         return handle
     }
 

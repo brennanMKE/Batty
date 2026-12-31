@@ -68,6 +68,7 @@ struct RemoteReconnectScreenTests {
                 bridge.start()
                 bridge.listen { _ in }
                 let open = try #require(await channel.opens.next())
+                await bridge.pendingAttach?.value
                 open.replay("")
                 open.events(.frame(.output(heard)))
                 own = open
@@ -83,8 +84,12 @@ struct RemoteReconnectScreenTests {
             window.contentView = nil
         }
 
+        /// The next open, once the bridge has its handle: events sent from
+        /// here on are handled before the call returns.
         func nextOpen() async throws -> FakeRemoteChannel.Open {
-            try #require(await channel.opens.next())
+            let open = try #require(await channel.opens.next())
+            await bridge.pendingAttach?.value
+            return open
         }
 
         /// The first attach, to a terminal that has printed nothing yet.

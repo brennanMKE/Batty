@@ -98,6 +98,25 @@ nonisolated struct RemoteTerminalBridgeTests {
         #expect(await open.handle.sent.next() == .sequencedInput(seq: 1, Data("ls".utf8)))
     }
 
+    /// The server can answer before the open has returned its handle: the size
+    /// and what the terminal answers to that output must still be sent.
+    @Test func eventsBeforeTheOpenReturnsWaitForItsHandle() async throws {
+        let harness = RemoteTerminalBridgeFixtures.Harness()
+        let bridge = harness.bridge
+        harness.sink.onReceive = { [weak bridge] in bridge?.handleWrite(Data("re:".utf8) + $0) }
+        harness.channel.duringOpen = { open in
+            open.replay("")
+            open.events(.frame(.output(Data("one".utf8))))
+            open.events(.frame(.output(Data("two".utf8))))
+        }
+        let open = try await harness.start()
+        #expect(harness.sink.calls == [.discard, .receive(Data("one".utf8)), .receive(Data("two".utf8))])
+        #expect(bridge.snapshot.connection == .live(.controller))
+        #expect(open.handle.sent.buffered == [
+            .resize(RemoteTerminalBridgeFixtures.grid), .sequencedInput(seq: 1, Data("re:one".utf8)), .sequencedInput(seq: 2, Data("re:two".utf8)),
+        ])
+    }
+
     @Test func liveOutputGoesThroughReceive() async throws {
         let harness = RemoteTerminalBridgeFixtures.Harness()
         let open = try await harness.start()

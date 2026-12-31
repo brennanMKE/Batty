@@ -25,9 +25,53 @@ nonisolated protocol RemoteStreamHandle: Sendable {
     func flushed() async -> Bool
     /// Detaches; no `ended` event follows, and frames that still wait are dropped.
     func close()
+    /// The bridge has stored the handle and handled what came before that. Only tests use it:
+    /// from here on an event is handled before its call returns.
+    func bridgeHasIt()
+}
+
+nonisolated extension RemoteStreamHandle {
+    func bridgeHasIt() {}
 }
 
 nonisolated extension GatewayStreamHandle: RemoteStreamHandle {}
+
+/// Keeps a stream's events until its handle is stored: they come on another
+/// thread, and without a handle the size and the terminal's answers are lost.
+nonisolated private final class EarlyStreamEvents: @unchecked Sendable {
+    private let lock = NSLock()
+    /// Nil once released: events then go straight through.
+    private var waiting: [GatewayStreamEvent]? = []
+    private let handle: @Sendable (GatewayStreamEvent) -> Void
+
+    init(handle: @escaping @Sendable (GatewayStreamEvent) -> Void) {
+        self.handle = handle
+    }
+
+    func receive(_ event: GatewayStreamEvent) {
+        let waits = lock.withLock { () -> Bool in
+            waiting?.append(event)
+            return waiting != nil
+        }
+        if !waits { handle(event) }
+    }
+
+    /// Events that arrive meanwhile still wait, so none overtakes another.
+    func release() {
+        while true {
+            let batch = lock.withLock { () -> [GatewayStreamEvent] in
+                guard let events = waiting, !events.isEmpty else {
+                    waiting = nil
+                    return []
+                }
+                waiting = []
+                return events
+            }
+            if batch.isEmpty { return }
+            batch.forEach(handle)
+        }
+    }
+}
 
 /// What the bridge needs from the gateway channel: `GatewayClient` in
 /// production, a scripted fake in tests.
@@ -2357,8 +2401,11 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
             return
         }
         logger.notice("\(self.logLabel, privacy: .public) opening as \(role.rawValue, privacy: .public)\(ifUncontrolled ? " (ifUncontrolled)" : "", privacy: .public)")
-        let newHandle = channel.openRemoteStream(target: server.target, terminalID: terminalID, role: role, ifUncontrolled: ifUncontrolled, since: since, advertisement: role == .controller ? Self.advertisement(acceptsProgramRequests: acceptsProgramRequests) : nil) { [weak self] event in
+        let early = EarlyStreamEvents { [weak self] event in
             self?.handle(event, generation: current)
+        }
+        let newHandle = channel.openRemoteStream(target: server.target, terminalID: terminalID, role: role, ifUncontrolled: ifUncontrolled, since: since, advertisement: role == .controller ? Self.advertisement(acceptsProgramRequests: acceptsProgramRequests) : nil) { event in
+            early.receive(event)
         }
         let stale = lock.withLock { () -> Bool in
             guard !closed, generation == current else { return true }
@@ -2366,6 +2413,8 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
             return false
         }
         if stale { newHandle.close() }
+        early.release()
+        newHandle.bridgeHasIt()
     }
 
     /// Sends at once and never again: when a stream drops, an unanswered part
@@ -4484,6 +4533,7 @@ nonisolated final class RemoteTerminalBridge: @unchecked Sendable {
             return false
         }
         if isOver { history.close() }
+        history.bridgeHasIt()
     }
 
     private func handleHistory(_ event: GatewayStreamEvent, showing id: Int) {
