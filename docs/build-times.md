@@ -197,19 +197,9 @@ The review ran four processes five more times, one after the other, with the tim
 A fresh copy stands for a new worktree. It gets no faster: most lookups miss, probably because paths are part of the key.
 The cache takes 6 GB. Mapping the paths wasn't tried.
 
-## One `swift build` for the embedded programs, December 30, 2026 (#1372)
+## Two attempts that weren't merged, December 31, 2026 (#1378, #1380)
 
-| Case | Before | After |
-|---|---:|---:|
-| App, nothing changed | 23 s | 12 s |
+- **Status views in modules of their own (#1378, branch `issue/1378`).** An edit inside a function there builds the app in 14.7 s instead of 23.4 s, but a new function takes 34.4 s instead of 28.4 s, and one in `AppStateStore` 33.6 s instead of 31.4 s.
+- **Faster type checking of the slowest functions (#1380, branch `issue/1380`).** Explicit types take `rebased` and `filter` from over 3 s to under 0.1 s each. Nobody waits less for it: after an edit in `BattyKit`, the compiler writes the interface of the module (`SwiftEmitModule`, 9 to 10 s) at the same time, and the build waits for that.
 
-Three runs each. The four Embed phases started `swift build` eight times; now one start builds all four programs.
-
-**Compilation cache** (`COMPILATION_CACHE_ENABLE_CACHING=YES`), app and tests from nothing, one run each while other work ran:
-
-| Case | Without | Empty cache | Filled cache |
-|---|---:|---:|---:|
-| Same folder | 253 s | 277 s | 190 s |
-| Fresh copy of the project | 232 s | not timed | 258 s |
-
-It doesn't help a new worktree and takes 6 GB, so it stays off.
+So after an edit, the next thing to look at is `SwiftEmitModule` of `BattyKit`, not single functions.
