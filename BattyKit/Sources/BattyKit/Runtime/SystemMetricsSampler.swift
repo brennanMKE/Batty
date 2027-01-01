@@ -85,16 +85,7 @@ public actor SystemMetricsSampler: SystemMetricsSampling {
 
         let coreTicks = SystemCPUReader.currentTicks(failureGate: &cpuFailureGate)
         let corePercentages = coreCPUTracker.percentages(for: coreTicks)
-        // Review round 1 (#0314): `nil` (no baseline yet — the first tick
-        // after creation or after every hide->show) must stay `nil` here,
-        // not collapse into a fabricated `0.0` that reads as "measured
-        // idle" on a busy machine. `coreCount` comes from the raw tick
-        // read, not from `corePercentages?.count`, so the pane's "N cores"
-        // sub-label is correct even on that same no-baseline tick.
-        let aggregate = corePercentages.map { percentages in
-            percentages.isEmpty ? 0 : percentages.reduce(0, +) / Double(percentages.count)
-        }
-        let cpu = CPUReading(aggregatePercent: aggregate, perCorePercent: corePercentages, coreCount: coreTicks.count)
+        let cpu = Self.cpuReading(ticks: coreTicks, percentages: corePercentages)
 
         let memory = SystemMemoryReader.current(failureGate: &memoryFailureGate) ?? .unavailable
         let loadAverage = SystemLoadReader.current(failureGate: &loadFailureGate)
@@ -125,5 +116,20 @@ public actor SystemMetricsSampler: SystemMetricsSampling {
             swap: swap,
             uptimeSeconds: uptimeSeconds
         )
+    }
+
+    /// Review round 1 (#0314): `nil` percentages (no baseline yet — the first
+    /// tick after creation or after every hide->show) must stay `nil` here,
+    /// not collapse into a fabricated `0.0` that reads as "measured idle" on a
+    /// busy machine. `coreCount` comes from the raw tick read, not from
+    /// `percentages?.count`, so the pane's "N cores" sub-label is correct even
+    /// on that same no-baseline tick. When the tick read failed, it is this
+    /// Mac's processor count, so the short process list keeps its length.
+    static func cpuReading(
+        ticks: [CoreTicks], percentages: [Double]?, processorCount: Int = ProcessInfo.processInfo.processorCount
+    ) -> CPUReading {
+        let aggregate = percentages.map { $0.isEmpty ? 0 : $0.reduce(0, +) / Double($0.count) }
+        return CPUReading(aggregatePercent: aggregate, perCorePercent: percentages,
+                          coreCount: ticks.isEmpty ? processorCount : ticks.count)
     }
 }

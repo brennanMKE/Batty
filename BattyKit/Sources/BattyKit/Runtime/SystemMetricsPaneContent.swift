@@ -111,14 +111,14 @@ public final class SystemMetricsPaneContent: PaneContentLifecycle, RemoteViewSta
     public func setProcessSort(_ sort: ProcessRowSort) {
         guard sort != processSort else { return }
         processSort = sort
-        sortedProcesses = sort.shown(snapshot.processes, all: showsAllProcesses)
+        sortedProcesses = shownProcesses(of: snapshot)
     }
 
-    /// Called from the process list's Show All / Show Top 10 button.
+    /// Called from the process list's Show All / Show Top button.
     public func setShowsAllProcesses(_ showsAll: Bool) {
         guard showsAll != showsAllProcesses else { return }
         showsAllProcesses = showsAll
-        sortedProcesses = processSort.shown(snapshot.processes, all: showsAll)
+        sortedProcesses = shownProcesses(of: snapshot)
     }
 
     /// One delivery from the source now. Guarded on `.active` so a stray
@@ -134,7 +134,13 @@ public final class SystemMetricsPaneContent: PaneContentLifecycle, RemoteViewSta
     private func receive(_ result: SystemMetricsSnapshot) {
         guard controller.phase == .active else { return }
         snapshot = result
-        sortedProcesses = processSort.shown(result.processes, all: showsAllProcesses)
+        sortedProcesses = shownProcesses(of: result)
+    }
+
+    /// The core count comes with the rows, in the same snapshot, so a server's
+    /// list never gets its length from this Mac's cores.
+    private func shownProcesses(of snapshot: SystemMetricsSnapshot) -> [ProcessRow] {
+        processSort.shown(snapshot.processes, count: snapshot.cpu.topProcessCount, all: showsAllProcesses)
     }
 
     private func receive(status: RemoteViewStatus) {

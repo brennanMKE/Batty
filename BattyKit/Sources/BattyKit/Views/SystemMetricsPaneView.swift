@@ -465,8 +465,9 @@ public struct SystemMetricsPaneView: View {
 
     private func processesTitleRow(server: String?) -> some View {
         SystemMetricsProcessesTitleRow(
-            listed: content.snapshot.processes.count, total: content.snapshot.processCount, server: server,
-            ranking: content.processSort.ranking, showsAll: content.showsAllProcesses, setShowsAll: content.setShowsAllProcesses)
+            listed: content.snapshot.processes.count, total: content.snapshot.processCount,
+            top: content.snapshot.cpu.topProcessCount, server: server, ranking: content.processSort.ranking,
+            showsAll: content.showsAllProcesses, setShowsAll: content.setShowsAllProcesses)
     }
 
     private func processNote(_ text: String, identifier: String) -> some View {

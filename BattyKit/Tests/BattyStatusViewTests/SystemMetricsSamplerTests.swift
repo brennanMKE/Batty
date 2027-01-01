@@ -32,6 +32,15 @@ struct SystemMetricsSamplerCPUAvailabilityTests {
         #expect(second.cpu.perCorePercent?.count == second.cpu.coreCount)
     }
 
+    @Test func aFailedTickReadKeepsThisMacsCoreCount() {
+        let failed = SystemMetricsSampler.cpuReading(ticks: [], percentages: nil, processorCount: 12)
+        #expect(failed == CPUReading(aggregatePercent: nil, perCorePercent: nil, coreCount: 12))
+        #expect(failed.topProcessCount == 18)
+
+        let ticks = [CoreTicks](repeating: CoreTicks(user: 1, system: 1, idle: 1, nice: 0), count: 8)
+        #expect(SystemMetricsSampler.cpuReading(ticks: ticks, percentages: nil, processorCount: 12).coreCount == 8)
+    }
+
     @Test func everySampleReportsANonNilSampledAt() async {
         let sampler = SystemMetricsSampler()
         let snapshot = await sampler.sampleOnce()

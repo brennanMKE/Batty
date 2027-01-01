@@ -9,13 +9,15 @@ struct SystemMetricsProcessesTitleRow: View {
     /// How many processes the source sent, and how many it counted.
     let listed: Int
     let total: Int
+    /// How many of them the short list shows.
+    let top: Int
     /// The server the list comes from; nil for this Mac.
     let server: String?
     let ranking: ProcessRowSort.Ranking
     let showsAll: Bool
     let setShowsAll: (Bool) -> Void
 
-    private var hasMoreThanTop: Bool { listed > ProcessRowSort.topCount }
+    private var hasMoreThanTop: Bool { listed > top }
 
     var body: some View {
         ViewThatFits(in: .horizontal) {
@@ -44,10 +46,10 @@ struct SystemMetricsProcessesTitleRow: View {
     }
 
     private var count: some View {
-        Text(SystemMetricsFormatting.processCount(listed: listed, total: total, showsAll: showsAll, server: server))
+        Text(SystemMetricsFormatting.processCount(listed: listed, total: total, top: top, showsAll: showsAll, server: server))
             .font(.system(size: 9.5))
             .foregroundStyle(.tertiary)
-            .help(hasMoreThanTop && !showsAll ? SystemMetricsFormatting.processRanking(ranking) : "")
+            .help(hasMoreThanTop && !showsAll ? SystemMetricsFormatting.processRanking(ranking, top: top) : "")
             .accessibilityIdentifier(server == nil ? "system-metrics-process-count" : "system-metrics-remote-process-count")
     }
 
@@ -57,7 +59,7 @@ struct SystemMetricsProcessesTitleRow: View {
             Button {
                 setShowsAll(!showsAll)
             } label: {
-                Text(SystemMetricsFormatting.processScopeButton(showsAll: showsAll))
+                Text(SystemMetricsFormatting.processScopeButton(showsAll: showsAll, top: top))
                     .font(.system(size: 9.5, weight: .semibold))
                     .foregroundStyle(.secondary)
                     .lineLimit(1)

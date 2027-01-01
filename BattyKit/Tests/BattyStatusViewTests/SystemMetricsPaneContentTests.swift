@@ -31,9 +31,12 @@ private final class FakeSystemMetricsSampler: SystemMetricsSampling {
     let ledger: SamplerLedger
     /// Given the 1-based sample number; `nil` returns `.empty`.
     let processes: ((Int) -> [ProcessRow])?
+    /// The core count of a sample with processes, by the same number.
+    let cores: (Int) -> Int
 
-    init(ledger: SamplerLedger, processes: ((Int) -> [ProcessRow])? = nil) {
+    init(ledger: SamplerLedger, processes: ((Int) -> [ProcessRow])? = nil, cores: @escaping (Int) -> Int = { _ in 0 }) {
         self.ledger = ledger
+        self.cores = cores
         self.processes = processes
         ledger.recordCreate()
     }
@@ -44,7 +47,7 @@ private final class FakeSystemMetricsSampler: SystemMetricsSampling {
         return SystemMetricsSnapshot(
             thermalState: .nominal,
             smc: .unavailable,
-            cpu: .unavailable,
+            cpu: CPUReading(aggregatePercent: nil, perCorePercent: nil, coreCount: cores(ledger.sampleCallCount)),
             memory: .unavailable,
             loadAverage: .zero,
             processes: processes(ledger.sampleCallCount),
@@ -197,11 +200,12 @@ struct SystemMetricsPaneContentTests {
     private func makeContent(
         ledger: SamplerLedger,
         processes: ((Int) -> [ProcessRow])? = nil,
+        cores: @escaping (Int) -> Int = { _ in 0 },
         clock: SchedulingClock = TestClock()
     ) -> SystemMetricsPaneContent {
         SystemMetricsPaneContent(source: LocalSystemMetricsSource(
             clock: clock,
-            samplerFactory: { FakeSystemMetricsSampler(ledger: ledger, processes: processes) }
+            samplerFactory: { FakeSystemMetricsSampler(ledger: ledger, processes: processes, cores: cores) }
         ))
     }
 
@@ -1001,9 +1005,10 @@ struct SystemMetricsPaneContentTests {
     private typealias Busy = BusyProcessesFixture
 
     /// A visible Pane that has the fixture's processes from its first sample.
-    private func busyContent(ledger: SamplerLedger, processes: @escaping (Int) -> [ProcessRow] = { _ in BusyProcessesFixture.rows }) async -> SystemMetricsPaneContent {
+    private func busyContent(ledger: SamplerLedger, processes: @escaping (Int) -> [ProcessRow] = { _ in BusyProcessesFixture.rows },
+                             cores: @escaping (Int) -> Int = { _ in 0 }) async -> SystemMetricsPaneContent {
         let clock = TestClock()
-        let content = makeContent(ledger: ledger, processes: processes, clock: clock)
+        let content = makeContent(ledger: ledger, processes: processes, cores: cores, clock: clock)
         content.setUp(visible: true)
         #expect(await clock.waitForSleepers(1))
         return content
@@ -1079,13 +1084,80 @@ struct SystemMetricsPaneContentTests {
         #expect(changed.fired)
     }
 
+    private static func hostSnapshot(cores: Int) -> HostSnapshot {
+        var snapshot = RemoteDataFixtures.macSnapshot
+        snapshot.cpu = .init(coreCount: cores, aggregatePercent: 25, perCorePercent: nil)
+        return snapshot
+    }
+
+    /// 40 processes; the lower the pid, the more memory.
+    private static let manyRows = (1...40).map { Busy.row(pid_t($0), "process", Double($0), UInt64(1_000 - $0)) }
+
+    @Test(arguments: [(12, 18), (11, 17), (4, 10), (0, 10)])
+    func theShortListFollowsTheCoresOfTheReading(cores: Int, shown: Int) async {
+        let ledger = SamplerLedger()
+        let content = await busyContent(ledger: ledger, processes: { _ in Self.manyRows }, cores: { _ in cores })
+        defer { content.tearDown() }
+        let samples = ledger.sampleCallCount
+        #expect(content.sortedProcesses.map(\.pid) == Array(1...pid_t(shown)))
+
+        content.setProcessSort(ProcessRowSort(field: .cpu, ascending: false))
+        #expect(content.sortedProcesses.count == shown)
+        content.setShowsAllProcesses(true)
+        #expect(content.sortedProcesses.count == 40)
+        content.setShowsAllProcesses(false)
+        #expect(content.sortedProcesses.count == shown)
+        #expect(ledger.sampleCallCount == samples)
+    }
+
+    @Test func anUnknownCoreCountShortensTheListForThatTickOnly() async {
+        let content = await busyContent(ledger: SamplerLedger(), processes: { _ in Self.manyRows }, cores: { $0 == 2 ? 0 : 12 })
+        defer { content.tearDown() }
+        #expect(content.sortedProcesses.count == 18)
+        await content.refreshNow()
+        #expect(content.sortedProcesses.count == 10)
+        await content.refreshNow()
+        #expect(content.sortedProcesses.count == 18)
+    }
+
+    @Test func aServersListFollowsTheServersCores() throws {
+        let thisMac = ProcessInfo.processInfo.processorCount
+        for cores in [thisMac + 8, thisMac + 21] {
+            let rows = (1...(3 * cores)).map { Busy.row(pid_t($0), "process", 1, UInt64(100_000 - $0)) }
+            let data = FakeRemoteData()
+            let content = try serverContent(data, Busy.serverList(rows), cores: cores)
+            defer { content.tearDown() }
+            #expect(content.sortedProcesses.count == Int((Double(cores) * 1.5).rounded(.up)))
+            #expect(data.subscribes(service: "processes").count == 1)
+        }
+    }
+
+    @Test func readFromTakesTheCoresOfTheMachineItSwitchesTo() async throws {
+        let local = await busyContent(ledger: SamplerLedger(), processes: { _ in Self.manyRows }, cores: { _ in 12 })
+        let pane = PaneRuntime(kind: .systemMetrics, contentFactory: { _ in local })
+        defer { pane.content?.tearDown() }
+        func shown() -> (rows: Int?, top: Int?) {
+            let content = pane.content as? SystemMetricsPaneContent
+            return (content?.sortedProcesses.count, content?.snapshot.cpu.topProcessCount)
+        }
+        #expect(shown() == (18, 18))
+
+        let remote = try serverContent(FakeRemoteData(), Busy.serverList(Self.manyRows), cores: 20)
+        #expect(pane.readFrom(.server(RemoteDataFixtures.server)) { _, _ in remote })
+        #expect(shown() == (30, 30))
+
+        let back = await busyContent(ledger: SamplerLedger(), processes: { _ in Self.manyRows }, cores: { _ in 12 })
+        #expect(pane.readFrom(.thisMac) { _, _ in back })
+        #expect(shown() == (18, 18))
+    }
+
     /// A Pane on a server that sent `list`.
-    private func serverContent(_ data: FakeRemoteData, _ list: ProcessListSnapshot) throws -> SystemMetricsPaneContent {
+    private func serverContent(_ data: FakeRemoteData, _ list: ProcessListSnapshot, cores: Int = 4) throws -> SystemMetricsPaneContent {
         let content = SystemMetricsPaneContent(server: RemoteDataFixtures.server, data: data)
         content.setUp(visible: true)
         let host = try #require(data.subscription(service: "host"))
         host.send(.opened(DataOpened(service: "host", version: 1)))
-        host.send(.snapshot(seq: 1, json: try RemoteDataFixtures.json(RemoteDataFixtures.macSnapshot)))
+        host.send(.snapshot(seq: 1, json: try RemoteDataFixtures.json(Self.hostSnapshot(cores: cores))))
         let processes = try #require(data.subscription(service: "processes"))
         processes.send(.opened(DataOpened(service: "processes", version: 1)))
         processes.send(.snapshot(seq: 1, json: try RemoteDataFixtures.json(list)))

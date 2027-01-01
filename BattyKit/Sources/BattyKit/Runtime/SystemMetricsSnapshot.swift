@@ -23,10 +23,24 @@ public nonisolated struct CPUReading: Equatable, Sendable {
     public init(aggregatePercent: Double?, perCorePercent: [Double]?, coreCount: Int) {
         self.aggregatePercent = aggregatePercent
         self.perCorePercent = perCorePercent
-        self.coreCount = coreCount
+        self.coreCount = min(max(coreCount, 0), Self.maximumCoreCount)
     }
 
+    /// A server's count comes from outside, and the view draws a bar for each
+    /// core, so a negative or absurd one is limited here, for every use.
+    static let maximumCoreCount = 1_024
+
     public static let unavailable = CPUReading(aggregatePercent: nil, perCorePercent: nil, coreCount: 0)
+
+    public static let minimumTopProcessCount = 10
+
+    /// How many processes the short list shows: 1.5 for each core of the
+    /// machine that was read, rounded up, so that processes below those that
+    /// fill the cores are seen too. At least `minimumTopProcessCount`, also
+    /// when the core count is unknown (0).
+    public var topProcessCount: Int {
+        max(Self.minimumTopProcessCount, coreCount + (coreCount + 1) / 2)
+    }
 }
 
 /// One process-list row, already resolved to view-ready values —
@@ -70,8 +84,6 @@ public nonisolated struct ProcessRowSort: Equatable, Sendable {
         case memory = "Memory"
     }
 
-    public static let topCount = 10
-
     public let field: Field
     public let ascending: Bool
     /// Always the sorted column's figure for CPU and Memory. While Name or PID
@@ -101,23 +113,23 @@ public nonisolated struct ProcessRowSort: Equatable, Sendable {
         }
     }
 
-    /// The `topCount` rows with the highest ranking figure, whatever the
+    /// The `count` rows with the highest ranking figure, whatever the
     /// column and direction. Equal figures go to the other figure, so that a
     /// tick without CPU figures still ranks by memory, then to the lower pid.
-    public func top(_ rows: [ProcessRow]) -> [ProcessRow] {
-        guard rows.count > Self.topCount else { return rows }
+    public func top(_ rows: [ProcessRow], count: Int) -> [ProcessRow] {
+        guard rows.count > count else { return rows }
         let ranked = rows.sorted { lhs, rhs in
             let (left, right) = (figures(lhs), figures(rhs))
             if left.first != right.first { return left.first > right.first }
             if left.second != right.second { return left.second > right.second }
             return lhs.pid < rhs.pid
         }
-        return Array(ranked.prefix(Self.topCount))
+        return Array(ranked.prefix(count))
     }
 
-    /// The rows the list shows, in this sort's order.
-    public func shown(_ rows: [ProcessRow], all: Bool) -> [ProcessRow] {
-        sorted(all ? rows : top(rows))
+    /// The rows the list shows, in this sort's order: the `count` top ones, or all.
+    public func shown(_ rows: [ProcessRow], count: Int, all: Bool) -> [ProcessRow] {
+        sorted(all ? rows : top(rows, count: count))
     }
 
     /// The header button's behaviour: the same column flips direction, a

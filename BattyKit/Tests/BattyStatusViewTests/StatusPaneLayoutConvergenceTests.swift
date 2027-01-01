@@ -58,10 +58,12 @@ private nonisolated final class InertGitWatcher: GitStatusWatching, @unchecked S
 @MainActor
 private final class TickingMetricsSampler: SystemMetricsSampling {
     private let processCount: Int
+    private let coreCount: Int
     private var tick = 0
 
-    init(processCount: Int = 40) {
+    init(processCount: Int = 40, coreCount: Int = 0) {
         self.processCount = processCount
+        self.coreCount = coreCount
     }
 
     func sampleOnce() async -> SystemMetricsSnapshot {
@@ -70,7 +72,7 @@ private final class TickingMetricsSampler: SystemMetricsSampling {
         return SystemMetricsSnapshot(
             thermalState: .nominal,
             smc: .unavailable,
-            cpu: .unavailable,
+            cpu: CPUReading(aggregatePercent: nil, perCorePercent: nil, coreCount: coreCount),
             memory: .unavailable,
             loadAverage: .zero,
             processes: (1...processCount).map {
@@ -107,10 +109,10 @@ struct StatusPaneLayoutConvergenceTests {
         }
     }
 
-    private static func makeTickingMetricsContent(processCount: Int = 40) -> SystemMetricsPaneContent {
+    private static func makeTickingMetricsContent(processCount: Int = 40, coreCount: Int = 0) -> SystemMetricsPaneContent {
         SystemMetricsPaneContent(source: LocalSystemMetricsSource(
             clock: TestClock(),
-            samplerFactory: { TickingMetricsSampler(processCount: processCount) }
+            samplerFactory: { TickingMetricsSampler(processCount: processCount, coreCount: coreCount) }
         ))
     }
 
@@ -336,10 +338,10 @@ struct StatusPaneLayoutConvergenceTests {
     /// (`LayoutConvergenceProbe.mostlyWithin`), like every probe ceiling.
     private static let systemMetricsTickRequestCeiling = 24
 
-    @Test(arguments: [(470, true), (1100, true), (1100, false)])
-    func systemMetricsTickStaysUnderRequestCeiling(processCount: Int, showsAll: Bool) async {
-        let content = Self.makeTickingMetricsContent(processCount: processCount)
-        content.setShowsAllProcesses(showsAll)
+    @Test(arguments: [(470, 0, nil), (1100, 0, nil), (1100, 0, 10), (1100, 12, 18), (1100, 32, 48)] as [(Int, Int, Int?)])
+    func systemMetricsTickStaysUnderRequestCeiling(processCount: Int, coreCount: Int, top: Int?) async {
+        let content = Self.makeTickingMetricsContent(processCount: processCount, coreCount: coreCount)
+        content.setShowsAllProcesses(top == nil)
         let fixture = systemMetricsFixture(content: content)
         let probe = LayoutConvergenceProbe(fixture.view, size: CGSize(width: 480, height: 600))
         defer {
@@ -347,7 +349,7 @@ struct StatusPaneLayoutConvergenceTests {
             probe.tearDown()
         }
         await probe.pump(until: fixture.ready)
-        #expect(content.sortedProcesses.count == (showsAll ? processCount : ProcessRowSort.topCount))
+        #expect(content.sortedProcesses.count == (top ?? processCount))
         var ticks: [(label: String, requests: Int)] = []
         for size in [CGSize(width: 480, height: 600), CGSize(width: 720, height: 900)] {
             for style in [NSScroller.Style.legacy, .overlay] {

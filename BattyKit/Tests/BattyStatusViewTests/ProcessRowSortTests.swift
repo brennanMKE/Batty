@@ -86,13 +86,13 @@ struct ProcessRowSortTests {
     private typealias Busy = BusyProcessesFixture
 
     private func shownPids(_ sort: ProcessRowSort, _ rows: [ProcessRow] = Busy.rows) -> [pid_t] {
-        sort.shown(rows, all: false).map(\.pid)
+        sort.shown(rows, count: 10, all: false).map(\.pid)
     }
 
     @Test func topTenByMemoryAndByCPUAreDifferentProcesses() {
         #expect(shownPids(ProcessRowSort(field: .memory, ascending: false)) == Busy.topByMemory)
         #expect(shownPids(ProcessRowSort(field: .cpu, ascending: false)) == Busy.topByCPU)
-        #expect(ProcessRowSort.default.shown(Busy.rows, all: true) == ProcessRowSort.default.sorted(Busy.rows))
+        #expect(ProcessRowSort.default.shown(Busy.rows, count: 10, all: true) == ProcessRowSort.default.sorted(Busy.rows))
     }
 
     @Test func nameAndPIDOrderTheSameTopTen() {
@@ -123,22 +123,22 @@ struct ProcessRowSortTests {
         let idle = (201...212).map { Busy.row($0, "idle", 0, 0) }
         for field in [ProcessRowSort.Field.cpu, .memory] {
             let sort = ProcessRowSort(field: field, ascending: false)
-            #expect(Set(sort.top(denied + idle).map(\.pid)) == Set(201...210), "\(field)")
+            #expect(Set(sort.top(denied + idle, count: 10).map(\.pid)) == Set(201...210), "\(field)")
         }
         // One more than ten, so that the trim runs with only eight measured.
         let rows = denied + [Busy.row(3, "root", nil, nil)] + measured.prefix(8)
-        #expect(Set(ProcessRowSort.default.top(rows).map(\.pid)) == Set(measured.prefix(8).map(\.pid) + [1, 2]))
+        #expect(Set(ProcessRowSort.default.top(rows, count: 10).map(\.pid)) == Set(measured.prefix(8).map(\.pid) + [1, 2]))
     }
 
     @Test func withoutCPUFiguresTheTopTenByCPUFallsBackToMemory() {
         let rows = Busy.rows.map { ProcessRow(pid: $0.pid, name: $0.name, path: nil, cpuPercent: nil, physFootprintBytes: $0.physFootprintBytes) }
-        #expect(ProcessRowSort(field: .cpu, ascending: false).top(rows).map(\.pid) == Busy.topByMemory)
+        #expect(ProcessRowSort(field: .cpu, ascending: false).top(rows, count: 10).map(\.pid) == Busy.topByMemory)
     }
 
     @Test func equalFiguresGoToTheLowerPID() {
         let rows = (1...14).reversed().map { row($0, cpu: 5, memory: 500) }
         for field in ProcessRowSort.Field.allCases {
-            #expect(ProcessRowSort(field: field, ascending: false).top(rows).map(\.pid).sorted() == Array(1...10), "\(field)")
+            #expect(ProcessRowSort(field: field, ascending: false).top(rows, count: 10).map(\.pid).sorted() == Array(1...10), "\(field)")
         }
     }
 

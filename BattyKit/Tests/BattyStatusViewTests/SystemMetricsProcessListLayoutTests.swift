@@ -121,8 +121,8 @@ struct SystemMetricsProcessListLayoutTests {
         #expect(name.characters == 8 && !name.isTruncated, "\(name)")
     }
 
-    private static func titleRow(listed: Int, total: Int? = nil, showsAll: Bool = false, server: String? = nil) -> SystemMetricsProcessesTitleRow {
-        SystemMetricsProcessesTitleRow(listed: listed, total: total ?? listed, server: server, ranking: .memory, showsAll: showsAll) { _ in }
+    private static func titleRow(listed: Int, total: Int? = nil, top: Int = 10, showsAll: Bool = false, server: String? = nil) -> SystemMetricsProcessesTitleRow {
+        SystemMetricsProcessesTitleRow(listed: listed, total: total ?? listed, top: top, server: server, ranking: .memory, showsAll: showsAll) { _ in }
     }
 
     private func titleTexts(_ row: SystemMetricsProcessesTitleRow, width: CGFloat) async -> [HeaderSnapshot.TextItem] {
@@ -137,13 +137,15 @@ struct SystemMetricsProcessListLayoutTests {
     func theProcessesTitleRowFitsNarrowPanes(width: CGFloat) async throws {
         var rows = [Self.titleRow(listed: 4_000, total: 5_210, showsAll: true, server: "cameron")]
         for count in [1_093, 12_345] {
-            rows += [Self.titleRow(listed: count), Self.titleRow(listed: count, showsAll: true)]
+            for top in [10, 18, 192] {
+                rows += [Self.titleRow(listed: count, top: top), Self.titleRow(listed: count, top: top, showsAll: true)]
+            }
         }
         for row in rows {
             let texts = await titleTexts(row, width: width)
             try #require(texts.count == 3, "\(texts)")
             #expect(texts.allSatisfy { $0.frame.minX >= -0.5 && $0.frame.maxX <= width + 0.5 && !$0.isTruncated }, "\(texts)")
-            let label = SystemMetricsFormatting.processScopeButton(showsAll: row.showsAll)
+            let label = SystemMetricsFormatting.processScopeButton(showsAll: row.showsAll, top: row.top)
             let button = try #require(texts.max { $0.frame.maxX < $1.frame.maxX })
             #expect(button.characters == label.count && button.lines == 1, "\(texts)")
             #expect(abs(button.frame.maxX - width) <= 1, "\(texts)")
@@ -155,8 +157,8 @@ struct SystemMetricsProcessListLayoutTests {
     }
 
     @Test func aShortListHasNoButton() async {
-        for (count, texts) in [(9, 2), (10, 2), (11, 3)] {
-            #expect(await titleTexts(Self.titleRow(listed: count), width: 400).count == texts, "\(count) processes")
+        for (count, top, texts) in [(9, 10, 2), (10, 10, 2), (11, 10, 3), (11, 18, 2), (18, 18, 2), (19, 18, 3)] {
+            #expect(await titleTexts(Self.titleRow(listed: count, top: top), width: 400).count == texts, "\(count) processes, top \(top)")
         }
     }
 
@@ -189,19 +191,46 @@ struct SystemMetricsProcessListLayoutTests {
             #expect(lines == Array(repeating: perLine, count: rows.count + 1), "at \(width): \(texts)")
         }
     }
+
+    /// The Pane with 1.5 rows for each core, and a title that says the same number.
+    @Test(arguments: [(12, 18, "Top 18 of 160"), (100, 150, "Top 150 of 160")])
+    func thePaneShowsARowAndAHalfPerCore(cores: Int, top: Int, count: String) async throws {
+        let rows = (1...160).map { ProcessRow(pid: $0, name: "process", path: nil, cpuPercent: 1, physFootprintBytes: 1_048_576) }
+        let content = SystemMetricsPaneContent(source: LocalSystemMetricsSource(
+            clock: TestClock(), samplerFactory: { FixedProcessesSampler(processes: rows, cores: cores) }))
+        content.setUp(visible: true)
+        await content.refreshNow()
+        let width: CGFloat = 480
+        let snapshot = HeaderSnapshot(SystemMetricsPaneView(content: content), size: CGSize(width: width, height: 6_000))
+        defer {
+            snapshot.probe.tearDown()
+            content.tearDown()
+        }
+        await snapshot.probe.settleConverged()
+        snapshot.probe.forceScrollerStyle(.overlay)
+        await snapshot.probe.settleConverged()
+        let texts = snapshot.texts
+        // The rows only: the sorted column's title ends before its arrow.
+        #expect(texts.count { abs($0.frame.maxX - (width - 20)) <= 1 } == top, "\(texts.count) texts")
+        let button = try #require(texts.first { $0.characters == "Show All".count && abs($0.frame.maxX - (width - 14)) <= 1 })
+        let title = texts.filter { abs($0.frame.midY - button.frame.midY) < 5 }.map(\.characters).sorted()
+        #expect(title == ["Show All".count, "PROCESSES".count, count.count])
+    }
 }
 
 @MainActor
 private final class FixedProcessesSampler: SystemMetricsSampling {
     private let processes: [ProcessRow]
+    private let cores: Int
 
-    init(processes: [ProcessRow]) {
+    init(processes: [ProcessRow], cores: Int = 0) {
         self.processes = processes
+        self.cores = cores
     }
 
     func sampleOnce() async -> SystemMetricsSnapshot {
         SystemMetricsSnapshot(
-            thermalState: .nominal, smc: .unavailable, cpu: .unavailable, memory: .unavailable, loadAverage: .zero,
+            thermalState: .nominal, smc: .unavailable, cpu: CPUReading(aggregatePercent: nil, perCorePercent: nil, coreCount: cores), memory: .unavailable, loadAverage: .zero,
             processes: processes, sampledAt: Date())
     }
 }

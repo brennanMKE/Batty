@@ -115,10 +115,13 @@ struct SystemMetricsFormattingTests {
     }
 
     @Test func processCountTexts() {
-        func text(_ listed: Int, _ total: Int, all: Bool, server: String? = nil) -> String {
-            SystemMetricsFormatting.processCount(listed: listed, total: total, showsAll: all, server: server, locale: Locale(identifier: "en_US"))
+        func text(_ listed: Int, _ total: Int, top: Int = 10, all: Bool, server: String? = nil) -> String {
+            SystemMetricsFormatting.processCount(listed: listed, total: total, top: top, showsAll: all, server: server, locale: Locale(identifier: "en_US"))
         }
         #expect(text(1_093, 1_093, all: false) == "Top 10 of 1,093")
+        #expect(text(1_093, 1_093, top: 18, all: false) == "Top 18 of 1,093")
+        #expect(text(18, 18, top: 18, all: false) == "18 total")
+        #expect(text(19, 19, top: 18, all: false) == "Top 18 of 19")
         #expect(text(1_093, 1_093, all: true) == "1,093 total")
         #expect(text(10, 10, all: false) == "10 total")
         #expect(text(11, 11, all: false) == "Top 10 of 11")
@@ -129,9 +132,23 @@ struct SystemMetricsFormattingTests {
     }
 
     @Test func theCountNamesTheRanking() {
-        #expect(SystemMetricsFormatting.processRanking(.memory) == "The 10 processes that use the most memory")
-        #expect(SystemMetricsFormatting.processRanking(.cpu) == "The 10 processes that use the most CPU")
-        #expect(SystemMetricsFormatting.processScopeButton(showsAll: false) == "Show All")
-        #expect(SystemMetricsFormatting.processScopeButton(showsAll: true) == "Show Top 10")
+        #expect(SystemMetricsFormatting.processRanking(.memory, top: 18) == "The 18 processes that use the most memory")
+        #expect(SystemMetricsFormatting.processRanking(.cpu, top: 18) == "The 18 processes that use the most CPU")
+        #expect(SystemMetricsFormatting.processScopeButton(showsAll: false, top: 18) == "Show All")
+        #expect(SystemMetricsFormatting.processScopeButton(showsAll: true, top: 18) == "Show Top 18")
+    }
+
+    /// The short list's length for a number of cores; 0 is an unknown one.
+    @Test(arguments: [(12, 18), (11, 17), (7, 11), (6, 10), (4, 10), (1, 10), (0, 10), (128, 192), (-1, 10)])
+    func theShortListHasOneAndAHalfProcessesPerCore(cores: Int, processes: Int) {
+        #expect(CPUReading(aggregatePercent: nil, perCorePercent: nil, coreCount: cores).topProcessCount == processes)
+    }
+
+    /// The view draws a bar for each core, so the count itself is limited.
+    @Test(arguments: [(Int.max, 1_024, 1_536), (Int.min, 0, 10)])
+    func anAbsurdCoreCountIsLimited(reported: Int, cores: Int, processes: Int) {
+        let reading = CPUReading(aggregatePercent: nil, perCorePercent: nil, coreCount: reported)
+        #expect(reading.coreCount == cores)
+        #expect(reading.topProcessCount == processes)
     }
 }
