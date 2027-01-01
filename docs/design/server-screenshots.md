@@ -131,7 +131,8 @@ VM test bench with PromptLab for the experiments.
   although capture works, right after a grant or an update, and a grant may count only for a new
   launch (Belfry `docs/design/privacy-prompts.md`, points 2 and 7). So `noPermission` must not rest
   on it alone: a picture that was taken proves the permission, and after a "no" the helper starts
-  anew and checks again. Whether it may also just try to capture, without a dialog, is part of E1.
+  anew and checks again. **It never just tries to capture after a "no":** in the VM such a try raised
+  macOS's dialog ("Results", E1).
 - **It never** wakes the display, moves the pointer, lists window titles, writes a picture to
   disk or logs anything but sizes, times and results.
 
@@ -577,4 +578,14 @@ grayscale when not current, color with a new picture, a Refresh button with a sy
 
 ## Results
 
-*(empty until the experiments are done)*
+**First results, 2027-01-01,** from Windows 0039: macOS 26.6.2 in a VM, one run each, with a **stand-in tool**
+that uses ScreenCaptureKit, not with Belfry's helper. Not enough for the gate.
+
+| | Result |
+|---|---|
+| E1, one part | A capture without the permission raises macOS's dialog ("… would like to record this computer's screen and audio"). So the helper must not try |
+| E2 | A child and a grandchild of the program with the permission can record without a grant of their own. Started by an app without the grant, or by launchd, the same tool gets error -3801. So the helper is needed, and belfry-host must never get the permission |
+| E5, one part | Display off: ScreenCaptureKit lists no display, `CGGetOnlineDisplayList` still has it, marked asleep. `asleep` and `noDisplay` are told apart with that second list. Screen saver running and screen locked: a picture works and shows the screen saver |
+| E7 | 1600 × 1000: about 0.1 s, 0.04 s of processor time, 35 MB of memory. 3200 × 2000: about 0.18 s, 0.09 s, 55 MB. With the VM's virtual graphics, so to be measured once on real hardware |
+
+Still to come: E3, E4, E8 and the rest of E5 in the VM; what only a person can check (P1).
