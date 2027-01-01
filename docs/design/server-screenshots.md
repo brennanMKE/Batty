@@ -1,7 +1,9 @@
 # Server screenshots: a view of a Paired Server's screen
 
-Status: **plan for #1365, written 2026-12-29. Nothing here is approved for building.** Target 1.8.0,
-milestone "Server screenshots".
+Status: **plan for #1365, written 2026-12-29. Approved on 2027-01-01: the helper (Belfry 0282) and the
+experiments. Everything after them waits for the user's go at the gate.** Batty's parts may be prepared on
+a branch before it, but not merged. Target 1.8.0, together with permission prompts (#1354), milestone
+"Server screenshots".
 Read in the code, nothing was run: Batty `2166b3a6ef`, Belfry `336e1a7` (0.5.0), Windows `368b6a8`.
 A statement with `file:line` was read there. **(assumption)** marks what was not verified.
 
@@ -541,7 +543,9 @@ that window; Batty asks for it while locked.
 
 ## 7. Questions for the user
 
-This is the only list; #1365 and its children point here. None is answered yet.
+This is the only list; #1365 and its children point here. **On 2027-01-01** the user answered question 1:
+a helper inside Belfry. Work goes on with the recommended answers to 2 and 4 to 15, and the user can
+still change any of them. **Question 3, (a) or (b), is open**; nothing may assume an answer.
 
 Decided already (2026-12-29) and not asked again: a picture every 5 seconds, automatic stop,
 grayscale when not current, color with a new picture, a Refresh button with a symbol and a tooltip.
