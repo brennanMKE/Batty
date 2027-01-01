@@ -152,14 +152,17 @@ A data service on `/v1/connect`, like the others (Belfry `Sources/BelfryServer/D
 The subscription carries requests only, as `files/1` does (`DataSubscriptionPlan.requestsOnly`,
 `DataService.swift:110-115`): the server pushes nothing, the client asks for each picture.
 
-- **Open:** `{"service": "screen", "version": 1, "topic": "display"}`. Answer: the list of
-  displays (index, pixel size, which one is the main display) and the state (see below).
+- **Open:** `{"service": "screen", "version": 1, "topic": "display"}`. The answer is
+  `DataOpened` as for every service, with nothing about the screen.
+- **Request `status`** (agreed with Belfry, 2027-01-01): the list of displays (index, pixel size, which one
+  is the main display) and the state (see below). It never takes a picture and never makes macOS ask for a
+  permission. It needs the device permission `screen`, as `capture` does.
 - **Request `capture`:**
 
 | Param | Notes |
 |---|---|
 | `maxWidth`, `maxHeight` | The viewer's size in **pixels**, already multiplied by its scale. The server fits the display into this box, keeps its shape and never enlarges. Clamped to 256…4096 |
-| `display` | Optional index from the open; missing means the main display |
+| `display` | Optional index from `status`; missing means the main display |
 | `formats` | What the client can decode, best first. First version: `["jpeg"]` |
 | `ifNot` | Optional: the `hash` of the picture the client already shows |
 
@@ -167,12 +170,12 @@ The subscription carries requests only, as `files/1` does (`DataSubscriptionPlan
 
 | Field | Notes |
 |---|---|
-| `state` | Open enum: `ok`, `unchanged`, `locked`, `asleep`, `noDisplay`, `noPermission`, `helperMissing`, `off`, `busy`, `failed` |
+| `state` | In every answer, and this one counts, not the one from `status`: a screen can lock between the two. Open enum: `ok`, `unchanged`, `locked`, `asleep`, `noDisplay`, `noPermission`, `helperMissing`, `off`, `busy`, `failed` |
 | `image` | Base64, only with `ok` |
 | `format`, `width`, `height` | Of the picture sent |
 | `displayWidth`, `displayHeight` | The display's own pixels, so the viewer knows whether more would help |
 | `hash` | Of the reduced pixels before encoding. `unchanged` when it equals `ifNot`: about 100 bytes instead of a picture |
-| `capturedAt` | The server's clock |
+| `capturedAt` | When the picture was taken, by the server's clock. A shared picture can be slightly older than the request |
 | `locked` | Optional bool with `ok`, when a picture was taken although the screen is locked |
 
 All enums are open: a client reads a value it doesn't know as "no picture, reason unknown".
@@ -256,7 +259,11 @@ the local tier, nothing in MCP, nothing in the browser UI. `belfry screen` knows
   (`DataConnection.swift:41-42`). One live view uses 12. Belfry also allows 2 subscriptions to
   `screen/1` per device (`maxSubscriptionsPerDevice`; Batty's views of one server share
   one, `BattyKit/Sources/BattyKit/Runtime/Gateway/RemoteDataSubscriptions.swift:52-55`) and takes one picture at a time on the
-  server; a second request meanwhile waits its turn or gets `busy`.
+  server. **Two requests at once** (agreed with Belfry, 2027-01-01): the second waits and gets the same
+  picture if display, pixel size and every other picture option are equal; otherwise it waits its turn.
+  The permission and the switch are checked for each request before it joins, and `unchanged` is decided for each
+  against its own `ifNot`. `busy` is only a limit, when too many requests wait or one waits too long: Batty
+  then asks again after the next pause and shows no error.
 - **Why base64 in JSON and not a binary frame.** Frames carry JSON today
   (`DataConnection.swift:353-384`). A new binary frame type would save a quarter, but needs changes
   in Belfry's client and Batty's gateway. With base64, Batty's gateway passes the answer through
