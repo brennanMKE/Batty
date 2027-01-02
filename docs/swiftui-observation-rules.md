@@ -207,6 +207,10 @@ fails the run. A settle counts as converged when it ends with no dirty view
 and the controls' breaker did not trip, however many main-queue turns it
 took. Request-volume ceilings pass when a strict majority of samples is
 under the ceiling (`LayoutConvergenceProbe.mostlyWithin`).
+A change that the app animates (a split or anything else that moves the
+focus between Panes, 0.12 s) keeps the window dirty until the animation
+ends, and a fast Mac runs out of rounds before that. Make such a change with
+`Transaction.disablesAnimations` before a `settle()` that must converge (#1382).
 
 **Geometry has one home.** Geometry that only commands consume goes from
 `onGeometryChange` straight into unobserved storage (`PaneFrameTracker`,

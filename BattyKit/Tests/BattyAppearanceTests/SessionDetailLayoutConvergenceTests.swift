@@ -31,6 +31,18 @@ struct SessionDetailLayoutConvergenceTests {
         fixture.terminalViewCount()
     }
 
+    /// For a change that the app animates. SwiftUI asks for another layout
+    /// after each frame of an animation, so the window stays dirty for as long
+    /// as the animation lasts, and `settle()` counts rounds, not time: a fast
+    /// host ends its rounds first and reports a loop (#1382). A real
+    /// loop doesn't need the animation
+    /// (`probeDetectsALoopThatStartsInAChangeWithoutAnimation`).
+    private func withoutAnimation(_ change: () -> Void) {
+        var transaction = Transaction()
+        transaction.disablesAnimations = true
+        withTransaction(transaction, change)
+    }
+
     // MARK: - Controls
 
     @Test func probeDetectsAConstraintFeedbackLoop() async {
@@ -58,6 +70,18 @@ struct SessionDetailLayoutConvergenceTests {
         let result = await probe.settle()
         #expect(probe.allViews().count > 100)
         #expect(!result.converged, "control loop in the detail column reported as converged: \(result)")
+    }
+
+    @Test func probeDetectsALoopThatStartsInAChangeWithoutAnimation() async {
+        let trigger = LoopTrigger()
+        let probe = LayoutConvergenceProbe(LoopAfterAnAnimatedChange(trigger: trigger), size: CGSize(width: 500, height: 300))
+        defer { probe.tearDown() }
+        let before = await probe.settle()
+        #expect(before.converged, "before the change: \(before)")
+        probe.window.postBreakerLimit = 50
+        withoutAnimation { trigger.isOn = true }
+        let result = await probe.settle()
+        #expect(!result.converged, "the loop reported as converged: \(result)")
     }
 
     @Test func probeSeesABoundedLoopEndAndSettle() async {
@@ -303,7 +327,9 @@ struct SessionDetailLayoutConvergenceTests {
         let selected = try #require(windowRuntime.selectedSession)
         let paneID = try #require(selected.tree.allPanes.first?.id)
         await step("expand selected") { selected.isPaneListExpanded = true }
-        await step("split") { _ = fixture.store.splitPane(id: paneID, direction: .horizontal) }
+        // The split moves the focus, which `PaneView` animates for 0.12 s.
+        await step("split") { withoutAnimation { _ = fixture.store.splitPane(id: paneID, direction: .horizontal) } }
+        #expect(selected.tree.visiblePanes.count == 2)
         await step("move") { windowRuntime.moveSessions(fromOffsets: IndexSet(integer: 0), toOffset: 3) }
         let addedID = try #require(added?.id)
         await step("remove Session") { windowRuntime.removeSession(id: addedID) }
@@ -551,5 +577,27 @@ struct SessionDetailLayoutConvergenceTests {
             windowRuntime.selectSession(at: 1)
         }
         #expect(windowRuntime.selectedSessionID == windowRuntime.sessions[1].id)
+    }
+}
+
+@Observable
+private final class LoopTrigger {
+    var isOn = false
+}
+
+/// Animates its change as `PaneView` does, and holds a real loop after it.
+private struct LoopAfterAnAnimatedChange: View {
+    let trigger: LoopTrigger
+
+    var body: some View {
+        Group {
+            if trigger.isOn {
+                ConstraintLoopControl(budget: 100_000)
+            } else {
+                Color.clear
+            }
+        }
+        .frame(width: 300, height: 200)
+        .animation(.easeInOut(duration: 0.12), value: trigger.isOn)
     }
 }
