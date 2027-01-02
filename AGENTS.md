@@ -132,6 +132,7 @@ The main session runs on Opus at low effort (`.claude/settings.json`; user, 2027
 
 ## Architectural rules
 
+- **Each target has a small, stable API, and its tests guard that contract** (user direction, 2027-01-01). Other targets use only the API; everything else stays internal. A change that keeps the target's tests passing should be safe for the targets that use it, so test the API's promises, and change an API on purpose, together with its users. **A regression means that a test is missing:** the fix adds one for that exact problem, in the target whose contract was broken. `./build.sh` still checks that all users compile. The split into such targets is #1390.
 - **Surface registry is the single source of truth for live Terminal Sessions.** SwiftUI views only ever store `surfaceID: UUID`, never a `ghostty_surface_t` directly. View rebuilds must not destroy surfaces.
 - **Layout model is pure value types** (`SplitDirection` and `Pane` in `LayoutModel.swift`) — Codable, Sendable, no view or libghostty types embedded. Workspace persistence was removed (#0172); `Pane` stays Codable and persistence-ready.
 - **App is unsandboxed** (`ENABLE_APP_SANDBOX = NO`), because terminals run arbitrary user processes. Hardened Runtime stays on for notarization.
