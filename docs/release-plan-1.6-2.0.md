@@ -172,7 +172,7 @@ Every open Batty issue about Belfry, remote terminals, paired servers or remote 
 | Target | Issues |
 |---|---|
 | 1.6.x | #0850 (busy Tab stalls others), #0856 (New Remote Terminal keyboard bar), #0920 (Tailscale and LAN reconnect triggers), #0921 (half-open stream after wake), #0936 (PIN pairing; 1.6.0 if the user moves it) |
-| 1.7.0 | #1001 (on by default), #0882 (remote views docs), #0883 (two-Mac remote-Project checklist), #0923 (observer Actual Size), #1262, #1263, #1381 (Open Project on Remote in the Projects menu), #1385 (New Remote Terminal at the top of the popover). Also, not about remote terminals: #0888 (hide the LM Studio Dashboard) and #1386 (pin a Session to the top) |
+| 1.7.0 | #1001 (on by default), #0882 (remote views docs), #0883 (two-Mac remote-Project checklist), #0923 (observer Actual Size), #1262, #1263, #1381 (Open Project on Remote in the Projects menu), #1385 (New Remote Terminal at the top of the popover). Also, not about remote terminals: #1388 (Duplicate as New Project…), #1389 (`~/` in Projects), #0888 (hide the LM Studio Dashboard) and #1386 (pin a Session to the top) |
 | 1.8.0 | #0825 (Batty serves its own Tabs), and the umbrellas the Belfry design replaced: #0695, #0727, #0728, #0729, #0730, #0731, #0732 |
 | later | #0887 (a view built on a server command); moved out of 1.7.0 on 2027-01-01: #0914 to #0918 |
 
