@@ -61,7 +61,7 @@ struct RemoteChannelEditTests {
     }
 
     @Test func optionsThatAreNotAvailableAreNotSent() throws {
-        for (option, value) in [("pane", Self.tab.uuidString), ("background-id", "https://example.com/a.png"),
+        for (option, value) in [("background-id", "https://example.com/a.png"),
                                 ("background-digest", String(repeating: "a", count: 64)), ("background-file", "/tmp/a.png")] {
             let transport = ScriptedChannelTransport(result: .object([:]))
             let run = try ChannelDispatch(["background", "apply", "--\(option)", value, "--terminal-opacity", "50"], channel: transport)
@@ -69,6 +69,37 @@ struct RemoteChannelEditTests {
             #expect(run.reports == ["batty: --\(option) isn't available from a remote terminal"])
             #expect(transport.sent.isEmpty)
         }
+    }
+
+    /// Both ids that a program can have of a Pane: the one in `list`, and its terminal's.
+    @Test func aPaneIsSent() throws {
+        for id in [Self.tab.uuidString, "Ab9._-"] {
+            let transport = ScriptedChannelTransport(result: .object([:]))
+            let run = try ChannelDispatch(["background", "apply", "--terminal-opacity", "50", "--pane", id], channel: transport)
+            #expect(run.exitCode == 0)
+            #expect(transport.actions == [.backgroundApply(ChannelBackgroundApply(picture: nil, opacity: nil, terminalOpacity: 50, session: nil, pane: id, tab: nil))])
+        }
+    }
+
+    @Test func aBadPaneIdIsRefusedBeforeSending() throws {
+        let transport = ScriptedChannelTransport(result: .object([:]))
+        let run = try ChannelDispatch(["background", "apply", "--none", "--pane", "no/id"], channel: transport)
+        #expect(run.exitCode == 1 && run.reports == ["batty: invalid --pane id: no/id"])
+        #expect(transport.sent.isEmpty)
+    }
+
+    /// Batty before 1.6.12 gives the same answer as a newer one for an id that it doesn't take.
+    @Test func aRefusedPaneSaysThatBattyMayBeTooOld() throws {
+        func reports(field: String) throws -> [String] {
+            let run = try ChannelDispatch(["background", "apply", "--none", "--pane", Self.tab.uuidString],
+                                          channel: ScriptedChannelTransport(status: .invalid, field: field))
+            #expect(run.exitCode == 4 && run.output.isEmpty)
+            return run.reports
+        }
+        #expect(try reports(field: "pane") == [
+            "batty: Batty on MacBook refused `pane`. Either this Session has no Pane with that id and a terminal of this server in it, or that Batty needs an update to take `--pane` from here.",
+        ])
+        #expect(try reports(field: "opacity") == ["batty: Batty on MacBook refused `opacity`."])
     }
 
     @Test func theListIsATable() throws {

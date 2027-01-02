@@ -19,7 +19,7 @@ nonisolated enum MCPRemoteTools {
         "project create": project,
         "project edit": project,
         "project open": ["new", "server"],
-        "background apply": ["pane", "background-id", "background-digest", "background-file"],
+        "background apply": ["background-id", "background-digest", "background-file"],
         "list": ["include-dimensions"],
         "session info": ["include-dimensions"],
         "server start": ["url", "no-process-view"],

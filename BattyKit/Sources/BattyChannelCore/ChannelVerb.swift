@@ -142,6 +142,7 @@ public nonisolated enum ChannelVerb: String, CaseIterable, Sendable {
                 ChannelField("opacity", .integer(0...100)),
                 ChannelField("terminal-opacity", .integer(0...100)),
                 ChannelField("session", .id),
+                Self.oneID("pane"),
                 ChannelField("tab", .id),
             ]
         case .backgroundList:

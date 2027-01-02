@@ -24,6 +24,12 @@ nonisolated enum RemoteChannelEdit {
         return field == "symbol-name" ? "Give the exact name of an SF Symbol. \(project)" : project
     }
 
+    /// A Batty before 1.6.12 refuses `pane` of `background apply`, and a newer one an id that doesn't fit.
+    static func paneHint(_ failure: RemoteChannelClient.Failure) -> String? {
+        guard failure.status == ChannelStatus.invalid.rawValue, failure.field == "pane" else { return nil }
+        return "Either this Session has no Pane with that id and a terminal of this server in it, or that Batty needs an update to take `--pane` from here."
+    }
+
     static func text(_ value: String?) -> ChannelJSON? { value.map { .string($0) } }
 
     /// A flag that isn't given isn't sent.
@@ -101,22 +107,23 @@ extension BackgroundApplyCommand: ChannelCommand {
     nonisolated var wantsJSON: Bool { json }
 
     nonisolated func channelRequest() throws -> (verb: ChannelVerb, args: [String: ChannelJSON]) {
-        let notSent = [
-            ("pane", pane), ("background-id", backgroundId), ("background-digest", backgroundDigest), ("background-file", backgroundFile),
-        ]
+        let notSent = [("background-id", backgroundId), ("background-digest", backgroundDigest), ("background-file", backgroundFile)]
         if let option = notSent.first(where: { $0.1 != nil })?.0 {
             throw ChannelCommandError(message: "--\(option) isn't available from a remote terminal")
         }
         return (.backgroundApply, [
             "background-set": RemoteChannelEdit.text(backgroundSet), "background-image": RemoteChannelEdit.text(backgroundImage),
             "none": RemoteChannelEdit.flag(none), "opacity": opacity.map { .int($0) }, "terminal-opacity": terminalOpacity.map { .int($0) },
-            "session": try RemoteChannelEdit.id(session, option: "session"), "tab": try RemoteChannelEdit.id(tab, option: "tab"),
+            "session": try RemoteChannelEdit.id(session, option: "session"), "pane": try RemoteChannelFocus.id(pane, of: "--pane"),
+            "tab": try RemoteChannelEdit.id(tab, option: "tab"),
         ].compactMapValues { $0 })
     }
 
     nonisolated func channelText(_ answer: ChannelAnswer) -> [String]? { [] }
 
     nonisolated func channelNotes(_ answer: ChannelAnswer) -> [String] { RemoteChannelEdit.notes(answer, json: json) }
+
+    nonisolated func channelHint(_ failure: RemoteChannelClient.Failure) -> String? { RemoteChannelEdit.paneHint(failure) }
 }
 
 extension BackgroundListCommand: ChannelCommand {

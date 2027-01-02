@@ -258,6 +258,7 @@ extension AppStateStore {
     }
 
     private static let backgroundChanged = "the background was changed meanwhile"
+    private static let backgroundTargetGone = "that Pane or Tab isn't in this Session any more, so the background is unchanged"
     private static let controlLost = "Batty stopped controlling this terminal meanwhile, so the background is unchanged"
     static let pictureNotSet = "The image couldn't be downloaded or copied on the user's Mac, so the background is unchanged."
 
@@ -268,17 +269,54 @@ extension AppStateStore {
         let digest: String?
     }
 
-    private enum PictureResult { case set, notLoaded, changedMeanwhile, controlLost, turnedOff }
+    private enum PictureResult { case set, notLoaded, changedMeanwhile, gone, controlLost, turnedOff }
 
-    private func backgroundHolder(session: UUID?, tab: UUID?) -> (any BackgroundOverrideHolder)? {
-        if let tab { return tabRuntime(id: tab) }
-        return session.flatMap { self.session(id: $0) }
+    private enum BackgroundLevel {
+        case session(UUID), pane(UUID), tab(UUID)
+
+        var id: UUID {
+            switch self {
+            case .session(let id), .pane(let id), .tab(let id): id
+            }
+        }
+
+        var name: String {
+            switch self {
+            case .session: "session"
+            case .pane: "pane"
+            case .tab: "tab"
+            }
+        }
+    }
+
+    /// Nil when it isn't in `session`, or is a Pane without a Tab that the server with `pin` may know.
+    private func backgroundHolder(_ level: BackgroundLevel, in session: SessionRuntime, pin: String) -> (any BackgroundOverrideHolder)? {
+        switch level {
+        case .session(let id): session.id == id ? session : nil
+        case .pane(let id): session.tree.allPanes.first { $0.id == id && !Self.visibleTabs(in: $0, pin: pin).isEmpty }
+        case .tab(let id): session.tree.allPanes.lazy.flatMap(\.tabs).first { $0.id == id }
+        }
+    }
+
+    /// What a new background of `holder` takes away besides its own: that of the Tabs in a Pane that the
+    /// server with `pin` may name. The others keep theirs, and the server isn't told that they have one.
+    private static func tabsOwnBackgrounds(in holder: any BackgroundOverrideHolder, pin: String) -> [UUID: TerminalBackgroundSettings] {
+        guard let pane = holder as? PaneRuntime else { return [:] }
+        return visibleTabs(in: pane, pin: pin).reduce(into: [:]) { $0[$1.id] = $1.backgroundOverride }
     }
 
     private func prepareBackground(_ apply: ChannelBackgroundApply, at location: WindowRuntime.BellLocation) -> ProgramChangePreparation {
-        let sessionID = apply.tab == nil ? location.session.id : nil
-        guard let holder = backgroundHolder(session: sessionID, tab: apply.tab), let id = sessionID ?? apply.tab else { return .invalid("tab") }
+        let (askingTab, pin) = (location.tab.id, location.tab.remote?.server.pin ?? "")
+        let level: BackgroundLevel
+        if let given = apply.pane {
+            guard let pane = programPane(given, at: location) else { return .invalid("pane") }
+            level = .pane(pane.id)
+        } else {
+            level = apply.tab.map { .tab($0) } ?? .session(location.session.id)
+        }
+        guard let holder = backgroundHolder(level, in: location.session, pin: pin) else { return .invalid(level.name) }
         let current = holder.backgroundOverride
+        let tabsOwn = Self.tabsOwnBackgrounds(in: holder, pin: pin)
 
         var found: ProgramPicture?
         if case .named(let name)? = apply.picture {
@@ -296,7 +334,7 @@ extension AppStateStore {
         guard apply.opacity == nil || found != nil || current?.imagePath != nil else { return .invalid("opacity") }
 
         func answer(changed: Bool) -> ChannelJSON? {
-            var edit = ChannelBackgroundEdit(level: apply.tab == nil ? "session" : "tab", id: id, changed: changed,
+            var edit = ChannelBackgroundEdit(level: level.name, id: level.id, changed: changed,
                                              followsNextLevel: apply.picture == .following)
             edit.set = found?.set
             edit.image = found?.image.title
@@ -330,13 +368,20 @@ extension AppStateStore {
         } catch {
             return .invalid("opacity")
         }
-        guard planned != current else { return .unchanged(answer(changed: false)) }
+        guard planned != current || !tabsOwn.isEmpty else { return .unchanged(answer(changed: false)) }
 
-        let (askingTab, pin) = (location.tab.id, location.tab.remote?.server.pin ?? "")
-        return .perform { [weak self] finish in
-            guard let self, let holder = backgroundHolder(session: sessionID, tab: apply.tab) else { return finish(.failed(nil)) }
+        return .perform { [weak self, weak session = location.session] finish in
+            guard let self, let session, let holder = backgroundHolder(level, in: session, pin: pin) else { return finish(.failed(nil)) }
             guard let newPicture else {
-                if let planned {
+                if let pane = holder as? PaneRuntime {
+                    let replaced = Self.visibleTabs(in: pane, pin: pin)
+                    if let planned {
+                        // `adjustBackgroundOverride` starts from what the active Tab shows.
+                        pane.adjustOwnBackgroundOverride(planned, replacingOwnOf: replaced)
+                    } else {
+                        pane.setBackgroundOverride(nil, replacingOwnOf: replaced)
+                    }
+                } else if let planned {
                     holder.adjustBackgroundOverride(planned, from: current)
                 } else {
                     holder.setBackgroundOverride(nil)
@@ -344,10 +389,11 @@ extension AppStateStore {
                 return finish(.ok(answer(changed: true), message: nil))
             }
             Task {
-                switch await self.setProgramPicture(newPicture, planned: planned, before: current, session: sessionID, tab: apply.tab, askingTab: askingTab, pin: pin) {
+                switch await self.setProgramPicture(newPicture, planned: planned, before: current, tabsOwn: tabsOwn, level: level, askingTab: askingTab, pin: pin) {
                 case .set: finish(.ok(answer(changed: true), message: nil))
                 case .notLoaded: finish(.failed(Self.pictureNotSet))
                 case .changedMeanwhile: finish(.failed(Self.backgroundChanged))
+                case .gone: finish(.failed(Self.backgroundTargetGone))
                 case .controlLost: finish(.failed(Self.controlLost))
                 case .turnedOff: finish(.declined)
                 }
@@ -356,23 +402,31 @@ extension AppStateStore {
     }
 
     /// Downloads the picture if it isn't here, copies it as the picker does, then sets it if the
-    /// level still has the background it had `before`. What let the request through must still hold
-    /// by then: the setting isn't Never, and the asking Tab controls its terminal, in the Session
-    /// that is to change.
+    /// level still has the background it had `before`, and none of the server's Tabs in a Pane got one of
+    /// its own. What let the request through must still hold by then: the setting isn't Never, and the
+    /// asking Tab controls its terminal, in the Session that is to change.
     private func setProgramPicture(
         _ picture: ProgramPicture, planned: TerminalBackgroundSettings?, before: TerminalBackgroundSettings?,
-        session: UUID?, tab: UUID?, askingTab: UUID, pin: String
+        tabsOwn: [UUID: TerminalBackgroundSettings], level: BackgroundLevel, askingTab: UUID, pin: String
     ) async -> PictureResult {
         let images = backgroundImages
         guard let path = await images.hosted.select(picture.image).value,
               let copy = await backgroundImageImporter.adoptImage(path: path, from: images.pickSources)
         else { return .notLoaded }
         guard RemoteHostRequestPolicyStore.programPolicy(pin: pin, defaults: preferences) != .never else { return .turnedOff }
-        guard let own = controllingLocation(ofTab: askingTab)?.session,
-              session.map({ $0 == own.id }) ?? own.tree.allPanes.contains(where: { $0.tabs.contains { $0.id == tab } })
-        else { return .controlLost }
-        guard let holder = backgroundHolder(session: session, tab: tab), holder.backgroundOverride == before else { return .changedMeanwhile }
-        holder.setBackgroundOverride(planned?.withImagePath(copy))
+        guard let own = controllingLocation(ofTab: askingTab)?.session else { return .controlLost }
+        guard let holder = backgroundHolder(level, in: own, pin: pin) else {
+            if case .session = level { return .controlLost }
+            return .gone
+        }
+        guard holder.backgroundOverride == before, Self.tabsOwnBackgrounds(in: holder, pin: pin).allSatisfy({ tabsOwn[$0.key] == $0.value })
+        else { return .changedMeanwhile }
+        let value = planned?.withImagePath(copy)
+        if let pane = holder as? PaneRuntime {
+            pane.setBackgroundOverride(value, replacingOwnOf: Self.visibleTabs(in: pane, pin: pin))
+        } else {
+            holder.setBackgroundOverride(value)
+        }
         return .set
     }
 }

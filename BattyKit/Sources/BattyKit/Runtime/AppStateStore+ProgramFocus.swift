@@ -239,7 +239,7 @@ extension AppStateStore {
 
     /// A Pane of the asking Tab's Session: by its own id, which `list` gives, or by a terminal of the
     /// server that it holds. Nil for any other, whether it exists or not.
-    private func programPane(_ id: String?, at location: WindowRuntime.BellLocation) -> PaneRuntime? {
+    func programPane(_ id: String?, at location: WindowRuntime.BellLocation) -> PaneRuntime? {
         guard let id else { return location.pane }
         if let found = programTab(id, at: location, byTabID: false) { return found.pane }
         let uuid = UUID(uuidString: id)

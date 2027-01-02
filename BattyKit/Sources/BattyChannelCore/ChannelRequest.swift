@@ -193,7 +193,7 @@ public nonisolated struct ChannelRequest: Sendable, Equatable {
             return .tabRename(ChannelTabRename(title: values["title"]?.text, tab: values["tab"]?.id))
         case .backgroundApply:
             for alternatives in [
-                [["background-set", "background-image"], ["none"]], [["none"], ["opacity", "terminal-opacity"]], [["session"], ["tab"]],
+                [["background-set", "background-image"], ["none"]], [["none"], ["opacity", "terminal-opacity"]], [["session"], ["pane"], ["tab"]],
             ] {
                 try check(verb, values, alternatives: alternatives, orNone: true, id: id)
             }
@@ -204,7 +204,7 @@ public nonisolated struct ChannelRequest: Sendable, Equatable {
             guard picture != nil || opacity != nil || terminalOpacity != nil else { throw .invalid(verb.fields[0].name, id: id) }
             return .backgroundApply(ChannelBackgroundApply(
                 picture: picture, opacity: opacity, terminalOpacity: terminalOpacity,
-                session: values["session"]?.id, tab: values["tab"]?.id))
+                session: values["session"]?.id, pane: values["pane"]?.texts?.first, tab: values["tab"]?.id))
         case .backgroundList:
             return .backgroundList(set: values["set"]?.text)
         case .sessionRemind:
@@ -589,8 +589,10 @@ public nonisolated struct ChannelBackgroundApply: Sendable, Equatable {
     public let picture: Picture?
     public let opacity: Int?
     public let terminalOpacity: Int?
-    /// At most one of the two. Without either, the requesting terminal's Session.
+    /// At most one of the three. Without any, the requesting terminal's Session.
     public let session: UUID?
+    /// As `ChannelFocus`. Setting it also takes away the backgrounds that its Tabs on the asking server have of their own.
+    public var pane: String? = nil
     public let tab: UUID?
 }
 

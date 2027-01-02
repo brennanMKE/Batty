@@ -103,7 +103,9 @@ nonisolated struct ChannelAnswerTests {
                 id: ChannelFixture.id, name: "Site", folder: "~/Developer/site", color: "violet", symbol: "hammer", panes: 2, isOpen: true, opens: false)], server: "cameron", omitted: 3)))
         case .projectOpen: #expect(try roundTrip(ChannelProjectOpened(id: ChannelFixture.id, name: "Site", created: true, focused: false)))
         case .sessionRename, .sessionSet: #expect(try roundTrip(Self.sessionEdit))
-        case .backgroundApply: #expect(try roundTrip(Self.backgroundEdit))
+        case .backgroundApply:
+            #expect(try roundTrip(Self.backgroundEdit))
+            #expect(try roundTrip(ChannelBackgroundEdit(level: "pane", id: ChannelFixture.tab, changed: false, followsNextLevel: true)))
         case .backgroundList:
             #expect(try roundTrip(ChannelBackgroundList(images: [.init(set: "Abstract", title: "Blue Waves", description: "Dark, calm")], omitted: 2, note: "data")))
             #expect(try roundTrip(ChannelBackgroundList(images: [], note: ChannelBackgroundList.notLoadedNote)))

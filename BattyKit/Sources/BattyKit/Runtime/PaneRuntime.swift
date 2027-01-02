@@ -324,12 +324,17 @@ public final class PaneRuntime: Identifiable {
     /// rendered, so it has no background to set. Idempotent, so a re-asserted
     /// value doesn't re-push to the Tabs.
     public func setBackgroundOverride(_ newOverride: TerminalBackgroundSettings?) {
+        setBackgroundOverride(newOverride, replacingOwnOf: tabs)
+    }
+
+    /// The other Tabs keep a value of their own, and the image that it waits for.
+    func setBackgroundOverride(_ newOverride: TerminalBackgroundSettings?, replacingOwnOf replaced: [TabRuntime]) {
         guard kind == .terminal,
-              newOverride != backgroundOverride || tabs.contains(where: { $0.backgroundOverride != nil })
+              newOverride != backgroundOverride || replaced.contains(where: { $0.backgroundOverride != nil })
         else { return }
         if newOverride != backgroundOverride { backgroundOverride = newOverride }
         pendingImage = nil
-        pushOverridesToTabs(clearingOwn: true)
+        pushOverridesToTabs(clearingOwnOf: Set(replaced.map(\.id)))
     }
 
     /// A Pane that follows can only follow its Session.
@@ -354,10 +359,10 @@ public final class PaneRuntime: Identifiable {
     }
 
     /// The same from this Pane's own value, whatever its active Tab shows.
-    func adjustOwnBackgroundOverride(_ newValue: TerminalBackgroundSettings) {
+    func adjustOwnBackgroundOverride(_ newValue: TerminalBackgroundSettings, replacingOwnOf replaced: [TabRuntime]? = nil) {
         guard kind == .terminal else { return }
         let waiting = newValue.imagePath == backgroundOverride?.imagePath ? pendingImage : nil
-        setBackgroundOverride(newValue)
+        setBackgroundOverride(newValue, replacingOwnOf: replaced ?? tabs)
         if pendingImage != waiting { pendingImage = waiting }
     }
 
@@ -401,9 +406,9 @@ public final class PaneRuntime: Identifiable {
         sessionThemeOverride = newOverride
     }
 
-    private func pushOverridesToTabs(clearingOwn: Bool = false) {
+    private func pushOverridesToTabs(clearingOwnOf replaced: Set<UUID> = []) {
         for tab in tabs {
-            tab.setBackgroundOverrides(pane: backgroundOverride, session: sessionBackgroundOverride, clearingOwn: clearingOwn)
+            tab.setBackgroundOverrides(pane: backgroundOverride, session: sessionBackgroundOverride, clearingOwn: replaced.contains(tab.id))
         }
     }
 

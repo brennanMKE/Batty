@@ -191,7 +191,7 @@ public nonisolated struct ChannelTabEdit: Codable, Sendable, Equatable {
 
 /// `background.apply`: what the request named, never where a picture is kept.
 public nonisolated struct ChannelBackgroundEdit: Codable, Sendable, Equatable {
-    /// `session` or `tab`.
+    /// `session`, `pane` or `tab`.
     public let level: String
     public let id: UUID
     public let changed: Bool

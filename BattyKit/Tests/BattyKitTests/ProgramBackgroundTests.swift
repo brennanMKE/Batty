@@ -573,6 +573,160 @@ struct ProgramBackgroundTests {
         #expect(mine.backgroundOverride == secondBackgroundValue(path: nil))
     }
 
+    // MARK: - A Pane
+
+    /// Puts a second Pane with `tabs` beside the asking one.
+    private func addPane(_ tabs: [TabRuntime]) -> PaneRuntime {
+        addPane(PaneRuntime(tabs: tabs))
+    }
+
+    private func addPane(_ pane: PaneRuntime) -> PaneRuntime {
+        mine.tree.root = .split(id: UUID(), direction: .horizontal, ratio: SplitRatio(0.5), left: mine.tree.root, right: .leaf(pane))
+        return pane
+    }
+
+    private static func naming(_ pane: PaneRuntime, _ more: [String: ChannelJSON] = [:]) -> [String: ChannelJSON] {
+        more.merging(["pane": .array([.string(pane.id.uuidString)])]) { $1 }
+    }
+
+    private func changed(_ args: [String: ChannelJSON]) throws -> Bool? {
+        try f.answer(.backgroundApply, args, from: tab, to: store).result(as: ChannelBackgroundEdit.self)?.changed
+    }
+
+    @Test func setsAPaneAndClearsItsServerTabsOwn() async throws {
+        try await loadCatalog()
+        let own = mine.tree.allPanes[0]
+        let next = addPane([f.remoteTab(title: "build"), f.localTab()])
+        mine.setBackgroundOverride(appWideBackgroundValue(path: nil))
+        own.setBackgroundOverride(secondBackgroundValue(path: nil))
+        beside.setBackgroundOverride(projectBackgroundValue(path: nil))
+        for tab in next.tabs { tab.setBackgroundOverride(projectBackgroundValue(path: nil)) }
+
+        let answer = try await apply(Self.naming(next, Self.picture("Sea", "Harbor", ["terminal-opacity": .int(70)])))
+        #expect(answer.result == .object([
+            "level": .string("pane"), "id": .string(next.id.uuidString), "changed": .bool(true), "followsNextLevel": .bool(false),
+            "set": .string("Sea"), "image": .string("Harbor"), "terminalOpacityPercent": .int(70),
+        ]))
+        #expect(next.backgroundOverride?.imagePath != nil && next.backgroundOverride?.terminalOpacity == 0.7)
+        #expect(next.tabs[0].backgroundOverride == nil)
+        #expect(next.tabs[1].backgroundOverride == projectBackgroundValue(path: nil))
+        #expect(mine.backgroundOverride == appWideBackgroundValue(path: nil))
+        #expect(own.backgroundOverride == secondBackgroundValue(path: nil))
+        #expect(beside.backgroundOverride == projectBackgroundValue(path: nil))
+        #expect(other.backgroundOverride == nil)
+    }
+
+    @Test func noneOnAPaneClearsItsTabsToo() throws {
+        let own = mine.tree.allPanes[0]
+        mine.setBackgroundOverride(appWideBackgroundValue(path: nil))
+        own.setBackgroundOverride(secondBackgroundValue(path: nil))
+        beside.setBackgroundOverride(projectBackgroundValue(path: nil))
+        let none = Self.naming(own, ["none": .bool(true)])
+        #expect(try changed(none) == true)
+        #expect(own.backgroundOverride == nil && beside.backgroundOverride == nil)
+        #expect(mine.backgroundOverride == appWideBackgroundValue(path: nil))
+        #expect(try changed(none) == false)
+
+        beside.setBackgroundOverride(projectBackgroundValue(path: nil))
+        #expect(try changed(none) == true)
+        #expect(beside.backgroundOverride == nil)
+    }
+
+    /// A server can't name these with `tab` either, and isn't told that they have a background.
+    @Test func tabsOfOtherComputersKeepTheirOwnUnmentioned() async throws {
+        try await loadCatalog()
+        let others = [f.localTab(), f.remoteTab(ProgramChangeFixture.otherServer)]
+        let next = addPane([f.remoteTab(title: "build")] + others)
+        for tab in others { tab.setBackgroundOverride(projectBackgroundValue(path: nil)) }
+        let none = Self.naming(next, ["none": .bool(true)])
+        #expect(try changed(none) == false)
+        #expect(try changed(Self.naming(next, ["terminal-opacity": .int(70)])) == true)
+        #expect(try changed(Self.naming(next, ["terminal-opacity": .int(70)])) == false)
+        #expect(next.backgroundOverride?.terminalOpacity == 0.7)
+        #expect(others.allSatisfy { $0.backgroundOverride == projectBackgroundValue(path: nil) })
+        #expect(try await apply(Self.naming(next, Self.picture("Sea", "Harbor"))).status == .ok)
+        #expect(next.backgroundOverride?.imagePath != nil)
+        #expect(others.allSatisfy { $0.backgroundOverride == projectBackgroundValue(path: nil) })
+        #expect(try changed(none) == true)
+        #expect(next.backgroundOverride == nil)
+        #expect(others.allSatisfy { $0.backgroundOverride == projectBackgroundValue(path: nil) })
+    }
+
+    @Test func theSameValueStillClearsATabsOwn() async throws {
+        try await loadCatalog()
+        let own = mine.tree.allPanes[0]
+        let harbor = Self.naming(own, Self.picture("Sea", "Harbor"))
+        #expect(try await apply(harbor).status == .ok)
+        let value = try #require(own.backgroundOverride)
+        #expect(try changed(harbor) == false)
+        beside.setBackgroundOverride(projectBackgroundValue(path: nil))
+        #expect(try changed(harbor) == true)
+        #expect(beside.backgroundOverride == nil && own.backgroundOverride == value)
+    }
+
+    /// The sheet starts from what the active Tab shows, a command from the level it names.
+    @Test func anOpacityStartsFromThePanesOwnValue() async throws {
+        let path = try await world.copy(in: world.paneFolder, width: 300, named: "Holiday.png")
+        let own = mine.tree.allPanes[0]
+        own.setBackgroundOverride(secondBackgroundValue(path: path))
+        tab.setBackgroundOverride(projectBackgroundValue(path: nil))
+        #expect(own.activeTab === tab)
+        #expect(try changed(Self.naming(own, ["opacity": .int(25)])) == true)
+        #expect(own.backgroundOverride == secondBackgroundValue(path: path).withImageOpacity(0.25))
+        #expect(tab.backgroundOverride == nil)
+    }
+
+    @Test func aPaneFromPaneSplitIsFoundByItsTerminalsID() throws {
+        let opened = f.remoteTab(title: "build")
+        opened.remote?.apply(RemoteTerminalSnapshot(terminalID: "t2", connection: .live(.controller)))
+        try #require(opened.remote?.terminalID == "t2")
+        let next = addPane([opened])
+        let answer = try f.answer(.backgroundApply, ["terminal-opacity": .int(70), "pane": .array([.string("t2")])], from: tab, to: store)
+        let edit = try #require(answer.result(as: ChannelBackgroundEdit.self))
+        #expect(edit.level == "pane" && edit.id == next.id && edit.changed)
+        #expect(next.backgroundOverride?.terminalOpacity == 0.7)
+        #expect(mine.tree.allPanes[0].backgroundOverride == nil && opened.backgroundOverride == nil)
+    }
+
+    @Test func aForeignOrViewPaneIsInvalid() throws {
+        let local = addPane([f.localTab()])
+        let elsewhere = addPane([f.remoteTab(ProgramChangeFixture.otherServer)])
+        let view = addPane(PaneRuntime(kind: .systemMetrics, contentFactory: { _ in nil }))
+        let named = [local, elsewhere, view, other.tree.allPanes[0]]
+        for pane in named where pane.kind == .terminal { pane.setBackgroundOverride(projectBackgroundValue(path: nil)) }
+        let heard = try (named.map(\.id) + [beside.id, UUID()]).map { id in
+            let answer = try f.answer(.backgroundApply, ["none": .bool(true), "pane": .array([.string(id.uuidString)])], from: tab, to: store)
+            #expect(answer.status == .invalid && answer.field == "pane")
+            return try lastBytes()
+        }
+        #expect(Set(heard).count == 1)
+        for pane in named where pane.kind == .terminal { #expect(pane.backgroundOverride == projectBackgroundValue(path: nil)) }
+    }
+
+    @Test func aTabsBackgroundSetWhileDownloadingIsKept() async throws {
+        try await loadCatalog(downloading: [])
+        let own = mine.tree.allPanes[0]
+        tab.setBackgroundOverride(appWideBackgroundValue(path: nil))
+        try await holdTheDownload(Self.naming(own))
+        beside.setBackgroundOverride(projectBackgroundValue(path: nil))
+        let answer = try await f.answer(after: { world.catalogFetcher.release(Self.redURL) })
+        #expect(answer.status == .failed && answer.message == "the background was changed meanwhile")
+        #expect(beside.backgroundOverride == projectBackgroundValue(path: nil) && tab.backgroundOverride == appWideBackgroundValue(path: nil))
+        #expect(own.backgroundOverride == nil)
+    }
+
+    /// The Pane stays, but by then it holds nothing that the server may name.
+    @Test func aPaneThatLosesTheServersTabsWhileDownloadingStaysAsItIs() async throws {
+        try await loadCatalog(downloading: [])
+        let next = addPane([f.remoteTab(title: "build"), f.localTab()])
+        try await holdTheDownload(Self.naming(next))
+        next.tabs.removeAll { $0.remote != nil }
+        let answer = try await f.answer(after: { world.catalogFetcher.release(Self.redURL) })
+        #expect(answer.status == .failed && answer.result == nil)
+        #expect(answer.message == "that Pane or Tab isn't in this Session any more, so the background is unchanged")
+        #expect(next.backgroundOverride == nil)
+    }
+
     // MARK: - What the next level has
 
     private func shown(_ target: any BackgroundOverrideHolder) -> TerminalBackgroundSettings {

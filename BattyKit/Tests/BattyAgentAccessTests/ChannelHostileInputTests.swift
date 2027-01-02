@@ -177,13 +177,14 @@ nonisolated struct ChannelHostileInputTests {
     @Test(arguments: ChannelVerb.allCases)
     func everyRefusedNameIsRefusedByEveryVerbThatDoesNotListIt(_ verb: ChannelVerb) throws {
         let names = ChannelVerb.refusedNames.subtracting(verb.fields.map(\.name))
-        // `background.apply` and `bell.clear` take a Session or a Tab, the Project verbs a server and a folder
+        // `background.apply` takes a Session, a Pane or a Tab, `bell.clear` a Session or a Tab, the Project verbs a server and a folder
         // there, and `pane.split` what its views can be pointed at; every other verb at most one target.
         let listed = switch verb {
         case .projectEdit: 5
         case .projectCreate: 4
         case .paneSplit: 5
-        case .backgroundApply, .bellClear: 2
+        case .backgroundApply: 3
+        case .bellClear: 2
         default: 1
         }
         #expect(names.count >= ChannelVerb.refusedNames.count - listed)
@@ -223,10 +224,10 @@ nonisolated struct ChannelHostileInputTests {
         #expect(untargeted.foreignField(session: other, tabs: []) == nil)
     }
 
-    @Test func applyRefusesAPathAURLADigestAndAPane() throws {
+    @Test func applyRefusesAPathAURLAndADigest() throws {
         let hostile = [
             "background-file": "~/Pictures/a.png", "background-id": "https://example.com/a.png",
-            "background-digest": String(repeating: "a", count: 64), "pane": UUID().uuidString, "path": "/etc/passwd", "url": "https://example.com",
+            "background-digest": String(repeating: "a", count: 64), "path": "/etc/passwd", "url": "https://example.com",
         ]
         for (name, value) in hostile {
             for args in ChannelFixture.argSets(.backgroundApply) + [[:]] {

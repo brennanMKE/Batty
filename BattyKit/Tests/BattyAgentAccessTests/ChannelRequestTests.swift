@@ -31,7 +31,8 @@ nonisolated enum ChannelFixture {
         case .tabRename:
             return [full, with(["reset": .bool(true)], without: "title")]
         case .backgroundApply:
-            return [full, ["none": .bool(true), "session": .string(session.uuidString)]]
+            return [full, ["none": .bool(true), "session": .string(session.uuidString)],
+                    with(["pane": .array([.string("Cd.1")])], without: "tab")]
         case .projectCreate, .projectEdit:
             let other: [String: ChannelJSON] = [
                 "color-hex": .string("#A1b2C3"), "symbol-name": .string("envelope.fill"), "theme-dark": .string("Nord"),
@@ -317,6 +318,14 @@ nonisolated struct ChannelRequestTests {
         #expect(refused(.backgroundApply, #"{"none":true,"opacity":5}"#) == "opacity")
         #expect(refused(.backgroundApply, #"{"none":true,"terminal-opacity":5}"#) == "terminal-opacity")
         #expect(refused(.backgroundApply, #"{"none":true,"session":"\#(ChannelFixture.session)","tab":"\#(ChannelFixture.tab)"}"#) == "tab")
+        for (level, value) in [("session", #""\#(ChannelFixture.session)""#), ("tab", #""\#(ChannelFixture.tab)""#)] {
+            #expect(refused(.backgroundApply, #"{"none":true,"pane":["Cd.1"],"\#(level)":\#(value)}"#) == (level == "tab" ? "tab" : "pane"))
+        }
+        #expect(action(.backgroundApply, #"{"none":true,"pane":["Cd.1"]}"#)
+            == .backgroundApply(ChannelBackgroundApply(picture: .following, opacity: nil, terminalOpacity: nil, session: nil, pane: "Cd.1", tab: nil)))
+        for pane in [#""Cd.1""#, "[]", #"["a","b"]"#, #"["no/id"]"#] {
+            #expect(refused(.backgroundApply, #"{"none":true,"pane":\#(pane)}"#) == "pane")
+        }
         #expect(refused(.backgroundApply, #"{"opacity":101}"#) == "opacity")
         #expect(action(.backgroundApply, #"{"none":true}"#)
             == .backgroundApply(ChannelBackgroundApply(picture: .following, opacity: nil, terminalOpacity: nil, session: nil, tab: nil)))
