@@ -611,7 +611,7 @@ issues are built without them. Both can still be added later, because they are o
 
 This is the only list; #1365 and its children point here. **On 2027-01-01** the user answered question 1:
 a helper inside Belfry. **Since then E1 showed that the helper must run outside Belfry.app, as a copy with a name of its own
-in System Settings. The user still has to confirm that.** Work goes on with the recommended answers to 2, 4, 5 and 7 to 14, and the user can
+in System Settings. The user confirmed that the same day.** Work goes on with the recommended answers to 2, 4, 5 and 7 to 14, and the user can
 still change any of them. **Open: 3, 6 and 15.** Question 3, (a) or (b), was never answered, and nothing may
 assume an answer. Questions 6 and 15 are open again, because the tests gave new recommendations. Until the
 user answers them, nothing wakes a display and nothing is shown from behind a lock.
