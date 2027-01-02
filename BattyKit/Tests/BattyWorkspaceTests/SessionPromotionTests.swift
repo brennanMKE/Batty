@@ -51,4 +51,15 @@ nonisolated struct SessionPromotionTests {
         let result = try #require(SessionPromotion.reorder(ids, promoting: ids[8], lastWorked: worked))
         #expect(result == [ids[8], ids[1], ids[2], ids[3], ids[4], ids[0], ids[5], ids[6], ids[7], ids[9]])
     }
+
+    @Test func theSeparatorGoesUnderTheFifthSessionOnlyAboveFive() {
+        let indexes = [0, 1, 5, 6, 12].map { SessionPromotion.separatorIndex(sessionCount: $0, isOn: true) }
+        #expect(indexes == [nil, nil, nil, 4, 4])
+    }
+
+    @Test func noSeparatorWithTheSettingOff() {
+        for count in [0, 1, 5, 6, 12] {
+            #expect(SessionPromotion.separatorIndex(sessionCount: count, isOn: false) == nil, "\(count) Sessions")
+        }
+    }
 }

@@ -3,6 +3,7 @@
 import AppKit
 import SwiftUI
 import Testing
+import BattyTestSupport
 @testable import BattyKit
 @testable import BattyHostTestSupport
 @testable import BattyKitTestSupport
@@ -76,10 +77,11 @@ struct SidebarSplitBridgeTests {
         let probe: LayoutConvergenceProbe
         let widths = DetailWidths()
 
-        init(railWidth: CGFloat = SidebarRailMetrics.defaultRail) {
-            store = AppStateStore(featureFlags: FeatureFlags(sharedProjectImages: false))
+        init(railWidth: CGFloat = SidebarRailMetrics.defaultRail, sessionCount: Int = 2, preferences: UserDefaults? = nil) {
+            let flags = FeatureFlags(sharedProjectImages: false)
+            store = preferences.map { AppStateStore(preferences: $0, featureFlags: flags) } ?? AppStateStore(featureFlags: flags)
             windowRuntime = store.windows[0]
-            windowRuntime.addSession()
+            while windowRuntime.sessions.count < sessionCount { windowRuntime.addSession() }
             probe = LayoutConvergenceProbe(
                 Tree(store: store, windowRuntime: windowRuntime, railWidth: railWidth, widths: widths),
                 size: CGSize(width: 1100, height: 700),
@@ -134,6 +136,30 @@ struct SidebarSplitBridgeTests {
         let settle = await fixture.probe.settle()
         #expect(settle.converged, "\(settle)")
         #expect(abs(try width(bridge) - SidebarRailMetrics.defaultRail) < 1, "width \(bridge.sidebarWidth ?? -1)")
+    }
+
+    /// The separator under the 5th Session (#0967) is a subview of the
+    /// outline: it follows the column's width and doesn't hold it. The tests
+    /// with two Sessions cover the same for the hidden line.
+    @Test func theColumnNarrowsAndWidensWithTheSeparatorShown() async throws {
+        let testDefaults = TestDefaults()
+        defer { testDefaults.tearDown() }
+        testDefaults.defaults.set(true, forKey: SettingsPreference.autoPromoteSessionsKey)
+        let fixture = Fixture(sessionCount: 7, preferences: testDefaults.defaults)
+        defer { fixture.tearDown() }
+        let bridge = try await fixture.settled()
+        let outline = try #require(fixture.probe.allViews().compactMap { $0 as? SessionSidebarOutlineView }.first)
+        #expect(!outline.separatorLine.isHidden)
+
+        bridge.apply(.symbols)
+        await fixture.probe.settleConverged()
+        #expect(abs(try width(bridge) - SidebarRailMetrics.defaultRail) < 1)
+        #expect(outline.separatorLine.frame.width == outline.bounds.width)
+
+        bridge.apply(.names)
+        await fixture.probe.settleConverged()
+        #expect(abs(try width(bridge) - SidebarRailMetrics.ideal) < 2)
+        #expect(outline.separatorLine.frame.width == outline.bounds.width)
     }
 
     @Test func wideRailWidthHolds() async throws {

@@ -8,6 +8,8 @@ struct SidebarRowStyle: Equatable {
     var accent: Color?
     var sidebarFill: Color?
     var selectionTint: Color?
+    /// The Theme's divider; nil is the system's separator color.
+    var divider: Color?
 }
 
 /// The Sidebar's sheet triggers, owned by `SessionSidebarView`'s `@State`.
@@ -36,6 +38,7 @@ struct SessionSidebarOutline: NSViewRepresentable {
     let store: AppStateStore
     let style: SidebarRowStyle
     let actions: SidebarRowActions
+    let separatesTopSessions: Bool
 
     func makeCoordinator() -> SessionSidebarCoordinator {
         SessionSidebarCoordinator(windowRuntime: windowRuntime, store: store, style: style, actions: actions)
@@ -63,6 +66,8 @@ struct SessionSidebarOutline: NSViewRepresentable {
         outline.setDraggingSourceOperationMask(.move, forLocal: true)
         outline.dataSource = context.coordinator
         outline.delegate = context.coordinator
+        outline.separatorLine.autoresizingMask = [.width]
+        outline.addSubview(outline.separatorLine)
 
         let scroll = NSScrollView()
         scroll.documentView = outline
@@ -79,7 +84,73 @@ struct SessionSidebarOutline: NSViewRepresentable {
     }
 }
 
-final class SessionSidebarOutlineView: NSOutlineView {}
+final class SessionSidebarOutlineView: NSOutlineView {
+    let separatorLine = SidebarSeparatorLine()
+    /// The first Session below the top ones, or nil for no line.
+    weak var sessionBelowSeparator: SessionRuntime?
+
+    /// The outline moves its rows here when it enters a window or changes its
+    /// style, after the coordinator's `apply`. An expand, collapse or move
+    /// causes no layout, so `apply` places the line too.
+    override func layout() {
+        super.layout()
+        placeSeparator()
+    }
+
+    /// Puts the line over the last point of the row above
+    /// `sessionBelowSeparator`, which is that Session's last Pane row while it
+    /// is expanded.
+    func placeSeparator() {
+        let row = sessionBelowSeparator.map { self.row(forItem: $0) } ?? -1
+        guard row >= 0 else {
+            if !separatorLine.isHidden { separatorLine.isHidden = true }
+            return
+        }
+        let frame = NSRect(x: 0, y: rect(ofRow: row).minY - 1, width: bounds.width, height: 1)
+        if separatorLine.frame != frame { separatorLine.frame = frame }
+        if separatorLine.isHidden { separatorLine.isHidden = false }
+    }
+}
+
+/// The line under the top Sessions (#0967). Decoration only: it is no row or
+/// item, takes no clicks or drags and isn't read by VoiceOver.
+final class SidebarSeparatorLine: NSView {
+    var color: NSColor = .separatorColor {
+        didSet {
+            if color != oldValue { needsDisplay = true }
+        }
+    }
+    var inset: CGFloat = 0 {
+        didSet {
+            if inset != oldValue { needsDisplay = true }
+        }
+    }
+
+    init() {
+        super.init(frame: .zero)
+        isHidden = true
+        setAccessibilityElement(false)
+        // As a constraint, the autoresizing mask keeps the distance from the
+        // line's right edge to the outline's, which is the outline's whole
+        // width while the hidden line has none. The Sidebar's column could
+        // then never get narrower than that.
+        translatesAutoresizingMaskIntoConstraints = false
+        // The outline adds its row views above this one, and a themed row
+        // fills its whole background, so the line needs a higher layer.
+        wantsLayer = true
+        layer?.zPosition = 1
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    override func draw(_ dirtyRect: NSRect) {
+        color.setFill()
+        bounds.insetBy(dx: inset, dy: 0).fill(using: .sourceOver)
+    }
+}
 
 final class SessionSidebarCoordinator: NSObject, NSOutlineViewDataSource, NSOutlineViewDelegate {
     private static let sessionCellID = NSUserInterfaceItemIdentifier("session-cell")
@@ -92,6 +163,8 @@ final class SessionSidebarCoordinator: NSObject, NSOutlineViewDataSource, NSOutl
     let store: AppStateStore
     private(set) var style: SidebarRowStyle
     private(set) var actions: SidebarRowActions
+    /// "Move sessions you work in into the top 5" is on.
+    var separatesTopSessions = false
     /// What the outline shows: the Sessions and each Session's Panes as of
     /// the last reload or move. The data source answers from these, never from the
     /// live model, so the outline's row indices always match its own items.
@@ -118,6 +191,7 @@ final class SessionSidebarCoordinator: NSObject, NSOutlineViewDataSource, NSOutl
 
     func update(representable: SessionSidebarOutline, outline: NSOutlineView) {
         actions = representable.actions
+        separatesTopSessions = representable.separatesTopSessions
         apply(outline: outline, style: representable.style)
     }
 
@@ -194,6 +268,18 @@ final class SessionSidebarCoordinator: NSObject, NSOutlineViewDataSource, NSOutl
                 outline.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
             }
         }
+
+        updateSeparator(of: outline)
+    }
+
+    private func updateSeparator(of outline: NSOutlineView) {
+        guard let outline = outline as? SessionSidebarOutlineView else { return }
+        outline.separatorLine.color = style.divider.map(NSColor.init) ?? .separatorColor
+        outline.separatorLine.inset = isRail ? 8 : 12
+        outline.sessionBelowSeparator = SessionPromotion
+            .separatorIndex(sessionCount: sessions.count, isOn: separatesTopSessions)
+            .map { sessions[$0 + 1] }
+        outline.placeSeparator()
     }
 
     /// The outline asks the data source for children only after `endUpdates`,

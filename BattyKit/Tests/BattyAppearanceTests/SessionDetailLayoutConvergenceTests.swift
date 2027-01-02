@@ -306,9 +306,13 @@ struct SessionDetailLayoutConvergenceTests {
 
     /// The Sidebar outline's structure calls (reload, move, expand, collapse) run
     /// in its representable's update, inside the hosting tree's layout. Each
-    /// structural change must still settle.
+    /// structural change must still settle, also while it shows or moves the
+    /// separator under the 5th Session.
     @Test func sidebarStructureChangesConverge() async throws {
-        let fixture = makeFixture()
+        let testDefaults = TestDefaults()
+        defer { testDefaults.tearDown() }
+        testDefaults.defaults.set(true, forKey: SettingsPreference.autoPromoteSessionsKey)
+        let fixture = makeFixture(store: AppStateStore(preferences: testDefaults.defaults))
         defer { fixture.tearDown() }
         let windowRuntime = fixture.windowRuntime
         _ = await fixture.probe.settle()
@@ -336,7 +340,9 @@ struct SessionDetailLayoutConvergenceTests {
         await step("split") { withoutAnimation { _ = fixture.store.splitPane(id: paneID, direction: .horizontal) } }
         #expect(selected.tree.visiblePanes.count == 2)
         await step("move") { windowRuntime.moveSessions(fromOffsets: IndexSet(integer: 0), toOffset: 3) }
+        #expect(outline.separatorLine.isHidden)
         await step("add Sessions") { for _ in 0..<3 { _ = windowRuntime.addSession() } }
+        #expect(!outline.separatorLine.isHidden)
         let promoted = windowRuntime.sessions[7]
         await step("promote") { windowRuntime.noteSessionWorked(id: promoted.id) }
         #expect(windowRuntime.sessions.firstIndex { $0 === promoted } == SessionPromotion.topCount - 1)

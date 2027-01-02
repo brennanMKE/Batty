@@ -14,6 +14,7 @@ public struct SessionSidebarView: View {
     @State private var symbolSessionID: UUID?
     @State private var backgroundSettingsPaneID: UUID?
     @State private var backgroundSettingsSessionID: UUID?
+    @AppStorage private var separatesTopSessions: Bool
 
     private var sidebarFill: Color? {
         WindowSeeThrough.sidebarFill(isSeeThrough: windowIsSeeThrough, chromeBackground: themeChrome?.chromeBackground)
@@ -22,6 +23,11 @@ public struct SessionSidebarView: View {
     public init(store: AppStateStore, windowRuntime: WindowRuntime) {
         self.store = store
         self.windowRuntime = windowRuntime
+        _separatesTopSessions = AppStorage(
+            wrappedValue: SettingsPreference.defaultAutoPromoteSessions,
+            SettingsPreference.autoPromoteSessionsKey,
+            store: store.preferences
+        )
     }
 
     static let rowBackgroundProblemMessage = String(localized: "This Project's background image couldn't be used. Edit the Project to choose it again.")
@@ -124,7 +130,8 @@ public struct SessionSidebarView: View {
                 selectionTint: WindowSeeThrough.sidebarSelectionTint(
                     isSeeThrough: windowIsSeeThrough,
                     themeTint: themeChrome?.sidebarSelectionTint
-                )
+                ),
+                divider: themeChrome?.divider
             ),
             actions: SidebarRowActions(
                 onRename: { session in
@@ -136,7 +143,8 @@ public struct SessionSidebarView: View {
                 onSetSymbol: { id in open { symbolSessionID = id } },
                 onBackground: { id in open { backgroundSettingsSessionID = id } },
                 onPaneBackground: { id in open { backgroundSettingsPaneID = id } }
-            )
+            ),
+            separatesTopSessions: separatesTopSessions
         )
         .background(sidebarFill ?? Color.clear)
         .navigationTitle(Text(verbatim: "Batty"))

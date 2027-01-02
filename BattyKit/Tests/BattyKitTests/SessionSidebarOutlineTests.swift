@@ -202,13 +202,15 @@ struct SessionSidebarOutlineTests {
         defer { reference.tearDown() }
         let outline = try #require(await settled(fixture))
         let coordinator = try coordinator(of: outline)
-        let titles = fixture.windowRuntime.sessions.map(\.title)
-        #expect(titles == reference.windowRuntime.sessions.map(\.title))
+        let ids = fixture.windowRuntime.sessions.map(\.id)
+        let referenceIDs = reference.windowRuntime.sessions.map(\.id)
+        #expect(ids.count == referenceIDs.count)
 
         coordinator.moveSession(from: 0, toRootIndex: 3)
         reference.windowRuntime.moveSessions(fromOffsets: IndexSet(integer: 0), toOffset: 3)
-        #expect(fixture.windowRuntime.sessions.map(\.title) == reference.windowRuntime.sessions.map(\.title))
-        #expect(fixture.windowRuntime.sessions.map(\.title) != titles)
+        let order = fixture.windowRuntime.sessions.map { ids.firstIndex(of: $0.id) }
+        #expect(order == reference.windowRuntime.sessions.map { referenceIDs.firstIndex(of: $0.id) })
+        #expect(order == [1, 2, 0, 3])
     }
 
     /// #0637: a Reminder adds only a fixed-size glyph to its row, so every
@@ -385,12 +387,15 @@ struct SessionSidebarOutlineTests {
         fixture.windowRuntime.sidebarStyle = .symbols
         let outline = try #require(await settled(fixture))
         let coordinator = try coordinator(of: outline)
-        let titles = fixture.windowRuntime.sessions.map(\.title)
+        // Not the titles: a shell's first folder report makes a default title
+        // again from the Session's index, which the move changed.
+        let ids = fixture.windowRuntime.sessions.map(\.id)
         coordinator.moveSession(from: 0, toRootIndex: 3)
         await fixture.probe.settleConverged()
-        #expect(fixture.windowRuntime.sessions.map(\.title) == [titles[1], titles[2], titles[0], titles[3]])
-        let shown = (0..<outline.numberOfChildren(ofItem: nil)).map { (outline.child($0, ofItem: nil) as? SessionRuntime)?.title }
-        #expect(shown == fixture.windowRuntime.sessions.map(\.title))
+        let moved = [ids[1], ids[2], ids[0], ids[3]]
+        #expect(fixture.windowRuntime.sessions.map(\.id) == moved)
+        let shown = (0..<outline.numberOfChildren(ofItem: nil)).map { (outline.child($0, ofItem: nil) as? SessionRuntime)?.id }
+        #expect(shown == moved)
     }
 
     @Test(.disabled("A headless NSHostingView cell exposes no SwiftUI accessibility children; BattyUITests/SidebarRailTests reads session-row.<title> in the rail"))

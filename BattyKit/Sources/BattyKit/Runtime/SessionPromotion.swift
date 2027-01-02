@@ -11,6 +11,13 @@ nonisolated enum SessionPromotion {
     static let topCount = 5
     static let dwellInterval: Duration = .seconds(10)
 
+    /// The index of the Session that the Sidebar's separator goes under
+    /// (#0967), or nil while the setting is off or no Session is below the
+    /// top slots.
+    static func separatorIndex(sessionCount: Int, isOn: Bool, topCount: Int = topCount) -> Int? {
+        isOn && sessionCount > topCount ? topCount - 1 : nil
+    }
+
     /// The new order, or nil when nothing moves: `id` is absent, already in
     /// the top `topCount`, or there are no more Sessions than top slots.
     /// A top Session with no recorded work counts as older than any with
