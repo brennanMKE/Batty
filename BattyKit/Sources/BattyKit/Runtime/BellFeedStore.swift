@@ -242,14 +242,15 @@ public final class BellFeedStore {
     public internal(set) var ratingVerdicts: [UUID: BellRatingVerdict] = [:]
 
     /// Called with the ids of rows that left the Feed: Tab removal, Clear
-    /// Read, or cap eviction. Not called for a collapse (same row id) or
-    /// `updateSummary`. Set by `AppStateStore` to cancel those rows'
-    /// summarizations.
+    /// Read, a permission prompt that is gone, or cap eviction. Not called for
+    /// a collapse (same row id) or `updateSummary`. Set by `AppStateStore` to
+    /// cancel those rows' summarizations.
     @ObservationIgnored var onEntriesRemoved: ((Set<UUID>) -> Void)?
     /// Called with the ids of rows the user has dealt with: marked read,
     /// cleared, their Tab visited, come back to, or closed. `AppStateStore`
     /// withdraws their banners. A row the cap pushes out isn't among them,
-    /// since its alert still waits.
+    /// since its alert still waits, nor is a permission prompt's unread row
+    /// whose Tab closes.
     @ObservationIgnored var onEntriesSettled: ((Set<UUID>) -> Void)?
     /// Called with the unread rows the cap pushed out, whose unseen counts
     /// `AppStateStore` then lowers. `onEntriesRemoved` names them too.
@@ -493,10 +494,11 @@ public final class BellFeedStore {
         entries.lazy.filter { !$0.seen && $0.tabID == tabID }.count
     }
 
+    /// Of the rows that `removeEntries(matchingTabIDs:)` would drop.
     public func rowCounts(matchingTabIDs tabIDs: Set<UUID>) -> (total: Int, unread: Int) {
         var total = 0
         var unread = 0
-        for entry in entries where tabIDs.contains(entry.tabID) {
+        for entry in entries where entry.prompt == nil && tabIDs.contains(entry.tabID) {
             total += 1
             if !entry.seen { unread += 1 }
         }
@@ -511,14 +513,18 @@ public final class BellFeedStore {
         entries.lazy.filter { !$0.seen && $0.sessionID == sessionID }.count
     }
 
+    /// Drops the rows of these Tabs, which were visited or are closing. A
+    /// permission prompt's row stays, since the prompt still waits on its
+    /// server: it leaves when the prompt is gone.
     @discardableResult
     public func removeEntries(matchingTabIDs tabIDs: Set<UUID>) -> [BellFeedEntry] {
         guard !tabIDs.isEmpty else { return [] }
-        let removed = entries.filter { tabIDs.contains($0.tabID) }
+        func leaves(_ entry: BellFeedEntry) -> Bool { entry.prompt == nil && tabIDs.contains(entry.tabID) }
+        let removed = entries.filter(leaves)
         // `removeAll` writes even on no match, and an @Observable write
         // notifies; this runs on every terminal click (#0556).
         guard !removed.isEmpty else { return [] }
-        entries.removeAll { tabIDs.contains($0.tabID) }
+        entries.removeAll(where: leaves)
         settle(Set(removed.map(\.id)))
         noteRemoved(removed)
         return removed

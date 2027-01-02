@@ -22,7 +22,8 @@ The server must be a Mac whose Belfry supports this, and it must allow your Mac 
 
 - **An entry in the Bell Feed.** If the server knows which terminal caused the prompt and you have that terminal open, the entry is on its Pane, and clicking it takes you there. Otherwise the entry has the server's name, and its text says what is known about where the prompt comes from.
 - **A notification,** as soon as the details are known, and after about four seconds at the latest. Several prompts at once give one. If the prompt isn't on a Pane, or several come at once, the notification shows only while Batty is in the background.
-- **When the prompt is gone,** its entry and its notification go too. The same prompt never comes back after you read its entry or visited its Tab.
+- **After you visit the Tab,** the entry stays in the Bell Feed as read until the prompt is gone. If you close the Tab, the entry has the server's name instead, unless another Tab shows the same terminal.
+- **When the prompt is gone,** its entry and its notification go too. **Clear Read** removes an entry that is read before that, and the same prompt doesn't come back.
 
 A muted Session still lists the prompts of its terminals, as unread entries with the usual badges, but silently: no sound and no notification, also not when you unmute it later. Only if you open Batty again while the prompt still waits, an unmuted Session notifies you of it once. Its bells still add nothing.
 

@@ -289,6 +289,43 @@ struct BellFeedVisitTests {
         #expect(f.messages == ["a1", "a2", "b1", "b1 read"])
     }
 
+    // MARK: - Permission prompts
+
+    /// An unread entry of a permission prompt (#1354) on `b1`.
+    private func addPrompt(_ f: Fixture) throws -> UUID {
+        let ref = PromptRef(pin: "aa11", id: "p-1", serverName: "studio")
+        let place = try #require(f.window.locate(tabID: f.b1))
+        f.store.bellFeed.record(BellFeedEntry(id: ref.entryID, timestamp: Date(), windowID: f.window.id.value, sessionID: place.session.id,
+                                              paneID: place.pane.id, tabID: f.b1, surfaceID: f.b1, message: "prompt", source: .remote, prompt: ref))
+        f.window.propagateUnseenForced(at: place)
+        #expect(f.target.unseenBellCount == 4 && f.paneB.unseenBellCount == 2, "precondition")
+        return ref.entryID
+    }
+
+    @Test func aVisitRemovesTheBellsBesideAPrompt() throws {
+        let f = try makeFixture()
+        let id = try addPrompt(f)
+        f.window.selectSessionFromSidebar(id: f.target.id)
+        #expect(f.messages == ["a1", "a2", "prompt"])
+        #expect(f.entries(for: f.b1).map(\.id) == [id] && f.entries(for: f.b1).allSatisfy(\.seen))
+        #expect(f.target.unseenBellCount == 2 && f.paneB.unseenBellCount == 0)
+    }
+
+    @Test func aSecondVisitWithOnlyAReadPromptDoesNotWriteTheFeed() throws {
+        let f = try makeFixture()
+        let id = try addPrompt(f)
+        f.window.selectSessionFromSidebar(id: f.target.id)
+        let tab = try #require(f.window.locate(tabID: f.b1)?.tab)
+        let changed = VisitChangeFlag()
+        withObservationTracking {
+            _ = f.store.bellFeed.entries
+            _ = (tab.unseenBellCount, f.paneB.unseenBellCount, f.target.unseenBellCount)
+        } onChange: { changed.fired = true }
+        f.store.focusPane(containingTabID: f.b1)
+        #expect(!changed.fired)
+        #expect(f.entries(for: f.b1).map(\.id) == [id])
+    }
+
     // MARK: - Not visits
 
     @Test func selectionFallbackAfterClosingTheSelectedSessionMarksSeenAndKeepsRows() throws {

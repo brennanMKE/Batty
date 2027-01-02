@@ -110,6 +110,19 @@ struct PromptFeedEntryTests {
         #expect(feed.entries == [row])
     }
 
+    /// A visit and a close both remove by Tab.
+    @Test func removingByTabLeavesPrompts() {
+        let tab = UUID(), row = entry(tab: tab), bell = entry(nil, "bell", tab: tab), feed = BellFeedStore(entries: [row, bell])
+        #expect(feed.rowCounts(matchingTabIDs: [tab]) == (1, 1), "what the CLI says was removed")
+        #expect(feed.removeEntries(matchingTabIDs: [tab]) == [bell])
+        #expect(feed.entries == [row] && feed.unseenCount == 1)
+        var calls = 0
+        feed.onEntriesSettled = { _ in calls += 1 }
+        feed.onEntriesRemoved = { _ in calls += 1 }
+        let count = writes(feed) { #expect(feed.removeEntries(matchingTabIDs: [tab]).isEmpty) }
+        #expect(count == 0 && calls == 0)
+    }
+
     @Test func aBellWithTheSameTextDoesNotJoinAPrompt() {
         let tab = UUID(), row = entry(tab: tab), feed = BellFeedStore(entries: [row])
         let bell = entry(nil, tab: tab, at: 1)

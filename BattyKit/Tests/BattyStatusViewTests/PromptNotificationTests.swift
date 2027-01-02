@@ -320,4 +320,110 @@ struct PromptNotificationTests {
         await f.wait(.seconds(4))
         #expect(f.notifier.withoutTab.map(\.identifier) == ["p-1", "p-2"].map { PromptRef(pin: "aa11", id: $0).entryID.uuidString })
     }
+
+    // MARK: - Clicks
+
+    /// Its Tab was closed meanwhile. The notification still names that Tab and its Session.
+    @Test(arguments: [true, false])
+    func aClickGoesWhereTheEntryIsNow(hasOtherTab: Bool) throws {
+        let f = try F()
+        defer { f.tearDown() }
+        let pane = f.addSession().tree.allPanes[0], home = f.session.id, window = f.store.windows[0]
+        let other = hasOtherTab ? try f.openTab("t1", controls: false) : nil
+        let closing = try f.openTab("t1", in: pane)
+        try f.openTab("t2")
+        try f.send([F.prompt(terminal: "t1")])
+        let click = try #require(f.notifier.clicks.first), id = try #require(f.entry()?.id)
+        #expect(click.tabID == closing.id, "precondition")
+        f.store.closeTab(id: closing.id)
+        #expect(f.store.notificationTapRoute(for: click) == .jumpToEntry(id))
+        f.store.handleNotificationTap(click)
+        #expect(window.selectedSessionID == home && f.entry()?.seen == true && f.feed.unseenCount == 0)
+        #expect(f.entry()?.tabID == other?.id ?? BellFeedEntry.systemID)
+        if let other { #expect(window.locate(tabID: other.id)?.isFocused == true) }
+    }
+
+    @Test func aClickOnTheOneForTwoGoesToTheNewest() throws {
+        let f = try F()
+        defer { f.tearDown() }
+        let older = try f.openTab("t2"), newest = try f.openTab("t1", in: f.addSession().tree.allPanes[0])
+        try f.send([F.prompt("p-2", terminal: "t2", age: 20), F.prompt(terminal: "t1")])
+        let summary = try #require(f.notifier.summaries.first?.id)
+        f.store.handleNotificationTap(try #require(f.notifier.clicks.first))
+        #expect(f.store.windows[0].locate(tabID: newest.id)?.isFocused == true)
+        #expect(f.entry()?.seen == true && f.entry("p-2")?.seen == false && f.counts(older) == [1, 1, 1])
+        #expect(!f.notifier.withdrawn.contains(summary))
+        f.store.markBellSeen(id: try #require(f.entry("p-2")?.id))
+        #expect(f.notifier.withdrawn.contains(summary) && f.feed.entries.count == 2)
+    }
+
+    @Test func aClickOnTheOneForTwoOnOneTabReadsBoth() throws {
+        let f = try F()
+        defer { f.tearDown() }
+        let tab = try f.openTab("t1", in: f.addSession().tree.allPanes[0])
+        try f.send([F.prompt(terminal: "t1"), F.prompt("p-2", terminal: "t1")])
+        let summary = try #require(f.notifier.summaries.first?.id)
+        f.store.handleNotificationTap(try #require(f.notifier.clicks.first))
+        #expect(f.store.windows[0].locate(tabID: tab.id)?.isFocused == true && f.counts(tab) == [0, 0, 0])
+        #expect(f.feed.entries.count == 2 && f.feed.unseenCount == 0 && f.notifier.withdrawn.contains(summary))
+    }
+
+    @Test func aClickOnTheOneForTwoWithoutATabReadsTheNewest() throws {
+        let f = try F()
+        defer { f.tearDown() }
+        let front = try #require(f.firstTab)
+        try f.send([F.prompt("p-2", age: 20), F.prompt()])
+        let summary = try #require(f.notifier.summaries.first?.id)
+        f.store.handleNotificationTap(try #require(f.notifier.clicks.first))
+        #expect(f.entry()?.seen == true && f.entry("p-2")?.seen == false && f.feed.entries.count == 2)
+        #expect(f.store.windows[0].locate(tabID: front.id)?.isFocused == true && !f.notifier.withdrawn.contains(summary))
+    }
+
+    /// The other one still waits.
+    @Test(arguments: [true, false])
+    func aClickOnTheOneForTwoAfterTheNewestIsGone(onTabs: Bool) throws {
+        let f = try F()
+        defer { f.tearDown() }
+        let newest = try f.openTab("t1", in: f.addSession().tree.allPanes[0]), front = try f.openTab("t2"), window = f.store.windows[0]
+        let other = F.prompt("p-2", terminal: onTabs ? "t2" : nil, age: 20)
+        try f.send([other, F.prompt(terminal: onTabs ? "t1" : nil)])
+        #expect(f.notifier.summaries.count == 1 && window.locate(tabID: front.id)?.isFocused == true, "precondition")
+        try f.send([other])
+        let click = try #require(f.notifier.clicks.first)
+        #expect(f.store.notificationTapRoute(for: click) == (onTabs ? .openTab(newest.id) : .activateOnly))
+        f.store.handleNotificationTap(click)
+        #expect(window.locate(tabID: (onTabs ? newest : front).id)?.isFocused == true)
+        #expect(f.feed.entries.map(\.prompt?.id) == ["p-2"] && f.entry("p-2")?.seen == false)
+    }
+
+    nonisolated enum OldPlace: CaseIterable, Sendable {
+        case tabOpen, tabClosed, sessionClosed, neverOnTab
+    }
+
+    @Test(arguments: OldPlace.allCases)
+    func aClickOnAnOldNotificationAfterItsPromptIsGone(place: OldPlace) throws {
+        let f = try F()
+        defer { f.tearDown() }
+        let session = f.addSession(), other = try #require(f.firstTab)
+        let tab = try f.openTab("t1", in: session.tree.allPanes[0])
+        try f.send([F.prompt(terminal: place == .neverOnTab ? nil : "t1")])
+        try f.send([F.prompt("p-2", terminal: "t0")])
+        #expect(f.feed.entries.map(\.prompt?.id) == ["p-2"], "precondition")
+        let route: NotificationTapRoute
+        switch place {
+        case .tabOpen: route = .openTab(tab.id)
+        case .tabClosed:
+            f.store.closeTab(id: tab.id)
+            route = .openSession(session.id)
+        case .sessionClosed:
+            f.store.removeSession(id: session.id)
+            route = .activateOnly
+        case .neverOnTab: route = .activateOnly
+        }
+        let click = try #require(f.notifier.clicks.first)
+        #expect(f.store.notificationTapRoute(for: click) == route)
+        f.store.handleNotificationTap(click)
+        #expect(f.store.windows[0].selectedSessionID == (route == .activateOnly ? f.session.id : session.id))
+        #expect(f.feed.entries.map(\.prompt?.id) == ["p-2"] && f.entry("p-2")?.seen == false && f.counts(other) == [1, 1, 1])
+    }
 }

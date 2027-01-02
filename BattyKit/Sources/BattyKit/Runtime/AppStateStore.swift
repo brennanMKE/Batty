@@ -4189,6 +4189,7 @@ public final class AppStateStore {
                 self?.remoteEndsInFlight[id] = nil
                 self?.remoteClosesInFlight.removeValue(forKey: id)?.drop()
             }
+            self?.movePromptEntries(offClosing: ids)
         }
         window.tabsClosedHandler = { [weak self] session in
             self?.dropAutomaticLook(for: session)

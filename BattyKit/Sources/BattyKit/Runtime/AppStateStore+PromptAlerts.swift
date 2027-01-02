@@ -110,18 +110,29 @@ extension AppStateStore {
     }
 
     /// Makes the text and the place of every prompt's entry again. One that
-    /// left the Feed stays away.
-    private func refreshPromptEntries() {
+    /// left the Feed stays away. None is put on a Tab that is `closing`.
+    private func refreshPromptEntries(closing: Set<UUID> = []) {
         let servers = Dictionary(remoteServerDirectory.servers.map { ($0.pin, $0) }, uniquingKeysWith: { first, _ in first })
         for entry in bellFeed.entries {
             guard let ref = entry.prompt, let server = ref.pin.flatMap({ servers[$0] }),
                   let prompt = promptAlerts.prompt(pin: server.pin, id: ref.id) else { continue }
-            refreshPromptEntry(entry, prompt, on: server)
+            refreshPromptEntry(entry, prompt, on: server, closing: closing)
         }
     }
 
-    private func refreshPromptEntry(_ entry: BellFeedEntry, _ prompt: PermissionPrompt, on server: RemoteServerRef) {
-        let place = promptPlace(of: prompt, pin: server.pin, current: entry.tabID)
+    /// Moves the prompts' entries off Tabs that are closing and still in the
+    /// model, read or unread as they are: to another Tab of the terminal, else
+    /// to the server.
+    func movePromptEntries(offClosing tabIDs: Set<UUID>) {
+        func areThere() -> [BellFeedEntry] { bellFeed.entries.filter { $0.prompt != nil && tabIDs.contains($0.tabID) } }
+        guard !areThere().isEmpty else { return }
+        refreshPromptEntries(closing: tabIDs)
+        // Of a server or a prompt that Batty no longer knows. No entry may point to a closed Tab.
+        removePromptEntries(Set(areThere().map(\.id)))
+    }
+
+    private func refreshPromptEntry(_ entry: BellFeedEntry, _ prompt: PermissionPrompt, on server: RemoteServerRef, closing: Set<UUID>) {
+        let place = promptPlace(of: prompt, pin: server.pin, current: entry.tabID, closing: closing)
         if place?.location.session.id != entry.sessionID { settleIfMuted(entry.id, at: place) }
         var new = entry
         new.message = promptText(prompt, on: server, hasTab: place != nil)
@@ -161,11 +172,12 @@ extension AppStateStore {
 
     /// The Tab that shows the prompt's terminal; nil when none does, and the
     /// entry belongs to the server. With several, the one the entry is on
-    /// keeps it, else the one in control gets it.
-    private func promptPlace(of prompt: PermissionPrompt, pin: String, current: UUID?) -> PromptPlace? {
+    /// keeps it, else the one in control gets it. A Tab that is `closing`
+    /// doesn't count.
+    private func promptPlace(of prompt: PermissionPrompt, pin: String, current: UUID?, closing: Set<UUID> = []) -> PromptPlace? {
         // Only this origin comes with a proven terminal.
         guard prompt.origin == .thisServer, let terminalID = prompt.terminalID else { return nil }
-        let tabs = remoteCLIOpenTabs().filter { $0.pin == pin && $0.terminalID == terminalID }
+        let tabs = remoteCLIOpenTabs().filter { $0.pin == pin && $0.terminalID == terminalID && !closing.contains($0.tabID) }
         guard let tabID = (tabs.first { $0.tabID == current } ?? tabs.first(where: \.isController) ?? tabs.first)?.tabID,
               let window = window(holdingTab: tabID), let location = window.locate(tabID: tabID) else { return nil }
         return PromptPlace(window: window, location: location)

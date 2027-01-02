@@ -26,7 +26,7 @@ A bell in the tab you're looking at while Batty is in front shows nothing: no do
 
 ## Clearing notifications
 
-Bells clear automatically when you visit the tab they rang in. Clicking the terminal or the chip, hitting a tab or session hotkey, jumping panes with `Cmd-Option-←/→/↑/↓`, clicking a session in the sidebar, clicking a feed row, pressing `Cmd-Option-J`, or running `batty session|pane|tab focus` or `batty bell jump` removes that tab's rows from the bell feed and decrements the sidebar badge to match. When focus lands on a tab only because something else closed, its bells are marked read and their rows stay. A bell's banner also leaves Notification Center once you have visited the tab, marked the bell read or closed the tab; clicking a banner that is still there opens its tab, or its session if the tab is closed.
+Bells clear automatically when you visit the tab they rang in. Clicking the terminal or the chip, hitting a tab or session hotkey, jumping panes with `Cmd-Option-←/→/↑/↓`, clicking a session in the sidebar, clicking a feed row, pressing `Cmd-Option-J`, or running `batty session|pane|tab focus` or `batty bell jump` removes that tab's bells from the bell feed and decrements the sidebar badge to match. When focus lands on a tab only because something else closed, its bells are marked read and their rows stay. A bell's banner also leaves Notification Center once you have visited the tab, marked the bell read or closed the tab; clicking a banner that is still there opens its tab, or its session if the tab is closed.
 
 For a fresh slate, choose **Window > Mark All Bells Read** (or **Mark All Read** in the bell feed's header). Every unread count zeroes and every feed row is marked read in one shot; the rows stay in the feed.
 
@@ -39,7 +39,7 @@ From a terminal: `batty bell list --unread` shows what rang, `batty bell clear` 
 Press `Cmd-Shift-B` (or click the toolbar bell button) to open the bell feed popover. It lists the bells you didn't see when they rang, newest first. Press `Cmd-Option-J` (**Window > Jump to Latest Unread Bell**) to go straight to the newest unread bell; press it again for the next one.
 
 - Click a row to jump to the tab — selection and focus follow automatically.
-- Entries for closed tabs, panes, or sessions disappear on their own. You won't see a stale row pointing at something that's gone.
+- Bells of closed tabs, panes, or sessions disappear on their own. You won't see a stale row pointing at something that's gone.
 - With [Keep terminals running](13-keep-terminals-running.md) on, unread rows and their badges are back when Batty opens again. Read rows aren't.
 - What rang while Batty was closed is there too, one row for each tab, with the time it rang. If several tabs rang while Batty isn't in front, one macOS notification says how many.
 

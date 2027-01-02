@@ -15,13 +15,34 @@ final class PromptNotifierSpy: BellNotifying {
     private(set) var withoutTab: [(title: String, body: String, identifier: String)] = []
     private(set) var summaries: [(body: String, newest: BellFeedEntry, id: UUID)] = []
     private(set) var withdrawn: Set<UUID> = []
+    /// What a click on each of them tells Batty, in the order they came.
+    private(set) var clicks: [NotificationTapPayload] = []
 
     var count: Int { onTabs.count + withoutTab.count + summaries.count }
 
-    func post(for entry: BellFeedEntry, banner: BellBannerText, playSound: Bool) { onTabs.append((entry, banner)) }
+    func post(for entry: BellFeedEntry, banner: BellBannerText, playSound: Bool) {
+        onTabs.append((entry, banner))
+        clicks.append(NotificationTapPayload(userInfo: BellNotifier.bellUserInfo(for: entry)))
+    }
+
     func withdraw(entryIDs: [UUID]) { withdrawn.formUnion(entryIDs) }
-    func postWithoutTab(title: String, body: String, identifier: String) { withoutTab.append((title, body, identifier)) }
-    func postMissedSummary(_ body: String, newest: BellFeedEntry, id: UUID) { summaries.append((body, newest, id)) }
+    func postWithoutTab(title: String, body: String, identifier: String) {
+        withoutTab.append((title, body, identifier))
+        clicks.append(NotificationTapPayload(userInfo: [BellNotifier.entryIdUserInfoKey: identifier]))
+    }
+
+    func postMissedSummary(_ body: String, newest: BellFeedEntry, id: UUID) {
+        summaries.append((body, newest, id))
+        clicks.append(NotificationTapPayload(userInfo: BellNotifier.bellUserInfo(for: newest)))
+    }
+}
+
+/// A Session with two Panes side by side; the left one has one Tab.
+@MainActor
+struct PromptTwoPanes {
+    let session: SessionRuntime
+    let left: PaneRuntime
+    let right: PaneRuntime
 }
 
 /// A store with the setting on and two paired servers that offer `prompts/1`,
@@ -74,6 +95,13 @@ final class PromptAlertFixture {
     /// Another Session, whose Pane takes Tabs.
     func addSession() -> SessionRuntime {
         store.windows[0].addSession(tab: TabRuntime(hostBridgeFactory: .disabled), selects: false)
+    }
+
+    /// Another Session, which isn't selected.
+    func addTwoPanes() throws -> PromptTwoPanes {
+        let session = addSession(), left = session.tree.allPanes[0]
+        let id = try #require(store.splitPane(id: left.id, direction: .horizontal))
+        return PromptTwoPanes(session: session, left: left, right: try #require(session.tree.allPanes.first { $0.id == id }))
     }
 
     func subscription(_ pin: String = "aa11") -> FakeRemoteSubscription? {

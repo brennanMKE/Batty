@@ -1891,8 +1891,9 @@ public final class WindowRuntime {
     // MARK: - Bell state (per-window tab-level counters)
 
     /// A user visit to the focused Tab of the selected Session: marks its
-    /// rows seen, then removes every row for that Tab from the Bell Feed,
-    /// and the Session's fired Reminder from its list (#0556). Call only from event-origin navigation (Sidebar clicks,
+    /// rows seen, then removes every row for that Tab from the Bell Feed
+    /// except a permission prompt's, which stays as read until the prompt is
+    /// gone, and the Session's fired Reminder from its list (#0556). Call only from event-origin navigation (Sidebar clicks,
     /// Cmd-1..9, terminal and chip clicks, Pane/Tab navigation commands,
     /// Open Quickly, Feed jumps, CLI focus verbs, Open Project on an open
     /// Project), never from view-update code: focus that lands somewhere
@@ -2021,7 +2022,8 @@ public final class WindowRuntime {
     }
 
     /// The one per-Tab teardown every close path runs before its Tabs leave
-    /// the model: their Bell Feed rows and unseen counts, an End Remote
+    /// the model: their Bell Feed rows and unseen counts (`tabsClosingHandler`
+    /// moves those of permission prompts elsewhere), an End Remote
     /// Terminal sheet asking about one of them, then their AI Tab-name
     /// suggestions. Terminal view release and non-terminal content
     /// teardown stay with each path's structural step. Called by `closeTab`,
@@ -2064,6 +2066,8 @@ public final class WindowRuntime {
         TerminalSurfaceFocuser.forgetWindow(id)
     }
 
+    /// Leaves the rows and counts of permission prompts, which
+    /// `tabsClosingHandler` moves off the Tabs.
     func cleanUpBellState(forTabIDs tabIDs: Set<UUID>) {
         let removed = bellFeed.removeEntries(matchingTabIDs: tabIDs)
         for entry in removed where !entry.seen {

@@ -542,7 +542,8 @@ Two paths, split by *what flipped focus* (`docs/swiftui-observation-rules.md`):
 | Open Project on an already-open Project | `AppStateStore.openProject` (`.focusExistingOrOpen`) |
 
   Footprint rows (#0290) carry `BellFeedEntry.systemID` as their tab, so
-  no visit removes them.
+  no visit removes them. A permission prompt's row (`BellFeedEntry.prompt`,
+  #1354) stays too, as read, until the prompt is gone (#1387).
 
 - **A fallback** — focus that lands on a tab because the selection
   changed without a visit (for example `removeSession` reselecting a
@@ -599,7 +600,11 @@ tab that no longer exists. The cleanup path (per `#0071`) keeps the
 feed coherent with the live model:
 
 - `BellFeedStore.removeEntries(matchingTabIDs:)` — purges every entry
-  whose `tabID` is in the supplied set and returns the removed entries.
+  whose `tabID` is in the supplied set, except those of permission prompts,
+  and returns the removed entries.
+- `AppStateStore.movePromptEntries(offClosing:)` (#1387) — called through
+  `WindowRuntime.tabsClosingHandler`, moves the permission prompts' entries
+  to another Tab of the terminal, else to the server.
 - `WindowRuntime.cleanUpBellState(forTabIDs:)` — calls
   `removeEntries(matchingTabIDs:)`, then loops over each removed entry
   that was still unseen and runs `decrementUnseen(for:)` so the
