@@ -16,6 +16,9 @@ _$s17BattyGatewayTests*F
 _$s18BattyCommandsTests*FTY*_
 _$s18BattyCommandsTests*FTQ*_
 _$s18BattyCommandsTests*F
+_$s24BattyRemoteCommandsTests*FTY*_
+_$s24BattyRemoteCommandsTests*FTQ*_
+_$s24BattyRemoteCommandsTests*F
 _$s20BattyProjectRunTests*FTY*_
 _$s20BattyProjectRunTests*FTQ*_
 _$s20BattyProjectRunTests*F

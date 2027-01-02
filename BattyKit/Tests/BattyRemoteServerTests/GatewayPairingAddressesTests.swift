@@ -1,6 +1,7 @@
 // GatewayPairingAddressesTests.swift
 
 @testable import BattyGatewayCore
+@testable import BattyGatewayTestSupport
 @testable import BattyKitTestSupport
 import BelfryClient
 import BelfryIdentity

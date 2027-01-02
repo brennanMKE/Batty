@@ -281,10 +281,20 @@ let package = Package(
             dependencies: ["BattyXPCCore", "BattyTestSupport", "BattyTestBootstrap"],
             swiftSettings: swiftSettings
         ),
+        // Fixtures of BattyCLICore, BattyChannelCore and BattyXPCCore that several test targets use.
+        .target(
+            name: "BattyCLITestSupport",
+            dependencies: ["BattyCLICore", "BattyChannelCore", "BattyXPCCore", "BattyTestSupport", "BattyTestBootstrap"],
+            path: "Tests/BattyCLITestSupport",
+            swiftSettings: swiftSettings
+        ),
         // BattyCLICore and BattyChannelCore, which both build only on BattyXPCCore.
         .testTarget(
             name: "BattyCLICoreTests",
-            dependencies: ["BattyCLICore", "BattyChannelCore", "BattyXPCCore", "BattyTestSupport", "BattyTestBootstrap"],
+            dependencies: [
+                "BattyCLICore", "BattyChannelCore", "BattyXPCCore", "BattyCLITestSupport", "BattyTestSupport", "BattyTestBootstrap",
+                .product(name: "BelfryProtocol", package: "Belfry"),
+            ],
             swiftSettings: swiftSettings
         ),
         // PTYShim, HostProtocol and BattyHostCore.
@@ -293,21 +303,56 @@ let package = Package(
             dependencies: ["BattyHostCore", "HostProtocol", "PTYShim", "BattyTestSupport", "BattyTestBootstrap"],
             swiftSettings: swiftSettings
         ),
-        // GatewayProtocol and BattyGatewayCore.
-        .testTarget(
-            name: "BattyGatewayTests",
+        // Fixtures of BattyGatewayCore that the targets below and those of BattyKit use.
+        .target(
+            name: "BattyGatewayTestSupport",
             dependencies: [
                 "GatewayProtocol", "BattyGatewayCore", "BattyXPCCore", "BattyTestSupport", "BattyTestBootstrap",
                 .product(name: "BelfryProtocol", package: "Belfry"),
                 .product(name: "BelfryIdentity", package: "Belfry"),
+                .product(name: "BelfryClient", package: "Belfry"),
+            ],
+            path: "Tests/BattyGatewayTestSupport",
+            swiftSettings: swiftSettings
+        ),
+        // GatewayProtocol and BattyGatewayCore.
+        .testTarget(
+            name: "BattyGatewayTests",
+            dependencies: [
+                "GatewayProtocol", "BattyGatewayCore", "BattyXPCCore", "BattyGatewayTestSupport", "BattyTestSupport", "BattyTestBootstrap",
+                .product(name: "BelfryProtocol", package: "Belfry"),
+                .product(name: "BelfryIdentity", package: "Belfry"),
+                .product(name: "BelfryClient", package: "Belfry"),
             ],
             swiftSettings: swiftSettings
         ),
-        // The batty program.
+        // Fixtures that use the batty program itself. Only for test targets that link `batty`.
+        .target(
+            name: "BattyCommandsTestSupport",
+            dependencies: [
+                "batty", "BattyCLICore", "BattyChannelCore", "BattyXPCCore", "BattyCLITestSupport", "BattyTestSupport", "BattyTestBootstrap",
+                .product(name: "ArgumentParser", package: "swift-argument-parser"),
+            ],
+            path: "Tests/BattyCommandsTestSupport",
+            swiftSettings: swiftSettings
+        ),
+        // The batty program and its MCP server.
         .testTarget(
             name: "BattyCommandsTests",
             dependencies: [
-                "batty", "BattyCLICore", "BattyXPCCore", "BattyTestSupport", "BattyTestBootstrap",
+                "batty", "BattyCLICore", "BattyChannelCore", "BattyXPCCore", "HostProtocol", "BattyCLITestSupport", "BattyCommandsTestSupport",
+                "BattyTestSupport", "BattyTestBootstrap",
+                .product(name: "ArgumentParser", package: "swift-argument-parser"),
+            ],
+            swiftSettings: swiftSettings
+        ),
+        // The batty program in a remote terminal.
+        .testTarget(
+            name: "BattyRemoteCommandsTests",
+            dependencies: [
+                "batty", "BattyCLICore", "BattyChannelCore", "BattyServe", "BattyXPCCore", "PTYShim", "BattyCLITestSupport",
+                "BattyCommandsTestSupport", "BattyTestSupport", "BattyTestBootstrap",
+                .product(name: "BelfryProtocol", package: "Belfry"),
                 .product(name: "ArgumentParser", package: "swift-argument-parser"),
             ],
             swiftSettings: swiftSettings
@@ -341,7 +386,7 @@ let package = Package(
         .target(
             name: "BattyKitTestSupport",
             dependencies: [
-                "BattyHostTestSupport",
+                "BattyGatewayTestSupport", "BattyHostTestSupport",
                 "BattyKit", "BattyChannelCore", "BattyCLICore", "BattyGatewayCore", "BattyHostCore", "BattyServe", "BattyXPCCore",
                 "GatewayProtocol", "HostProtocol", "PTYShim", "BattyTestSupport", "BattyTestBootstrap",
                 .product(name: "BelfryProtocol", package: "Belfry"),
@@ -360,7 +405,7 @@ let package = Package(
         .testTarget(
             name: "BattyProjectRunTests",
             dependencies: [
-                "BattyHostTestSupport",
+                "BattyGatewayTestSupport", "BattyHostTestSupport",
                 "BattyKit", "BattyKitTestSupport", "BattyChannelCore", "BattyXPCCore", "GatewayProtocol", "HostProtocol",
                 "BattyTestSupport", "BattyTestBootstrap",
                 .product(name: "BelfryProtocol", package: "Belfry"),
@@ -386,7 +431,7 @@ let package = Package(
         .testTarget(
             name: "BattyRemoteTerminalTests",
             dependencies: [
-                "BattyHostTestSupport",
+                "BattyCLITestSupport", "BattyGatewayTestSupport", "BattyHostTestSupport",
                 "BattyKit", "BattyKitTestSupport", "batty", "BattyChannelCore", "BattyCLICore", "BattyGatewayCore", "BattyServe",
                 "BattyXPCCore", "GatewayProtocol", "HostProtocol", "BattyTestSupport", "BattyTestBootstrap",
                 .product(name: "BelfryProtocol", package: "Belfry"),
@@ -398,7 +443,7 @@ let package = Package(
         .testTarget(
             name: "BattyRemoteServerTests",
             dependencies: [
-                "BattyHostTestSupport",
+                "BattyCLITestSupport", "BattyGatewayTestSupport", "BattyHostTestSupport",
                 "BattyKit", "BattyKitTestSupport", "batty", "BattyChannelCore", "BattyCLICore", "BattyGatewayCore",
                 "BattyXPCCore", "GatewayProtocol", "HostProtocol", "BattyTestSupport", "BattyTestBootstrap",
                 .product(name: "BelfryProtocol", package: "Belfry"),
@@ -414,9 +459,9 @@ let package = Package(
         .testTarget(
             name: "BattyAgentAccessTests",
             dependencies: [
-                "BattyHostTestSupport",
+                "BattyCLITestSupport", "BattyCommandsTestSupport", "BattyHostTestSupport",
                 "BattyKit", "BattyKitTestSupport", "batty", "BattyChannelCore", "BattyCLICore", "BattyServe", "BattyXPCCore",
-                "GatewayProtocol", "HostProtocol", "PTYShim", "BattyTestSupport", "BattyTestBootstrap",
+                "GatewayProtocol", "HostProtocol", "BattyTestSupport", "BattyTestBootstrap",
                 .product(name: "ArgumentParser", package: "swift-argument-parser"),
                 .product(name: "BelfryProtocol", package: "Belfry"),
                 .product(name: "BelfryIdentity", package: "Belfry"),
@@ -454,7 +499,7 @@ let package = Package(
         .testTarget(
             name: "BattyAppearanceTests",
             dependencies: [
-                "BattyHostTestSupport",
+                "BattyCLITestSupport", "BattyHostTestSupport",
                 "BattyKit", "BattyKitTestSupport", "batty", "BattyChannelCore", "BattyXPCCore", "GatewayProtocol",
                 "BattyTestSupport", "BattyTestBootstrap",
                 .product(name: "BelfryProtocol", package: "Belfry"),
@@ -479,8 +524,8 @@ let package = Package(
         .testTarget(
             name: "BattyKitTests",
             dependencies: [
-                "BattyHostTestSupport",
-                "BattyKit", "BattyKitTestSupport", "batty", "BattyChannelCore", "BattyCLICore", "BattyServe", "BattyXPCCore",
+                "BattyCLITestSupport", "BattyHostTestSupport",
+                "BattyKit", "BattyKitTestSupport", "batty", "BattyChannelCore", "BattyCLICore", "BattyXPCCore",
                 "GatewayProtocol", "BattyTestSupport", "BattyTestBootstrap",
                 .product(name: "ArgumentParser", package: "swift-argument-parser"),
                 .product(name: "BelfryProtocol", package: "Belfry"),

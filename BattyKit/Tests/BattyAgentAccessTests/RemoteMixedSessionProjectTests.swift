@@ -1,6 +1,7 @@
 // RemoteMixedSessionProjectTests.swift
 
 @testable import BattyChannelCore
+@testable import BattyCommandsTestSupport
 @testable import BattyKit
 import Foundation
 import Testing
@@ -32,7 +33,7 @@ struct RemoteMixedSessionProjectTests {
 
     /// What the agent gets, and the Session as `session info` gives it to the agent before and after.
     private func run(_ p: ProgramProjectFixture) async throws -> (dispatch: ChannelDispatch, before: ChannelSession, after: ChannelSession) {
-        let arguments = try MCPToolCatalog(payload: CapabilitiesCommand.buildPayload(flags: MCPToolGroupsTests.remoteOn))
+        let arguments = try MCPToolCatalog(payload: CapabilitiesCommand.buildPayload(flags: MCPToolGroupsFixtures.remoteOn))
             .arguments(forToolName: "project_create", callArguments: Self.call)
         let sending = ScriptedChannelTransport(.noClient)
         _ = try ChannelDispatch(arguments, channel: sending)

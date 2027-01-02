@@ -1,5 +1,6 @@
 // RemoteProgramRequestTests.swift
 
+@testable import BattyCLITestSupport
 @testable import BattyHostTestSupport
 @testable import BattyChannelCore
 @testable import BattyKit

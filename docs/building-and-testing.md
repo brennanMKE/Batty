@@ -61,6 +61,11 @@ Any other action passes through to `xcodebuild` under the Beta scheme, so
   there when it needs no settings, store, view or libghostty; what `BattyKit` uses of it is `package`, the rest stays internal.
   `BattyKit` re-exports them, so its files need no `import`. Their tests go to `BattyHostTerminalTests` and their fixtures to
   `BattyHostTestSupport`; neither may depend on `BattyKit`. A new module goes into `TestSources.sourceFolders`, or the audits miss it.
+- A test that needs no `BattyKit` never goes to one of its ten targets (#1390). `batty` and its MCP server are tested in
+  `BattyCommandsTests`, `batty` in a remote terminal in `BattyRemoteCommandsTests`, the channel and the agent files in
+  `BattyCLICoreTests`. Shared fixtures go to the lowest target that can hold them: `BattyCLITestSupport` (`BattyCLICore`,
+  `BattyChannelCore`, `BattyXPCCore`), `BattyGatewayTestSupport`, `BattyHostTestSupport`, or `BattyCommandsTestSupport` if they
+  use `batty` itself. Only test targets that link `batty` may depend on the last one.
 - A fixture goes to `BattyKitTestSupport` only when a second target needs it, because every edit there builds all ten again.
   It is imported with `@testable import BattyKitTestSupport`.
 - One build at a time in a worktree, always through `./build.sh`, with its own flags. An agent that only reads doesn't build.

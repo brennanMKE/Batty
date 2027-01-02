@@ -1,6 +1,7 @@
 // AgentSetupTests.swift
 
 @testable import BattyCLICore
+@testable import BattyCLITestSupport
 import Foundation
 import Testing
 @testable import BattyKit

@@ -1,6 +1,7 @@
 // TerminalAlertScannerGhosttyTests.swift
 
 import AppKit
+@testable import BattyHostTestSupport
 @testable import BattyKit
 @testable import BattyKitTestSupport
 import Foundation

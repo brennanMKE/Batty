@@ -1,5 +1,6 @@
 // GatewayIdleExitTests.swift
 
+@testable import BattyGatewayTestSupport
 @testable import BattyHostTestSupport
 @testable import BattyKit
 @testable import BattyGatewayCore
@@ -159,7 +160,7 @@ nonisolated struct GatewayIdleExitTests {
         let service = harness.service
         try await harness.connect()
         #expect(try await harness.call(.discoveryStart).get() == .done)
-        let account = GatewayTokenBrokerTests.account
+        let account = GatewayTokenBrokerFixtures.account
         service.tokenBroker.setAsk { _, _, _ in
             .token(GatewayBearerToken(value: "tok", expiresAt: RelayHarness.now.addingTimeInterval(3600), authTime: nil))
         }

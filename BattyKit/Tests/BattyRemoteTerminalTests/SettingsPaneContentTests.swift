@@ -1,5 +1,6 @@
 // SettingsPaneContentTests.swift
 
+@testable import BattyCLITestSupport
 @testable import BattyHostTestSupport
 import BattyCLICore
 import BelfryProtocol

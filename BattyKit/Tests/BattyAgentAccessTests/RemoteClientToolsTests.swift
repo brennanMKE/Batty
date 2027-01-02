@@ -2,6 +2,8 @@
 
 import BattyChannelCore
 import BattyCLICore
+@testable import BattyCLITestSupport
+@testable import BattyCommandsTestSupport
 import BattyXPCCore
 import Foundation
 import Testing
@@ -9,22 +11,8 @@ import Testing
 @testable import BattyKit
 
 struct RemoteClientToolsTests {
-    /// What Batty 1.6.10 answered: the verbs that later versions added are missing.
-    nonisolated static let older: [ChannelVerb] = [
-        .hello, .id, .list, .sessionInfo, .notify, .projectCreate, .projectEdit, .sessionRename, .sessionSet, .tabRename,
-        .backgroundApply, .backgroundList, .sessionRemind, .reminderList, .reminderCancel, .sessionMute, .sessionUnmute, .terminalShow,
-    ]
-
-    nonisolated static func answering(_ verbs: [ChannelVerb], app: String = "Batty/1.6.10") throws -> ScriptedChannelTransport {
-        ScriptedChannelTransport(result: try ChannelJSON(encoding: ChannelHello(handled: verbs)), app: app)
-    }
-
-    nonisolated static func tools(_ transport: ScriptedChannelTransport) throws -> RemoteClientTools {
-        RemoteClientTools(try #require(RemoteClientStatus.report(environment: AgentContextNoteRemoteRefusalTests.belfry, channel: transport)))
-    }
-
     private func payload(_ tools: RemoteClientTools?) -> CapabilitiesPayload {
-        CapabilitiesCommand.buildPayload(flags: MCPToolGroupsTests.remoteOn, client: tools)
+        CapabilitiesCommand.buildPayload(flags: MCPToolGroupsFixtures.remoteOn, client: tools)
     }
 
     private func client(_ payload: CapabilitiesPayload) -> Set<String> {
@@ -35,14 +23,14 @@ struct RemoteClientToolsTests {
     private var all: Set<String> { client(payload(nil)) }
 
     @Test func acceptedVerbsAreClient() throws {
-        let marked = payload(try Self.tools(Self.answering(AppStateStore.programRequestVerbs, app: "Batty/1.6.11")))
+        let marked = payload(try RemoteClientToolsFixtures.tools(RemoteClientToolsFixtures.answering(AppStateStore.programRequestVerbs, app: "Batty/1.6.11")))
         #expect(client(marked) == all)
         #expect(marked.verbs == payload(nil).verbs)
         #expect(marked.client == CapabilitiesClientPayload(answers: true, status: "ok", mac: "MacBook", app: "Batty/1.6.11", reason: nil))
     }
 
     @Test func aVerbTheOldBattyLacksIsRefusedWithItsVersion() throws {
-        let marked = payload(try Self.tools(Self.answering(Self.older)))
+        let marked = payload(try RemoteClientToolsFixtures.tools(RemoteClientToolsFixtures.answering(RemoteClientToolsFixtures.older)))
         let gone: Set<String> = ["tab new", "new", "project list", "project open", "pane focus", "tab focus", "session focus", "pane hide", "pane show",
                                  "session close", "bell list", "bell clear", "bell jump"]
         #expect(all.subtracting(client(marked)) == gone)
@@ -55,7 +43,7 @@ struct RemoteClientToolsTests {
 
     @Test(arguments: [RemoteChannelOutcome.noClient, .noAnswer, .unknown, .pending, .unreachable, .limited(anotherIsPending: true, retryAfterSeconds: nil), .notPermitted])
     func aSleepingMacKeepsTheWholeList(outcome: RemoteChannelOutcome) throws {
-        let marked = payload(try Self.tools(ScriptedChannelTransport(outcome)))
+        let marked = payload(try RemoteClientToolsFixtures.tools(ScriptedChannelTransport(outcome)))
         #expect(client(marked) == all)
         #expect(marked.client?.answers == false)
         #expect(marked.client?.reason?.isEmpty == false && marked.client?.reason?.hasPrefix("batty: ") == false)
@@ -66,7 +54,7 @@ struct RemoteClientToolsTests {
                                                    "server list", "server wait", "server stop"]
 
     @Test func neverLeavesWhatNeedsNothing() throws {
-        let marked = payload(try Self.tools(ScriptedChannelTransport(status: .off, app: nil, mac: nil)))
+        let marked = payload(try RemoteClientToolsFixtures.tools(ScriptedChannelTransport(status: .off, app: nil, mac: nil)))
         // Never declines `notify` too.
         #expect(client(marked) == Self.needNothing.subtracting(["notify"]))
         #expect(marked.client?.reason == ChannelAnswer(id: nil, status: .off).problem(verb: .hello))
@@ -74,13 +62,13 @@ struct RemoteClientToolsTests {
 
     @Test(arguments: [(RemoteChannelOutcome.hostLacksChannel, "Belfry on cameron can't"), (.clientLacksChannel(app: "Batty/1.6.4"), "Batty 1.6.4 on the Mac")])
     func aTooOldBelfryLeavesNotify(outcome: RemoteChannelOutcome, reason: String) throws {
-        let marked = payload(try Self.tools(ScriptedChannelTransport(outcome)))
+        let marked = payload(try RemoteClientToolsFixtures.tools(ScriptedChannelTransport(outcome)))
         #expect(client(marked) == Self.needNothing)
         #expect(marked.client?.reason?.hasPrefix(reason) == true)
     }
 
     @Test func anAnswerThatCannotBeReadKeepsTheWholeList() throws {
-        let marked = payload(try Self.tools(ScriptedChannelTransport()))
+        let marked = payload(try RemoteClientToolsFixtures.tools(ScriptedChannelTransport()))
         #expect(client(marked) == all)
     }
 
@@ -99,10 +87,10 @@ struct RemoteClientToolsTests {
     @Test func aVerbOfANewerBattyKeepsItsMark() throws {
         let known = try #require(payload(nil).verbs.first { $0.name == "id" })
         let newer = CapabilitiesVerbPayload(name: "later verb", abstract: "", aliases: [], inputSchema: .empty, annotations: known.annotations, remoteTerminal: .client)
-        let never = try Self.tools(ScriptedChannelTransport(status: .off))
+        let never = try RemoteClientToolsFixtures.tools(ScriptedChannelTransport(status: .off))
         #expect(never.place(of: newer, channelIsBuilt: true) == .client)
         // Refused by the table here, but not by the newer one.
-        let current = try Self.tools(Self.answering(ChannelVerb.allCases))
+        let current = try RemoteClientToolsFixtures.tools(RemoteClientToolsFixtures.answering(ChannelVerb.allCases))
         let refused = try #require(payload(nil).verbs.first { $0.name == "remote list" })
         #expect(current.place(of: refused, channelIsBuilt: true) == .refused)
         #expect(current.place(of: refused.placed(.client), channelIsBuilt: true) == .client)

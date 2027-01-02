@@ -176,7 +176,8 @@ target SettingsScreens: SystemSupport PaneModel HostTerminals Appearance Control
 holds the Settings window, the theme picker, the background editors, updates and Help
   Views/*SettingsSection.swift Views/SettingsView.swift Views/ThemeSelectorView.swift
   Views/BackgroundOverrideSettingsView.swift Views/TerminalBackgroundControls.swift
-  Shortcuts/ShortcutsSettingsView.swift Settings/PhotonSettingsModel.swift Updater/*
+  Shortcuts/ShortcutsSettingsView.swift Settings/PhotonSettingsModel.swift Settings/PromptAlertSettings.swift
+  Updater/*
   Runtime/HostTerminal/HostSettingsModel.swift Views/Help/*
 
 target BattyKit: SystemSupport PaneModel HostTerminals Appearance Controls ImageFiles Preferences RemoteModel StatusViews Backgrounds SessionNames Alerts Servers Projects RemoteTerminals Workspace RemoteTabs SavedLayout ProjectRuns AgentAccess ProjectScreens SettingsScreens

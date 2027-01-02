@@ -203,3 +203,19 @@ The cache takes 6 GB. Mapping the paths wasn't tried.
 - **Faster type checking of the slowest functions (#1380, branch `issue/1380`).** Explicit types take `rebased` and `filter` from over 3 s to under 0.1 s each. Nobody waits less for it: after an edit in `BattyKit`, the compiler writes the interface of the module (`SwiftEmitModule`, 9 to 10 s) at the same time, and the build waits for that.
 
 So after an edit, the next thing to look at is `SwiftEmitModule` of `BattyKit`, not single functions.
+
+## Tests that need no `BattyKit` in targets of their own, January 2, 2027 (#1390, step 1)
+
+81 test files left the ten `BattyKit` test targets. `tools/build-timings.py`, build only, five runs, medians.
+
+| Edit | Before, in | After, in |
+|---|---|---|
+| New function in `ChannelResults.swift` (`BattyChannelCore`) | 34.7 s, `BattyAgentAccessTests` | **7.2 s**, `BattyCLICoreTests`; **9.3 s**, `BattyRemoteCommandsTests` |
+| New function in `FeatureFlags.swift` (`BattyXPCCore`) | 56.9 s, `BattyAgentAccessTests` | **6.5 s**, `BattyXPCCoreTests`; **17.2 s**, `BattyCommandsTests` |
+| Inside a function of `RemoteChannelClientTests.swift`, a moved test file | 11.4 s, `BattyAgentAccessTests` | **5.5 s**, `BattyRemoteCommandsTests` |
+| New function in `FeatureFlags.swift`, tests that were in `BattyCommandsTests` already | 12.7 s | 17.2 s |
+| Inside a function of `BellCommandTests.swift`, in `BattyCommandsTests` already | 5.3 s | 6.8 s |
+
+- **Work on the small modules is three to nine times faster with these tests.** They no longer wait for `BattyKit`.
+- **`BattyCommandsTests` got a little slower,** because it has 44 files instead of 31 and uses shared fixtures.
+- The two "before" values with a new function in `BattyAgentAccessTests` were measured at a load of 9 to 20, the others mostly below 8.

@@ -1,5 +1,6 @@
 // GatewayBelfryAccountEndToEndTests.swift
 
+@testable import BattyGatewayTestSupport
 @testable import BattyKit
 @testable import BattyHostTestSupport
 @testable import BattyKitTestSupport

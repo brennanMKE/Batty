@@ -1,6 +1,7 @@
 // ProgramViewTests.swift
 
 @testable import BattyChannelCore
+@testable import BattyCLITestSupport
 @testable import BattyKit
 @testable import BattyHostTestSupport
 @testable import BattyKitTestSupport

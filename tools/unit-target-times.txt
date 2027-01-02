@@ -8,6 +8,7 @@ BattyCLICoreTests 1 1
 BattyHostTests 0 0
 BattyGatewayTests 0 0
 BattyCommandsTests 1 2
+BattyRemoteCommandsTests 1 1
 BattyProjectRunTests 116 116
 BattyProjectRunTests/ProjectStartAgainTests,RunRestoreTests,RunSessionRestoreTests,RunSessionTests 68 68
 BattyStatusViewTests 21 26

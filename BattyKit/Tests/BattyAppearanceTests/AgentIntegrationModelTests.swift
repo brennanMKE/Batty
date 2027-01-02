@@ -1,5 +1,6 @@
 // AgentIntegrationModelTests.swift
 
+@testable import BattyCLITestSupport
 import Foundation
 import Testing
 @testable import BattyKit

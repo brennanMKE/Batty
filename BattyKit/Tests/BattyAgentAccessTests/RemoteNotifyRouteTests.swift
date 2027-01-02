@@ -1,5 +1,6 @@
 // RemoteNotifyRouteTests.swift
 
+@testable import BattyCommandsTestSupport
 @testable import BattyHostTestSupport
 import ArgumentParser
 @testable import BattyChannelCore

@@ -1,5 +1,6 @@
 // ProjectRunOpenerTests.swift
 
+@testable import BattyGatewayTestSupport
 @testable import BattyHostTestSupport
 @testable import BattyKit
 @testable import BattySystemSupport

@@ -1,5 +1,6 @@
 // TopologyBackgroundTests.swift
 
+@testable import BattyCLITestSupport
 import BattyXPCCore
 import Foundation
 import Testing

@@ -1,5 +1,6 @@
 // GatewayBelfryPairingEndToEndTests.swift
 
+@testable import BattyGatewayTestSupport
 @testable import BattyKit
 @testable import BattyHostTestSupport
 @testable import BattyKitTestSupport
@@ -67,7 +68,7 @@ nonisolated struct GatewayBelfryPairingEndToEndTests {
         let result = await setup.harness.call(.pairStart(setup.start))
         guard case .success(.pairing(let offer)) = result else {
             await setup.harness.shutdown()
-            throw GatewayPairingsTests.RecordedFailure("expected an offer, got \(result)")
+            throw GatewayPairingsFixtures.RecordedFailure("expected an offer, got \(result)")
         }
         return offer
     }
@@ -77,7 +78,7 @@ nonisolated struct GatewayBelfryPairingEndToEndTests {
     private func shownPIN(_ setup: Setup) async throws -> String {
         guard let pin = await setup.coordinator.currentPIN else {
             await setup.harness.shutdown()
-            throw GatewayPairingsTests.RecordedFailure("the server shows no PIN")
+            throw GatewayPairingsFixtures.RecordedFailure("the server shows no PIN")
         }
         return pin
     }

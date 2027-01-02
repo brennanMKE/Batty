@@ -1,6 +1,7 @@
 // RemoteProjectEndToEndTests.swift
 
 import BattyChannelCore
+@testable import BattyCommandsTestSupport
 @testable import BattyKit
 import Foundation
 import Testing

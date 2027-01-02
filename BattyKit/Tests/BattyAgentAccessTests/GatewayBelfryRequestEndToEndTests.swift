@@ -3,6 +3,7 @@
 import ArgumentParser
 import BattyChannelCore
 import BattyCLICore
+@testable import BattyCommandsTestSupport
 @testable import BattyKit
 import BattyXPCCore
 import BelfryIdentity
