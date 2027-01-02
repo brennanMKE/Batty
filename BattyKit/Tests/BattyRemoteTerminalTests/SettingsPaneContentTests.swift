@@ -179,7 +179,41 @@ struct SettingsPaneContentTests {
         }
     }
 
-    private func remoteSection(calls: FakeGatewayCalls, agent: FakeHostAgent = FakeHostAgent()) -> (RemoteTerminalsSettingsSection, RemoteServersModel) {
+    /// Off at first; what is missing on a server shows only while it is on.
+    @Test func thePromptSwitchNeedsItsFlagAndSaysWhatAServerLacks() async throws {
+        let title = "Show permission prompts of servers in the Bell Feed"
+        let line = "joe: turned off in Belfry there."
+        defaults.set(true, forKey: SettingsPreference.remoteTerminalsEnabledKey)
+        let calls = FakeGatewayCalls()
+        calls.answer("servers", with: .success(.servers([RemoteServerDirectoryFixtures.joe])))
+        var told: [Bool] = [], reads = 0
+        let settings = PromptAlertSettings(
+            watchers: {
+                reads += 1
+                return [RemoteServerDirectoryFixtures.joe.pin: .off]
+            },
+            changed: { told.append(defaults.bool(forKey: SettingsPreference.promptAlertsKey)) })
+        for promptAlerts in [settings, nil] {
+            defaults.removeObject(forKey: SettingsPreference.promptAlertsKey)
+            let (section, servers) = remoteSection(calls: calls, promptAlerts: promptAlerts)
+            await servers.reload()
+            try await show(form { section }, height: 1600) { snapshot in
+                await snapshot.probe.pump { !snapshot.frames(of: "Always show Remote Terminals in the toolbar").isEmpty }
+                guard promptAlerts != nil else {
+                    #expect(snapshot.frames(of: title).isEmpty, "\(snapshot.texts)")
+                    return
+                }
+                #expect(try !snapshot.isOn(title))
+                #expect(snapshot.frames(of: line).isEmpty && reads == 0 && told.isEmpty)
+                try await snapshot.turnOn(title)
+                await snapshot.probe.pump { !snapshot.frames(of: line).isEmpty }
+                #expect(told == [true], "the value is stored before the app hears of it")
+            }
+        }
+    }
+
+    private func remoteSection(calls: FakeGatewayCalls, agent: FakeHostAgent = FakeHostAgent(),
+                               promptAlerts: PromptAlertSettings? = nil) -> (RemoteTerminalsSettingsSection, RemoteServersModel) {
         let flags = FeatureFlags(sharedProjectImages: false, remoteTerminals: true)
         let directory = RemoteServerDirectory(calls: calls, awaitConnected: { .disabled }, gateOn: { true }, localHostName: "Cameron", defaults: defaults)
         let model = RemoteTerminalsSettingsModel(
@@ -189,7 +223,8 @@ struct SettingsPaneContentTests {
             hub: FakeDiscoveryHub(), tailnet: RemoteTailnetDiscovery(runner: ScriptedTailscaleRunner(TailscaleCommandResult(exitCode: 0, stdout: "")), locate: { nil }, calls: calls),
             defaults: defaults, flags: flags, variant: .beta)
         let servers = RemoteServersModel(calls: calls, variant: .beta, localHostName: "Cameron", directory: directory, defaults: defaults, tailscaleInstalled: { false })
-        return (RemoteTerminalsSettingsSection(model: model, servers: servers, pairing: RemoteServerPairingModel(calls: calls, clock: TestClock()), discovery: discovery), servers)
+        return (RemoteTerminalsSettingsSection(model: model, servers: servers, pairing: RemoteServerPairingModel(calls: calls, clock: TestClock()), discovery: discovery,
+                                               promptAlerts: promptAlerts), servers)
     }
 
     // MARK: - Shortcuts

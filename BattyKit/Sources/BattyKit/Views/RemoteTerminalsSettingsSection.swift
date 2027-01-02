@@ -23,8 +23,10 @@ struct RemoteTerminalsSettings: View {
     @State private var servers: RemoteServersModel
     @State private var pairing: RemoteServerPairingModel
     @State private var discovery: RemoteDiscoveryModel
+    private let promptAlerts: PromptAlertSettings?
 
     init(flags: FeatureFlags) {
+        promptAlerts = PromptAlertSettings(flags: flags, store: { .shared })
         _model = State(initialValue: RemoteTerminalsSettingsModel(agent: GatewayAgentController(), statusModel: .shared, flags: flags))
         let pairing = RemoteServerPairingModel()
         _pairing = State(initialValue: pairing)
@@ -35,7 +37,7 @@ struct RemoteTerminalsSettings: View {
     }
 
     var body: some View {
-        RemoteTerminalsSettingsSection(model: model, servers: servers, pairing: pairing, discovery: discovery)
+        RemoteTerminalsSettingsSection(model: model, servers: servers, pairing: pairing, discovery: discovery, promptAlerts: promptAlerts)
             .onAppear { model.refresh() }
     }
 }
@@ -45,15 +47,19 @@ struct RemoteTerminalsSettingsSection: View {
     let servers: RemoteServersModel
     let pairing: RemoteServerPairingModel
     let discovery: RemoteDiscoveryModel
+    /// nil while the flag is off.
+    let promptAlerts: PromptAlertSettings?
     @AppStorage(SettingsPreference.remoteAgentControlKey) private var agentControl = false
     @AppStorage(SettingsPreference.alwaysShowRemoteTerminalsKey) private var alwaysShowToolbar = SettingsPreference.defaultAlwaysShowRemoteTerminals
     @Environment(\.openWindow) private var openWindow
 
-    init(model: RemoteTerminalsSettingsModel, servers: RemoteServersModel, pairing: RemoteServerPairingModel, discovery: RemoteDiscoveryModel) {
+    init(model: RemoteTerminalsSettingsModel, servers: RemoteServersModel, pairing: RemoteServerPairingModel, discovery: RemoteDiscoveryModel,
+         promptAlerts: PromptAlertSettings? = nil) {
         self.model = model
         self.servers = servers
         self.pairing = pairing
         self.discovery = discovery
+        self.promptAlerts = promptAlerts
     }
 
     var body: some View {
@@ -116,6 +122,9 @@ struct RemoteTerminalsSettingsSection: View {
                     Text("Remote Terminals appears in the toolbar while a remote terminal you started is running or a remote Tab is open. Turn this on to keep it there.")
                         .font(.caption)
                         .foregroundStyle(.secondary)
+                    if let promptAlerts {
+                        PromptAlertRows(settings: promptAlerts, servers: servers)
+                    }
                     Toggle("Let agents open remote terminals as controller", isOn: $agentControl)
                         .accessibilityIdentifier("settings.remoteTerminals.agentControl")
                     Text("Lets batty remote open, and remote attach without --observe, type into a server's terminals. Off, agents can still list, read and observe them.")
@@ -131,6 +140,32 @@ struct RemoteTerminalsSettingsSection: View {
                 Text("Not available in this build.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
+            }
+        }
+    }
+}
+
+/// The switch for the servers' permission prompts, and what is missing on them.
+private struct PromptAlertRows: View {
+    let settings: PromptAlertSettings
+    let servers: RemoteServersModel
+    @AppStorage(SettingsPreference.promptAlertsKey) private var isOn = false
+
+    var body: some View {
+        Toggle("Show permission prompts of servers in the Bell Feed", isOn: Binding(
+            get: { isOn },
+            set: { isOn = $0; settings.changed() }
+        ))
+        .accessibilityIdentifier("settings.remoteTerminals.promptAlerts")
+        Text("When macOS on a server asks for a permission, Batty says so. The server's Belfry must have this turned on too.")
+            .font(.caption)
+            .foregroundStyle(.secondary)
+        if isOn {
+            ForEach(PromptAlertSettings.lines(servers: servers.servers.map { ($0.pin, $0.shortName) }, watchers: settings.watchers())) { line in
+                Text(line.text)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .accessibilityIdentifier("settings.remoteTerminals.promptAlerts.\(line.id.prefix(8))")
             }
         }
     }

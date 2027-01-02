@@ -1,11 +1,34 @@
 // BellFeedStore.swift
 
+import CryptoKit
 import Foundation
 import Observation
 
 extension Notification.Name {
     public static let battyToggleBellFeed = Notification.Name("co.sstools.Batty.toggleBellFeed")
     public static let battyCloseBellFeed = Notification.Name("co.sstools.Batty.closeBellFeed")
+}
+
+/// The permission prompt a Bell Feed entry shows.
+public nonisolated struct PromptRef: Codable, Sendable, Hashable {
+    /// The paired server whose screen shows it; nil for this Mac.
+    public var pin: String?
+    public var id: String
+    /// The server's name when the entry was made, for when it is no longer paired.
+    public var serverName: String?
+
+    public init(pin: String?, id: String, serverName: String? = nil) {
+        self.pin = pin
+        self.id = id
+        self.serverName = serverName
+    }
+
+    /// The same after a relaunch, so that a new notification for the prompt
+    /// replaces the old one.
+    public var entryID: UUID {
+        let digest = SHA256.hash(data: Data("\(pin ?? "")\0\(id)".utf8))
+        return digest.withUnsafeBytes { NSUUID(uuidBytes: $0.bindMemory(to: UInt8.self).baseAddress!) as UUID }
+    }
 }
 
 public struct BellFeedEntry: Codable, Sendable, Hashable, Identifiable {
@@ -55,6 +78,9 @@ public struct BellFeedEntry: Codable, Sendable, Hashable, Identifiable {
     /// repeat keeps the existing row's source. Missing in older-shaped data,
     /// it decodes as `.bell` without a message and `.osc` with one.
     public var source: BellSource
+    /// Set when the row shows a permission prompt. Such a row takes no repeat,
+    /// and its message is Batty's own sentence, shown as it is.
+    public var prompt: PromptRef?
 
     /// Sentinel `windowID`/`sessionID`/`paneID`/`tabID`/`surfaceID` for
     /// entries that don't originate from a real Terminal Session — currently
@@ -80,7 +106,8 @@ public struct BellFeedEntry: Codable, Sendable, Hashable, Identifiable {
         seen: Bool = false,
         repeatCount: Int = 1,
         firstOccurrenceAt: Date? = nil,
-        source: BellSource? = nil
+        source: BellSource? = nil,
+        prompt: PromptRef? = nil
     ) {
         self.id = id
         self.timestamp = timestamp
@@ -95,10 +122,11 @@ public struct BellFeedEntry: Codable, Sendable, Hashable, Identifiable {
         self.repeatCount = repeatCount
         self.firstOccurrenceAt = firstOccurrenceAt ?? timestamp
         self.source = source ?? (message == nil ? .bell : .osc)
+        self.prompt = prompt
     }
 
     private enum CodingKeys: String, CodingKey {
-        case id, timestamp, windowID, sessionID, paneID, tabID, surfaceID, message, summary, seen, repeatCount, firstOccurrenceAt, source
+        case id, timestamp, windowID, sessionID, paneID, tabID, surfaceID, message, summary, seen, repeatCount, firstOccurrenceAt, source, prompt
     }
 
     /// Manual `Decodable` so a `repeatCount`/`firstOccurrenceAt` key missing
@@ -124,15 +152,18 @@ public struct BellFeedEntry: Codable, Sendable, Hashable, Identifiable {
         repeatCount = try container.decodeIfPresent(Int.self, forKey: .repeatCount) ?? 1
         firstOccurrenceAt = try container.decodeIfPresent(Date.self, forKey: .firstOccurrenceAt) ?? timestamp
         source = try container.decodeIfPresent(BellSource.self, forKey: .source) ?? (message == nil ? .bell : .osc)
+        prompt = try container.decodeIfPresent(PromptRef.self, forKey: .prompt)
     }
 }
 
 extension BellFeedEntry {
     /// The row's body text: the AI summary if present, else the message,
     /// cleaned for display by `BellText.feedRowText`, and nil when that is
-    /// empty (`BellFeedRow` omits the line then).
+    /// empty (`BellFeedRow` omits the line then). A prompt's text isn't
+    /// cleaned: the rules for Markdown and prefixes would change the names in it.
     var displayText: String? {
-        BellText.feedRowText(message: message, summary: summary, source: source)
+        if prompt != nil { return message.flatMap { $0.isEmpty ? nil : $0 } }
+        return BellText.feedRowText(message: message, summary: summary, source: source)
     }
 
     /// The row's path label, shared by `BellFeedView` and the capture log.
@@ -375,13 +406,17 @@ public final class BellFeedStore {
     /// into an unread row. A read one (the front Tab, with Batty in the
     /// background) merges into a row in `openReadIDs`, so a run of the same
     /// bell gives one row and one banner until the user comes back.
+    ///
+    /// A row with a `prompt` never merges, or a terminal could print the same
+    /// text and vanish in it.
     @discardableResult
     public func recordOrCollapse(_ entry: BellFeedEntry, byTime: Bool = false, collapseWindow: TimeInterval = collapseWindow) -> RecordOutcome {
         guard entry.tabID != BellFeedEntry.systemID else {
             return .recorded(record(entry))
         }
         guard let matchIndex = entries.firstIndex(where: { candidate in
-            candidate.seen == entry.seen
+            candidate.prompt == nil && entry.prompt == nil
+                && candidate.seen == entry.seen
                 && (!candidate.seen || openReadIDs.contains(candidate.id))
                 && candidate.tabID == entry.tabID
                 && candidate.message == entry.message
@@ -425,6 +460,33 @@ public final class BellFeedStore {
     public func updateSummary(_ summary: String, forEntryID id: UUID) {
         guard let index = entries.firstIndex(where: { $0.id == id }) else { return }
         entries[index].summary = summary
+    }
+
+    /// Changes the message and the place of one entry, in one whole-array
+    /// write and only if something differs. Returns the entry as it was, whose
+    /// unseen counts the caller moves, or nil when nothing changed.
+    @discardableResult
+    func update(id: UUID, _ change: (inout BellFeedEntry) -> Void) -> BellFeedEntry? {
+        guard let index = entries.firstIndex(where: { $0.id == id }) else { return nil }
+        let old = entries[index]
+        var new = old
+        change(&new)
+        guard new != old else { return nil }
+        entries[index] = new
+        return old
+    }
+
+    /// The caller lowers the unseen counts of the unread ones it returns.
+    @discardableResult
+    func remove(ids: Set<UUID>) -> [BellFeedEntry] {
+        let removed = entries.filter { ids.contains($0.id) }
+        // `removeAll` writes even on no match, and an @Observable write
+        // notifies (#0556).
+        guard !removed.isEmpty else { return [] }
+        entries.removeAll { ids.contains($0.id) }
+        settle(Set(removed.map(\.id)))
+        noteRemoved(removed)
+        return removed
     }
 
     public func unseenCount(forTabID tabID: UUID) -> Int {

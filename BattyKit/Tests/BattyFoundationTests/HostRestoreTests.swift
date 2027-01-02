@@ -110,7 +110,7 @@ nonisolated struct HostRestorePlannerTests {
 private final class CountingNotifier: BellNotifying {
     private(set) var posts = 0
     func post(for entry: BellFeedEntry, banner: BellBannerText, playSound: Bool) { posts += 1 }
-    func postFootprintWarning(title: String, body: String, identifier: String) { posts += 1 }
+    func postWithoutTab(title: String, body: String, identifier: String) { posts += 1 }
     func postReminder(_ fired: FiredReminder, projectID: UUID?, sessionTitle: String) { posts += 1 }
 }
 

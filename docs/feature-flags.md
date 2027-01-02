@@ -106,6 +106,15 @@ Record each gate site (file, symbol, what the flag changes) as you add it, so re
   - No gate of their own, since only an open behind the flag makes such a Session: `SessionRuntime.run` and `showsWhatRuns`, `AppStateStore+RunTabs.swift`, and the `attached` and `note` fields of `batty project open --json`.
   - Flag-off tests: `ProjectRunFlagTests`; the cases without it in `RemoteCLIAppTests.attachNeverTakesARunningProjectsTerminalFromTheOtherApp`; `RemoteProjectOpenTests`, `RemoteProjectOnServerTests` and `RemoteProjectSignInTests`, which run with it off.
 
+- `promptAlerts` (#1354; **on in Batty Beta only**): the macOS permission prompts on the paired servers, in the Bell Feed. Remove it in the release that ships the feature, as an opt-in. No UI-test override. Also needs the user's opt-in, `SettingsPreference.promptAlertsKey` (off by default), and everything that `remoteViews` needs; `SettingsPreference.promptAlertsEnabled(flags:defaults:hasPairedServer:)` is all of it in one. Gate sites:
+  - `AppStateStore.updatePromptAlerts()`: with the flag off `promptAlerts` is never built, so no server is asked and nothing is subscribed to. Test: `PromptAlertStoreTests.withTheFlagOffNothingIsSubscribed`.
+  - `RemotePromptAlerts.update()` and `take` go by `promptAlertsEnabled`, so switching off takes the entries away and ends the subscriptions, also for a snapshot that is on its way. Tests: `RemotePromptAlertsTests.switchedOffNothingIsKept`, `PromptAlertsGateTests`.
+  - `RemoteTerminalRegistry.wantsInfo`, set in `makeRemoteTerminalRegistry`: with the flag or the switch off, a server that pushes its list isn't asked for its capabilities again after a reconnect. Test: `PromptAlertStoreTests.onlyWithTheSwitchOnAServerIsAskedForPrompts`.
+  - `PromptAlertSettings.init?(flags:store:)`: nil with the flag off, and then Settings › Advanced › Remote Terminals has no switch. Tests: `PromptAlertSettingsTests.withTheFlagOffThereIsNoSwitch`, `SettingsPaneContentTests.thePromptSwitchNeedsItsFlagAndSaysWhatAServerLacks`.
+  - Help: `HelpCatalog` lists `17-permission-prompts` with `requiredFlag: \.promptAlerts`, and no other page names it. When the flag goes, take "(Batty Beta)" and the first paragraph out. Test: `HelpCatalogTests.permissionPromptsArePageSeventeenOnlyWithTheirFlag`.
+  - No gate of their own, since only an entry made behind the flag has a `prompt`: what `BellFeedStore`, `bellFeedPathLabel` and `HostLayoutUnread` do with such an entry.
+  - The changelog entry is in `website/drafts/changelog-unscheduled.html`, held until the flag is on in Prod.
+
 ## Retired flags
 
 - `projects`: added in #0470, removed in 1.3.0 by #0504. Projects is always on in Prod and Beta.

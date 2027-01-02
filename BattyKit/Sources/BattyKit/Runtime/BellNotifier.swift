@@ -22,11 +22,12 @@ public protocol BellNotifying: AnyObject {
     /// Notification Center too.
     func withdraw(entryIDs: [UUID])
 
-    /// Posts a system notification not tied to a real Terminal Session —
-    /// currently only the memory-footprint warning (#0290). `identifier`
+    /// Posts a system notification not tied to a real Terminal Session: the
+    /// memory-footprint warning (#0290), or a server's permission prompt whose
+    /// terminal has no Tab here. Only with Batty in the background. `identifier`
     /// should be the paired Bell Feed entry's id so a tap routes through the
     /// same tap path as every other notification.
-    func postFootprintWarning(title: String, body: String, identifier: String)
+    func postWithoutTab(title: String, body: String, identifier: String)
 
     /// Posts one notification for several Tabs that rang while Batty was
     /// closed. A tap opens `newest`. `withdraw(entryIDs:)` takes it back by `id`.
@@ -51,7 +52,7 @@ extension BellNotifying {
     /// Default no-op so test doubles that only exercise `post(for:...)`
     /// don't need updating for a path most of them don't touch.
     public func withdraw(entryIDs: [UUID]) {}
-    public func postFootprintWarning(title: String, body: String, identifier: String) {}
+    public func postWithoutTab(title: String, body: String, identifier: String) {}
     public func postMissedSummary(_ body: String, newest: BellFeedEntry, id: UUID) {}
     public func postReminder(_ fired: FiredReminder, projectID: UUID?, sessionTitle: String) {}
     public func scheduleReminder(_ notification: ScheduledReminderNotification) {}
@@ -157,7 +158,7 @@ public final class BellNotifier: BellNotifying {
     /// nudge for when the user isn't looking at the app at all. Firing it
     /// while Batty is active would duplicate a warning the user can already
     /// see.
-    public func postFootprintWarning(title: String, body: String, identifier: String) {
+    public func postWithoutTab(title: String, body: String, identifier: String) {
         postFromBatty(title: title, body: body, identifier: identifier, userInfo: [Self.entryIdUserInfoKey: identifier])
     }
 

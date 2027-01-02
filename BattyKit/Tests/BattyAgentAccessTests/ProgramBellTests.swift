@@ -84,6 +84,19 @@ struct ProgramBellTests {
         #expect((given.title, given.body) == ("Tests passed", "12 of 12") && given.textWithheld == nil)
     }
 
+    @Test func aPromptsTextIsWithheld() throws {
+        defer { k.close() }
+        let prompt = PromptRef(pin: "aa11", id: "p-1", serverName: "studio")
+        f.store.bellFeed.record(BellFeedEntry(
+            id: prompt.entryID, timestamp: Date(timeIntervalSince1970: 1_800_000_000), windowID: k.window.id.value, sessionID: f.session.id,
+            paneID: f.pane.id, tabID: f.tab.id, surfaceID: f.tab.id, message: "macOS on studio asks for access to the camera.",
+            source: .remote, prompt: prompt))
+        let listed = try list().entries
+        #expect(listed.map(\.id) == [prompt.entryID])
+        #expect(listed.map(\.textWithheld) == [true] && listed.allSatisfy { $0.title == nil && $0.body == nil })
+        #expect(!String(decoding: try #require(f.bytes.last), as: UTF8.self).contains("camera"))
+    }
+
     @Test func noFolderOfThisMacIsListed() throws {
         defer { k.close() }
         f.session.titleOverride = false

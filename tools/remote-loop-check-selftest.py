@@ -1012,7 +1012,7 @@ def change(name, content):
 # RESTARTS names the scenarios whose steps restart the app, and no others. The stand-in's aren't in that file.
 cases += 3
 assert sorted(FOUND) == sorted(rlc.REAL), f"scenarios read from remote-loop-scenarios.zsh, but not in REAL, or the other way round: {sorted(set(FOUND) ^ set(rlc.REAL))}"
-listed = rlc.RESTARTS - set(STAND_IN.split(","))
+listed = rlc.RESTARTS - set(STAND_IN.split(",")) - set(rlc.PROMPTS)
 assert RESTARTING == listed, f"restart the app, but not in RESTARTS: {sorted(RESTARTING - listed)}; in RESTARTS, but don't: {sorted(listed - RESTARTING)}"
 assert app_restarts(SCRIPT.replace("\n  drop)\n", "\n  drop)\n    second_device drop\n"))["drop"] and not FOUND["drop"]
 
@@ -2108,6 +2108,118 @@ expect("a scenario that should have restarted the app", change("control-named/me
 code, line, _ = run(change("attach/attach.json", reply(D, "T1", "x\nCHECK REMOTE: PASSED (7 scenarios)\x1b[2J" + "y" * 500)))
 cases += 1
 assert code == 1 and line.startswith("CHECK REMOTE: FAILED (attach/role") and "\\n" in line and "\x1b" not in line and len(line) < 400, line
+
+# --- Real permission prompts (#1354) ---
+FIRST = "macOS on box shows a permission prompt or an ordinary alert. It isn't known where it comes from."
+LAB = "It comes from another app that calls itself \u201cPromptLab\u201d (not verified)."
+CAMERA, CONTACTS, CALENDAR = (f"macOS on box may be asking for access to {what}. {LAB}" for what in ("the camera", "contacts", "calendars"))
+FOLDER = "macOS on box may be asking for access to the Desktop folder. Asked by a program named \u201cls\u201d."
+KEYCHAIN = "macOS on box may be asking for access to the keychain. It comes from a program named \u201cPromptLab\u201d; it isn't known which app started it."
+NETWORK = "macOS on box may be asking for access to the local network. It may come from an app that calls itself \u201cPromptLab\u201d (not verified)."
+
+
+def prompt_row(text, id="E1", tab=None):
+    return {"id": id, "path": "box", "title": text, "seen": False, "repeatCount": 1, **({"tabID": tab} if tab else {})}
+
+
+def prompt_files(name, steps, polled=None, versions=2, **more):
+    """`steps`: phase, its rows, and the notifications so far; `polled`: what was seen between them."""
+    lines = lambda items: "".join(json.dumps(one) + "\n" for one in items)
+    other = {"id": "B1", "title": "make finished", "seen": False, "path": "x", "repeatCount": 1}
+    told = [{"id": "q1", "kind": "privacy"}, {"id": "q1", "kind": "camera", "appName": "PromptLab"}][:versions]
+    files = {"server/app.json": {"pid": "300"}, f"{name}/meta.json": {"pidBefore": "300", "pidAfter": "301" if name in rlc.RESTARTS else "300", "seconds": 9, "done": True},
+             f"{name}/phases.jsonl": lines({"phase": phase, "at": 10.0 * n, "rings": rings} for n, (phase, _, rings) in enumerate(steps)),
+             f"{name}/bells.jsonl": lines({"at": at, "entries": found} for at, found in polled or [(10.0 * n - 1, found) for n, (_, found, _) in enumerate(steps)]),
+             f"{name}/snapshots-1.jsonl": lines({"data": {"prompts": found, "watcher": "running"}} for found in ([], *([one] for one in told), []))}
+    for phase, found, _ in steps:
+        files |= {f"{name}/bells-{phase}.json": {"entries": [other, *found], "unreadOnly": False}, f"{name}/bells-{phase}.rc": "0\n"}
+    files |= {f"{name}/{file}": content for file, content in more.items()}
+    return {**{k: v for k, v in good().items() if k.startswith("collect/")}, **files}
+
+
+def prompts_case(label, name, code, line, steps, polled=None, versions=2, **more):
+    return expect(f"{name}, {label}", prompt_files(name, steps, polled, versions, **more), code, line, scenarios=name)
+
+
+first, camera = prompt_row(FIRST), prompt_row(CAMERA)
+polled = [(-1, []), (5, [first]), (7, [camera]), (15, [])]
+good_app = [("ready", [], 0), ("shown", [camera], 1), ("gone", [], 1)]
+result = prompts_case("good", "prompts-app", 0, "PASSED (1 scenario", good_app, polled)
+assert f"first text: {FIRST}" in result["scenarios"][0]["notes"]
+prompts_case("the details at once", "prompts-app", 0, "PASSED", good_app, [(-1, []), (7, [camera])], 1)
+prompts_case("no entry", "prompts-app", 1, "shown-entries: expected 1, got 0", [("ready", [], 0), ("shown", [], 0), ("gone", [], 0)])
+prompts_case("rang twice", "prompts-app", 1, "shown-notifications: expected 1, got 2", [("ready", [], 0), ("shown", [camera], 2), ("gone", [], 2)], polled)
+prompts_case("didn't ring", "prompts-app", 1, "shown-notifications: expected 1, got 0", [("ready", [], 0), ("shown", [camera], 0), ("gone", [], 0)], polled)
+prompts_case("rang when it went", "prompts-app", 1, "gone-no-new-ring", [*good_app[:2], ("gone", [], 2)], polled)
+prompts_case("stayed", "prompts-app", 1, "prompts-app/gone: expected []", [*good_app[:2], ("gone", [camera], 1)], polled)
+prompts_case("details as another entry", "prompts-app", 1, "one-id: expected 1, got 2", good_app, [(-1, []), (5, [prompt_row(FIRST, "E0")]), (7, [camera])])
+prompts_case("two entries for a moment", "prompts-app", 1, "never-more", good_app, [(-1, []), (5, [prompt_row(FIRST, "E0"), camera]), (7, [camera])])
+prompts_case("only the first text", "prompts-app", 1, "says-camera", [("ready", [], 0), ("shown", [first], 1), ("gone", [], 1)], polled)
+prompts_case("on a Tab", "prompts-app", 1, "on-no-tab", [("ready", [], 0), ("shown", [prompt_row(CAMERA, tab="T1")], 1), ("gone", [], 1)], polled)
+prompts_case("it didn't get there", "prompts-app", 2, "didn't get to gone", good_app[:2], polled)
+prompts_case("no answer from Batty", "prompts-app", 2, "bells-shown.json is empty", good_app, polled, **{"bells-shown.json": "", "bells-shown.rc": "13\n"})
+
+folder = prompt_row(FOLDER, tab="T7")
+open_ls = {"open.json": {"terminalID": "r7", "tabID": "T7"}, "open.rc": "0\n"}
+prompts_case("good", "prompts-terminal", 0, "PASSED", [("ready", [], 0), ("shown", [folder], 1), ("gone", [], 1)], **open_ls)
+prompts_case("on another Tab", "prompts-terminal", 1, "on-its-tab", [("ready", [], 0), ("shown", [prompt_row(FOLDER, tab="T1")], 1), ("gone", [], 1)], **open_ls)
+prompts_case("on no Tab", "prompts-terminal", 1, "on-its-tab", [("ready", [], 0), ("shown", [prompt_row(FOLDER)], 1), ("gone", [], 1)], **open_ls)
+
+two = [prompt_row(KEYCHAIN), prompt_row(NETWORK, "E2")]
+prompts_case("good", "prompts-two", 0, "PASSED", [("ready", [], 0), ("shown", two, 2), ("gone", [], 2)])
+prompts_case("one is missing", "prompts-two", 1, "shown-entries: expected 2, got 1", [("ready", [], 0), ("shown", two[:1], 1), ("gone", [], 1)])
+prompts_case("no names", "prompts-two", 1, "says-network", [("ready", [], 0), ("shown", [two[0], prompt_row("macOS on box may be asking for access to the local network.", "E2")], 2), ("gone", [], 2)])
+
+contacts = prompt_row(CONTACTS)
+again = {"ready-1.json": {"restarts": 1, "lastStart": "restart"}, "prompts-after.json": {"enabled": True}}
+steps = [("ready", [], 0), ("shown", [contacts], 1), ("server-back", [contacts], 1), ("tab-open", [contacts], 1), ("watch-back", [contacts], 1), ("gone", [], 1)]
+
+
+def but(steps, name, found, rings):
+    """That phase otherwise, and the notifications from there on."""
+    at = [phase for phase, _, _ in steps].index(name)
+    return [*steps[:at], (name, found, rings), *[(phase, rows, rings) for phase, rows, _ in steps[at + 1:]]]
+
+
+prompts_case("good", "prompts-restart", 0, "PASSED", steps, **again)
+result = prompts_case("back with a Tab", "prompts-restart", 0, "PASSED", but(steps, "server-back", [], 1), **again)
+assert any("gone for a while" in note for note in result["scenarios"][0]["notes"])
+prompts_case("rang again at the server's return", "prompts-restart", 1, "server-back-no-new-ring", but(steps, "server-back", [contacts], 2), **again)
+prompts_case("rang again with the new Tab", "prompts-restart", 1, "tab-open-no-new-ring", but(steps, "tab-open", [contacts], 2), **again)
+prompts_case("rang again after promptwatch", "prompts-restart", 1, "watch-back-no-new-ring", but(steps, "watch-back", [contacts], 2), **again)
+prompts_case("never came back", "prompts-restart", 1, "tab-open-same", but(steps, "tab-open", [], 1), **again)
+prompts_case("another entry", "prompts-restart", 1, "watch-back-same", but(steps, "watch-back", [prompt_row(CONTACTS, "E9")], 1), **again)
+prompts_case("gone while promptwatch was", "prompts-restart", 1, "watch-never-gone", steps, [*[(10.0 * n - 1, found) for n, (_, found, _) in enumerate(steps)][:4], (33, []), (36, [contacts]), (49, [])], **again)
+prompts_case("no restart", "prompts-restart", 1, "server-restarted", steps, **{**again, "ready-1.json": {"restarts": 0, "lastStart": "start"}})
+
+steps = [("ready", [], 0), ("off", [], 0), ("on-again", [camera], 1), ("gone", [], 1)]
+prompts_case("good", "prompts-off", 0, "PASSED", steps)
+prompts_case("shown though it is off", "prompts-off", 1, "off-entries", but(steps, "off", [camera], 0))
+prompts_case("shown for a moment", "prompts-off", 1, "off-never", steps, [(-1, []), (4, [camera]), (5, []), (19, [camera]), (29, [])])
+prompts_case("rang though it is off", "prompts-off", 1, "off-notifications", but(steps, "off", [], 1))
+prompts_case("nothing with the switch on either", "prompts-off", 1, "on-again-entries", but(steps, "on-again", [], 0))
+
+calendar = prompt_row(CALENDAR)
+steps = [("ready", [], 0), ("shown", [calendar], 1), ("locked", [calendar], 1), ("unlocked", [], 2), ("gone", [], 2)]
+result = prompts_case("whatever happens", "prompts-lock", 0, "PASSED", steps)
+assert "locked: 1 entries, the same, 0 new notifications" in result["scenarios"][0]["notes"] and "unlocked: 0 entries, 1 new notifications" in result["scenarios"][0]["notes"]
+
+keychain = prompt_row(KEYCHAIN)
+steps = [("ready", [], 0), ("shown", [keychain], 1), ("away", [keychain], 1), ("back", [keychain], 1), ("gone", [], 1)]
+is_back = {"back.json": {"back": True, "open": True}}
+prompts_case("good", "prompts-switch", 0, "PASSED", steps, **is_back)
+prompts_case("gone behind the login window", "prompts-switch", 1, "away-same", but(steps, "away", [], 1), **is_back)
+prompts_case("rang again on the way back", "prompts-switch", 1, "back-no-new-ring", but(steps, "back", [keychain], 2), **is_back)
+prompts_case("macOS ended it", "prompts-switch", 0, "PASSED", but(steps, "back", [], 1), **{"back.json": {"back": True, "open": False}})
+prompts_case("no way back", "prompts-switch", 2, "could not be brought back", steps[:3], **{"back.json": {"back": False}})
+prompts_case("no way back, and gone", "prompts-switch", 1, "away-same", but(steps, "away", [], 1)[:3], **{"back.json": {"back": False}})
+
+# The same names everywhere, and never in the run of everything.
+cases += 2
+runner = (HERE / "run-remote-loop-vm.sh").read_text()
+named = re.search(r"^PROMPTS=\((.*)\)$", runner, re.M)[1].split()
+assert named == ["prompts-app", "prompts-terminal", "prompts-two", "prompts-restart", "prompts-off", "prompts-lock", "prompts-switch"] and sorted(named) == sorted(rlc.PROMPTS)
+assert sorted(re.findall(r"^    (prompts-[a-z]+)\) ", (HERE / "remote-loop-prompt-scenarios.zsh").read_text(), re.M)) == sorted(named) and not set(named) & set(rlc.SCENARIOS)
 
 # Every line of remote-loop-paths.txt names something that is tracked.
 specs = [s.strip() for s in (HERE / "remote-loop-paths.txt").read_text().splitlines() if s.strip() and not s.startswith("#")]

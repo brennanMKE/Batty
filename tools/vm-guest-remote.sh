@@ -5,6 +5,10 @@
 #   setup resolve     extract the sources and resolve the packages
 #   setup build       the UI runner's build-for-testing
 #   setup broker      bootstrap the built app's broker (vm-guest-broker.sh)
+#   prompts first     before all that, and only for the `prompts-…` scenarios (#1354): their
+#                     tools, and a screen without macOS's own question
+#   prompts sip       turn SIP on; the host then restarts the guest
+#   prompts again     after the restart
 #   launch            open Batty Beta with the stand-in Paired Server
 #   server            start a throwaway Belfry server, pair with it, and open
 #                     Batty Beta with BattyGateway and BattyHost
@@ -46,6 +50,7 @@ OPENED="$HOME/remote-loop/tabs"
 RELAY_PORT=47912
 uid="$(/usr/bin/id -u)"
 source "${0:A:h}/remote-loop-scenarios.zsh"
+source "${0:A:h}/remote-loop-prompt-scenarios.zsh"
 
 app_pid() { /usr/bin/pgrep -x "Batty Beta" | /usr/bin/head -1; }
 shot() { tmo 20 /usr/sbin/screencapture -x "$D/screen.png" >/dev/null 2>&1; return 0; }
@@ -145,6 +150,7 @@ print(next((x.get("openTabID") or "" for x in json.load(open(sys.argv[1]))["term
     record servers remote servers --json
     record list remote list --json
     record attach remote attach "$DISCONNECTED" --observe --json ;;
+  prompts-*) prompt_scenario "$1" ;;
   *) real_scenario "$1" ;;
   esac
 }
@@ -245,6 +251,11 @@ setup)
   esac
   ;;
 
+prompts)
+  /bin/mkdir -p "$R/setup"
+  prompts_setup "${1:?first, sip or again}"
+  ;;
+
 launch)
   D="$R/launch"; /bin/mkdir -p "$D"
   /usr/bin/defaults delete "$BUNDLE_ID" "$AGENT_CONTROL_KEY" 2>/dev/null
@@ -258,11 +269,13 @@ server)
   start_agent $L.log "<key>RunAtLoad</key><true/><key>StandardOutPath</key><string>$STREAM</string>" \
     /usr/bin/log stream --level info --style compact --predicate 'subsystem BEGINSWITH "co.sstools.Batty"'
   wait_for 30 "the log is recorded" test -s "$STREAM"
+  [[ ! -d "$LAB" ]] || prompts_switch YES
   real_server loop
   print -r -- "{\"pid\": \"$(app_pid)\"}" > "$D/app.json"
   ;;
 
 recover)
+  [[ ! -d "$LAB" ]] || prompts_switch YES
   recover "${1:?name}"
   ;;
 

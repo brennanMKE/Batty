@@ -11,7 +11,7 @@ private final class FootprintWarningSpyNotifier: BellNotifying {
 
     func post(for entry: BellFeedEntry, banner: BellBannerText, playSound: Bool) {}
 
-    func postFootprintWarning(title: String, body: String, identifier: String) {
+    func postWithoutTab(title: String, body: String, identifier: String) {
         postedFootprintWarnings.append((title, body, identifier))
     }
 }

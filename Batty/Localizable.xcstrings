@@ -1,6 +1,30 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
+    "%@: promptwatch isn't installed there." : {
+      "comment" : "Settings › Advanced › Remote Terminals, below the switch for the servers' permission prompts. %@ is a paired server's name; promptwatch is the name of a program, not translated.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@: promptwatch isn't installed there."
+          }
+        }
+      }
+    },
+    "%@: turned off in Belfry there." : {
+      "comment" : "Settings › Advanced › Remote Terminals, below the switch for the servers' permission prompts. %@ is a paired server's name. Belfry is the program on the server.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@: turned off in Belfry there."
+          }
+        }
+      }
+    },
     "%lld pending reminder(s) will be cancelled." : {
       "comment" : "Added to the quit-confirmation alert when pending Reminders will be cancelled at quit (system notifications off). Pluralized.",
       "extractionState" : "manual",
@@ -858,6 +882,30 @@
                 "stringUnit" : {
                   "state" : "translated",
                   "value" : "%lld 個待處理的提醒仍會通知你。"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "%lld permission prompts wait on %@." : {
+      "comment" : "The macOS notification for several permission prompts that appeared at once on a paired server. %@ is the server's name. Pluralized; in practice it is at least 2.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%1$lld permission prompt waits on %2$@."
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%1$lld permission prompts wait on %2$@."
                 }
               }
             }
@@ -2365,6 +2413,18 @@
         }
       }
     },
+    "Asked by a program named “%@”." : {
+      "comment" : "Last sentence of the Bell Feed entry for a permission prompt. %@ is a name from another program, so keep it in quotation marks.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Asked by a program named “%@”."
+          }
+        }
+      }
+    },
     "Batty" : {
       "comment" : "Product name. Most call sites should use Text(verbatim:) or a String variable so the catalog never substitutes a translation for the brand. Listed here so translators see the canonical English value.",
       "extractionState" : "manual",
@@ -3495,6 +3555,150 @@
         }
       }
     },
+    "It comes from Batty on that Mac or one of its terminals." : {
+      "comment" : "Second sentence of the Bell Feed entry for a permission prompt. \"It\" is the prompt.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "It comes from Batty on that Mac or one of its terminals."
+          }
+        }
+      }
+    },
+    "It comes from Belfry or one of its terminals." : {
+      "comment" : "Second sentence of the Bell Feed entry for a permission prompt. \"It\" is the prompt.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "It comes from Belfry or one of its terminals."
+          }
+        }
+      }
+    },
+    "It comes from Belfry's own work, such as Git Status, not from a terminal." : {
+      "comment" : "Second sentence of the Bell Feed entry for a permission prompt. \"It\" is the prompt.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "It comes from Belfry's own work, such as Git Status, not from a terminal."
+          }
+        }
+      }
+    },
+    "It comes from a Belfry terminal that isn't open here." : {
+      "comment" : "Second sentence of the Bell Feed entry for a permission prompt. \"It\" is the prompt.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "It comes from a Belfry terminal that isn't open here."
+          }
+        }
+      }
+    },
+    "It comes from a Belfry terminal; Batty can't tell which one." : {
+      "comment" : "Second sentence of the Bell Feed entry for a permission prompt. \"It\" is the prompt.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "It comes from a Belfry terminal; Batty can't tell which one."
+          }
+        }
+      }
+    },
+    "It comes from another Belfry on that Mac." : {
+      "comment" : "Second sentence of the Bell Feed entry for a permission prompt. \"It\" is the prompt.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "It comes from another Belfry on that Mac."
+          }
+        }
+      }
+    },
+    "It comes from a program named “%@”; it isn't known which app started it." : {
+      "comment" : "Second sentence of the Bell Feed entry for a permission prompt. \"It\" is the prompt. %@ is a name from another program, so keep it in quotation marks.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "It comes from a program named “%@”; it isn't known which app started it."
+          }
+        }
+      }
+    },
+    "It comes from another app that calls itself “%@” (not verified)." : {
+      "comment" : "Second sentence of the Bell Feed entry for a permission prompt. \"It\" is the prompt. %@ is a name that the app gives itself, so keep it in quotation marks.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "It comes from another app that calls itself “%@” (not verified)."
+          }
+        }
+      }
+    },
+    "It comes from another app that calls itself “%@”." : {
+      "comment" : "Second sentence of the Bell Feed entry for a permission prompt. \"It\" is the prompt. %@ is a name that the app gives itself, so keep it in quotation marks.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "It comes from another app that calls itself “%@”."
+          }
+        }
+      }
+    },
+    "It comes from another app." : {
+      "comment" : "Second sentence of the Bell Feed entry for a permission prompt. \"It\" is the prompt.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "It comes from another app."
+          }
+        }
+      }
+    },
+    "It isn't known where it comes from." : {
+      "comment" : "Second sentence of the Bell Feed entry for a permission prompt. \"It\" is the prompt.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "It isn't known where it comes from."
+          }
+        }
+      }
+    },
+    "It may come from an app that calls itself “%@” (not verified)." : {
+      "comment" : "Second sentence of the Bell Feed entry for a permission prompt. \"It\" is the prompt. %@ is a name that the app gives itself, so keep it in quotation marks.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "It may come from an app that calls itself “%@” (not verified)."
+          }
+        }
+      }
+    },
     "Keep Terminals Running" : {
       "comment" : "Title of the Help page about keeping terminals running when Batty quits.",
       "extractionState" : "manual",
@@ -3972,6 +4176,18 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "新標籤頁會在背景輔助程式中執行，因此結束、當機或更新 Batty 都不會結束它們。此選項預設為開啟。它會加入一個背景項目：macOS 會在第一次顯示通知，並可能在「系統設定 › 一般 › 登入項目」中要求你核准。"
+          }
+        }
+      }
+    },
+    "Nobody can answer it until its user's session is back on that Mac's screen." : {
+      "comment" : "Sentence of the Bell Feed entry for a permission prompt, when the screen of the Mac shows another user or the login window. \"It\" is the prompt.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nobody can answer it until its user's session is back on that Mac's screen."
           }
         }
       }
@@ -4651,6 +4867,18 @@
         }
       }
     },
+    "Permission Prompts of Servers (Batty Beta)" : {
+      "comment" : "The title of a Help page in Batty Beta.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Permission Prompts of Servers (Batty Beta)"
+          }
+        }
+      }
+    },
     "Quit" : {
       "comment" : "Quit-confirmation primary button.",
       "extractionState" : "manual",
@@ -4936,6 +5164,18 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "工作階段"
+          }
+        }
+      }
+    },
+    "Show permission prompts of servers in the Bell Feed" : {
+      "comment" : "Settings › Advanced › Remote Terminals: a switch. The prompts are those with which macOS asks for a permission on a paired server's screen.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Show permission prompts of servers in the Bell Feed"
           }
         }
       }
@@ -6167,6 +6407,18 @@
         }
       }
     },
+    "When macOS on a server asks for a permission, Batty says so. The server's Belfry must have this turned on too." : {
+      "comment" : "Settings › Advanced › Remote Terminals: the caption of the switch \"Show permission prompts of servers in the Bell Feed\".",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "When macOS on a server asks for a permission, Batty says so. The server's Belfry must have this turned on too."
+          }
+        }
+      }
+    },
     "Your terminals keep running." : {
       "comment" : "Follows the cancelled-reminders sentence in the quit-confirmation alert when every terminal keeps running after Batty quits.",
       "extractionState" : "manual",
@@ -6259,6 +6511,306 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "你的終端機會繼續執行。"
+          }
+        }
+      }
+    },
+    "a password" : {
+      "comment" : "What a macOS permission prompt asks for, in \"macOS on %@ asks for %@.\" and \"macOS on %@ may be asking for %@.\"",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "a password"
+          }
+        }
+      }
+    },
+    "a permission" : {
+      "comment" : "What a macOS permission prompt asks for, in \"macOS on %@ asks for %@.\" and \"macOS on %@ may be asking for %@.\"",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "a permission"
+          }
+        }
+      }
+    },
+    "access to a folder" : {
+      "comment" : "What a macOS permission prompt asks for, in \"macOS on %@ asks for %@.\" and \"macOS on %@ may be asking for %@.\"",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "access to a folder"
+          }
+        }
+      }
+    },
+    "access to a network volume" : {
+      "comment" : "What a macOS permission prompt asks for, in \"macOS on %@ asks for %@.\" and \"macOS on %@ may be asking for %@.\"",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "access to a network volume"
+          }
+        }
+      }
+    },
+    "access to a removable volume" : {
+      "comment" : "What a macOS permission prompt asks for, in \"macOS on %@ asks for %@.\" and \"macOS on %@ may be asking for %@.\"",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "access to a removable volume"
+          }
+        }
+      }
+    },
+    "access to calendars" : {
+      "comment" : "What a macOS permission prompt asks for, in \"macOS on %@ asks for %@.\" and \"macOS on %@ may be asking for %@.\"",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "access to calendars"
+          }
+        }
+      }
+    },
+    "access to contacts" : {
+      "comment" : "What a macOS permission prompt asks for, in \"macOS on %@ asks for %@.\" and \"macOS on %@ may be asking for %@.\"",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "access to contacts"
+          }
+        }
+      }
+    },
+    "access to the Desktop folder" : {
+      "comment" : "What a macOS permission prompt asks for, in \"macOS on %@ asks for %@.\" and \"macOS on %@ may be asking for %@.\"",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "access to the Desktop folder"
+          }
+        }
+      }
+    },
+    "access to the Documents folder" : {
+      "comment" : "What a macOS permission prompt asks for, in \"macOS on %@ asks for %@.\" and \"macOS on %@ may be asking for %@.\"",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "access to the Documents folder"
+          }
+        }
+      }
+    },
+    "access to the Downloads folder" : {
+      "comment" : "What a macOS permission prompt asks for, in \"macOS on %@ asks for %@.\" and \"macOS on %@ may be asking for %@.\"",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "access to the Downloads folder"
+          }
+        }
+      }
+    },
+    "access to the camera" : {
+      "comment" : "What a macOS permission prompt asks for, in \"macOS on %@ asks for %@.\" and \"macOS on %@ may be asking for %@.\"",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "access to the camera"
+          }
+        }
+      }
+    },
+    "access to the keychain" : {
+      "comment" : "What a macOS permission prompt asks for, in \"macOS on %@ asks for %@.\" and \"macOS on %@ may be asking for %@.\"",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "access to the keychain"
+          }
+        }
+      }
+    },
+    "access to the keychain or a password" : {
+      "comment" : "What a macOS permission prompt asks for, in \"macOS on %@ asks for %@.\" and \"macOS on %@ may be asking for %@.\"",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "access to the keychain or a password"
+          }
+        }
+      }
+    },
+    "access to the local network" : {
+      "comment" : "What a macOS permission prompt asks for, in \"macOS on %@ asks for %@.\" and \"macOS on %@ may be asking for %@.\"",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "access to the local network"
+          }
+        }
+      }
+    },
+    "access to the microphone" : {
+      "comment" : "What a macOS permission prompt asks for, in \"macOS on %@ asks for %@.\" and \"macOS on %@ may be asking for %@.\"",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "access to the microphone"
+          }
+        }
+      }
+    },
+    "an administrator's password" : {
+      "comment" : "What a macOS permission prompt asks for, in \"macOS on %@ asks for %@.\" and \"macOS on %@ may be asking for %@.\"",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "an administrator's password"
+          }
+        }
+      }
+    },
+    "control of another app" : {
+      "comment" : "What a macOS permission prompt asks for, in \"macOS on %@ asks for %@.\" and \"macOS on %@ may be asking for %@.\"",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "control of another app"
+          }
+        }
+      }
+    },
+    "macOS asks for %@." : {
+      "comment" : "Bell Feed entry for a macOS permission prompt on this Mac. %@ is what is asked for, such as \"access to the Desktop folder\".",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "macOS asks for %@."
+          }
+        }
+      }
+    },
+    "macOS may be asking for %@." : {
+      "comment" : "Bell Feed entry for a macOS permission prompt on this Mac. %@ is what is asked for, such as \"access to the Desktop folder\".",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "macOS may be asking for %@."
+          }
+        }
+      }
+    },
+    "macOS on %@ asks for %@." : {
+      "comment" : "Bell Feed entry for a macOS permission prompt on a server. The first %@ is the server's name, the second what is asked for, such as \"access to the Desktop folder\".",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "macOS on %@ asks for %@."
+          }
+        }
+      }
+    },
+    "macOS on %@ may be asking for %@." : {
+      "comment" : "Bell Feed entry for a macOS permission prompt on a server. The first %@ is the server's name, the second what is asked for, such as \"access to the Desktop folder\".",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "macOS on %@ may be asking for %@."
+          }
+        }
+      }
+    },
+    "macOS on %@ shows a permission prompt or an ordinary alert." : {
+      "comment" : "Bell Feed entry for a window on a server's screen that may or may not be a permission prompt. %@ is the server's name.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "macOS on %@ shows a permission prompt or an ordinary alert."
+          }
+        }
+      }
+    },
+    "macOS shows a permission prompt or an ordinary alert." : {
+      "comment" : "Bell Feed entry for a window that may or may not be a permission prompt.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "macOS shows a permission prompt or an ordinary alert."
+          }
+        }
+      }
+    },
+    "permission to open an app" : {
+      "comment" : "What a macOS permission prompt asks for, in \"macOS on %@ asks for %@.\" and \"macOS on %@ may be asking for %@.\"",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "permission to open an app"
+          }
+        }
+      }
+    },
+    "the Accessibility permission" : {
+      "comment" : "What a macOS permission prompt asks for, in \"macOS on %@ asks for %@.\" and \"macOS on %@ may be asking for %@.\"",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "the Accessibility permission"
           }
         }
       }

@@ -61,6 +61,18 @@ public enum SettingsPreference {
         flags.remoteViews && remoteTerminalsEnabled(flags: flags, defaults: defaults) && hasPairedServer
     }
 
+    /// Shows the permission prompts of paired servers in the Bell Feed (#1354),
+    /// off by default. Read only through ``promptAlertsEnabled(flags:defaults:hasPairedServer:)``.
+    public static let promptAlertsKey = "co.sstools.Batty.promptAlerts"
+
+    /// The single gate every permission-prompt site checks: its flag, its
+    /// opt-in and ``remoteViewsEnabled(flags:defaults:hasPairedServer:)``,
+    /// which data subscriptions need.
+    public static func promptAlertsEnabled(flags: FeatureFlags, defaults: UserDefaults, hasPairedServer: Bool) -> Bool {
+        flags.promptAlerts && defaults.bool(forKey: promptAlertsKey)
+            && remoteViewsEnabled(flags: flags, defaults: defaults, hasPairedServer: hasPairedServer)
+    }
+
     public static let defaultShellKey = "co.sstools.Batty.defaultShell"
     public static let fontSizeKey = "co.sstools.Batty.fontSize"
     public static let cursorStyleKey = "co.sstools.Batty.cursorStyle"

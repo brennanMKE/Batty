@@ -15,10 +15,14 @@ public enum BellCLIError: Error, Equatable, Sendable {
 }
 
 extension AppStateStore {
-    /// The Feed row label: "Batty" for the system entry, "(closed)" when the
-    /// row no longer resolves. Shared by `BellFeedView` and `batty bell list`.
+    /// The Feed row label: "Batty" for the system entry, the server's name for a
+    /// permission prompt without a Tab, "(closed)" when the row no longer resolves. Shared by `BellFeedView` and `batty bell list`.
     func bellFeedPathLabel(for entry: BellFeedEntry) -> String {
         if entry.sessionID == BellFeedEntry.systemID {
+            if let prompt = entry.prompt,
+               let server = remoteServerDirectory.servers.first(where: { $0.pin == prompt.pin }).map(promptServerName) ?? prompt.serverName {
+                return server
+            }
             return String(localized: "Batty")
         }
         // Search all windows' sessions to find the owning session (#0239:

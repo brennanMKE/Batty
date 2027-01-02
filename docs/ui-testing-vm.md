@@ -1129,6 +1129,47 @@ a green commit.
 while another `batty-uitest-*` clone of a live run exists or any VM runs. The other two runners don't look for
 it before they clone, so the session that starts runs still puts them in order.
 
+### Real permission prompts (#1354)
+
+The scenarios `prompts-…` show real macOS permission prompts in the guest and read Batty Beta's Bell Feed. They run only when
+named, never together with others, and not in the daily run or in a run of everything.
+
+```bash
+tools/remote-loop-prompts.sh <new folder>        # builds their programs on this Mac; starts none of them
+tools/run-remote-loop-vm.sh --scenario prompts --belfry <commit-ish> --prompt-tools <folder>
+```
+
+The programs come from the Windows project's checkout next to this one, which is only read: `promptwatch`, its test app
+PromptLab, and its guest tools. Belfry has to be one with `prompts/1`. It starts `promptwatch` itself. Prompts are raised with
+PromptLab and refused with that project's `prompt-ui`; nothing is clicked in Batty.
+
+| Scenario | What has to hold |
+|---|---|
+| `prompts-app` | The camera prompt of another app is one entry on no Tab, with the permission and the app; one notification; details that come later change that entry; refusing it removes it |
+| `prompts-terminal` | The same for `/bin/ls` on the Desktop folder in a terminal of the server, on the Tab that shows it |
+| `prompts-two` | Keychain and local network, open together, are two entries with the names that macOS gives |
+| `prompts-restart` | The test server and then `promptwatch` restart with a prompt open: the same entry, and no second notification. Batty gets a new Tab on the server in between, since its terminals end; whether the entry was away until then is a note |
+| `prompts-off` | With the switch off nothing is shown; the same prompt is shown once it is on |
+| `prompts-lock` | Nothing: what happens behind a lock is noted |
+| `prompts-switch` | The login window in front and the user's session back: the keychain entry stays, and nothing rings again |
+
+- **Notifications** are counted in Batty's own log (`one notification for <n> permission prompts`). That macOS showed a banner can't be
+  seen: nobody allows Batty notifications in the guest. Nor can the badge; `seen` in `batty bell list` stands for it.
+- **A prompt that doesn't come** is an ERROR, not a failure of Batty: the server's own list (`belfry data prompts`) is read beside it.
+- **The way back** from the login window needs a password there. `login-type` (`tools/remote-loop-login.swift`) fills it in and
+  presses the login button, as root and started by macOS at that window. If that fails, `prompts-switch` is an ERROR for the way back, and `login.log` says what was on the screen.
+  It is the last scenario for that reason.
+
+**What they change in the guest,** besides the loop's own changes, and only in the clone: SIP is turned on with `csrutil` and the image's
+public password, and the guest restarts, because macOS asks about folders only with SIP on; the question about screenshots is answered
+with Allow; `promptwatch` and `login-type` go to `/usr/local/bin` with `sudo`; `login-type` gets Accessibility and the right to post events
+in the system's TCC database, while SIP is still off; a LaunchAgent for the login window is installed; `tccutil reset` forgets
+PromptLab's answers and those about the Desktop folder; the display is turned off and on.
+
+**Programs are ended by a noted pid,** never by name: PromptLab's script by the pid and start time from when it was started, and it ends
+PromptLab itself; `promptwatch` as the one child of the test server's noted pid (`promptwatch.txt` has both). The Windows project's
+`scenario.sh` isn't used, because it ends Safari by name. `remote-loop-helper-selftest.py` fails when one of these scripts does such a thing.
+
 ### The loop on this Mac
 
 `tools/run-remote-loop-beta.sh` runs the scenarios with a real server directly on this Mac, against the

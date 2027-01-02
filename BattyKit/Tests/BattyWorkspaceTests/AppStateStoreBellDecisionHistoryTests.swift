@@ -171,7 +171,7 @@ struct AppStateStoreBellDecisionHistoryTests {
 
     /// #0290's memory-footprint warning shares the Bell Feed via
     /// `BellFeedEntry.systemID` but is not a real-tab bell -- it posts
-    /// through `BellNotifier.postFootprintWarning`, never through
+    /// through `BellNotifier.postWithoutTab`, never through
     /// `postNotification`. The issue explicitly warned that a system entry
     /// conflated into this analysis would poison it, so this pins that
     /// `recordFootprintWarning` structurally never reaches

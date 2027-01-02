@@ -2283,6 +2283,177 @@ def left_out(root, name, pid):
     return why
 
 
+class Prompts:
+    """Batty Beta's Bell Feed while macOS shows real permission prompts (#1354)."""
+
+    def __init__(self, s):
+        self.s = s
+        self.phases = {one["phase"]: one for one in self.lines("phases.jsonl", ("phase", "at", "rings"))}
+        self.seen = self.lines("bells.jsonl", ("at",))
+
+    def lines(self, file, needed=()):
+        try:
+            found = [json.loads(line) for line in self.s.text(file).splitlines() if line.strip()]
+            for one in found:
+                [one[key] for key in needed]
+        except (ValueError, KeyError, TypeError):
+            raise Unreadable(f"{self.s.name}/{file} can't be read") from None
+        return found
+
+    def phase(self, name):
+        if name not in self.phases:
+            raise Unreadable(f"{self.s.name} didn't get to {name}")
+        return self.phases[name]
+
+    def rows(self, name):
+        """The prompts in the Feed at that moment."""
+        self.phase(name)
+        return [row for row in rows(self.s.reply(f"bells-{name}").get("entries")) if str(row.get("title") or "").startswith("macOS ")]
+
+    def rings(self, name, since=None):
+        return self.phase(name)["rings"] - (self.phase(since)["rings"] if since else 0)
+
+    def between(self, first, last):
+        """Every state of the Feed's prompts from one phase to another, with the one before."""
+        start, end = self.phase(first)["at"], self.phase(last)["at"]
+        states = [one for one in self.seen if "entries" in one and one["at"] <= end]
+        before = [one for one in states if one["at"] <= start][-1:]
+        return [rows(one["entries"]) for one in before + [one for one in states if one["at"] > start]]
+
+    def told(self):
+        """Each prompt's versions, as the server told them, and without what Batty doesn't read yet."""
+        found = {}
+        for file in sorted(path.name for path in (self.s.root / self.s.name).glob("snapshots-*.jsonl")):
+            for line in self.lines(file, ("data",)):
+                for prompt in rows(line["data"].get("prompts")):
+                    version = {key: value for key, value in prompt.items() if key not in ("confidence", "firstSeenAt")}
+                    versions = found.setdefault(prompt.get("id"), [])
+                    if version not in versions[-1:]:
+                        versions.append(version)
+        return found
+
+    def shown(self, *texts, phase="shown", tab=None):
+        """One entry for each of `texts`, whose words it has, and one notification for each prompt."""
+        found = self.rows(phase)
+        self.s.check("nothing-before", self.rows("ready"), [], needed=True)
+        self.s.check(f"{phase}-entries", len(found), len(texts), needed=True)
+        for words in texts:
+            fits = [row for row in found if all(word in row["title"] for word in words)]
+            self.s.check(f"says-{words[0].split()[-1]}", len(fits) or [row["title"] for row in found], 1)
+        self.s.check(f"{phase}-unread", [row.get("seen") for row in found], [False] * len(found))
+        self.s.check("on-its-tab" if tab else "on-no-tab", [row.get("tabID") for row in found], [tab] * len(found))
+        self.s.check(f"{phase}-notifications", self.rings(phase), len(texts))
+        self.s.check("never-more", max(len(state) for state in self.between("ready", phase)) <= len(texts), True)
+        self.s.notes += [f"{phase}: {row['title']}" for row in found]
+        return found
+
+    def same(self, name, found, since="shown"):
+        """The same entries, and nothing rang since."""
+        self.s.check(f"{name}-same", sorted(row["id"] for row in self.rows(name)), sorted(row["id"] for row in found))
+        self.s.check(f"{name}-no-new-ring", self.rings(name, since), 0)
+
+    def gone(self, since="shown"):
+        self.s.check("gone", [row["title"] for row in self.rows("gone")], [])
+        self.s.check("gone-no-new-ring", self.rings("gone", since), 0)
+
+    def late_details(self):
+        """What came later changed the entry that was there."""
+        later = [versions for versions in self.told().values() if len(versions) > 1]
+        states = [state for state in self.between("ready", "shown") if state]
+        self.s.check("one-id", len({row["id"] for state in states for row in state}), 1)
+        if not later:
+            self.s.notes.append("the details came with the first snapshot, so no change of the entry was seen")
+            return
+        texts = [state[0]["title"] for state in states]
+        if len(set(texts)) == 1:
+            # A poll every 0.3 s can miss the first text, so that alone proves no fault.
+            self.s.notes.append(f"the server changed the prompt {len(later[0]) - 1} times; only the last text was seen in the Feed")
+        else:
+            self.s.notes.append(f"first text: {texts[0]}")
+
+
+def prompts_app(s):
+    p = Prompts(s)
+    p.shown(["access to the camera", "\u201cPromptLab\u201d"])
+    p.late_details()
+    p.gone()
+
+
+def prompts_terminal(s):
+    p = Prompts(s)
+    p.shown(["access to the Desktop folder", "\u201cls\u201d"], tab=s.reply("open").get("tabID", MISSING))
+    p.late_details()
+    p.gone()
+
+
+def prompts_two(s):
+    p = Prompts(s)
+    p.shown(["access to the keychain", "a program named \u201c"], ["access to the local network", "an app that calls itself \u201cPromptLab\u201d"])
+    p.gone()
+
+
+def prompts_restart(s):
+    p = Prompts(s)
+    restarts = s.load("ready-1.json")
+    s.check("server-restarted", [restarts.get("restarts"), restarts.get("lastStart")], [1, "restart"], needed=True)
+    s.check("server-still-tells", s.load("prompts-after.json").get("enabled", MISSING), True)
+    s.check("same-prompt", len(p.told()), 1, needed=True)
+    found = p.shown(["access to contacts", "\u201cPromptLab\u201d"])
+    # Its terminals are gone with it, and then Batty may have no reason to follow the server.
+    away = [state for state in p.between("shown", "tab-open") if not state]
+    s.notes.append(f"after the server's restart the entry was {'gone for a while' if away else 'there all the time'}; before a new Tab was open: {len(p.rows('server-back'))} entries")
+    s.check("server-back-no-new-ring", p.rings("server-back", "shown"), 0)
+    p.same("tab-open", found)
+    p.same("watch-back", found)
+    s.check("watch-never-gone", [len(state) for state in p.between("tab-open", "watch-back") if len(state) != 1], [])
+    p.gone()
+
+
+def prompts_off(s):
+    p = Prompts(s)
+    s.check("nothing-before", p.rows("ready"), [], needed=True)
+    s.check("real-prompt", len(p.told()), 1, needed=True)
+    s.check("off-entries", [row["title"] for row in p.rows("off")], [])
+    s.check("off-never", [state for state in p.between("ready", "off") if state], [])
+    s.check("off-notifications", p.rings("off"), 0)
+    s.check("on-again-entries", len(p.rows("on-again")), 1)
+    s.check("on-again-notifications", p.rings("on-again"), 1)
+    p.gone("on-again")
+
+
+def prompts_lock(s):
+    """What happens is noted: nobody has said what should (macOS 26 reports no lock)."""
+    p = Prompts(s)
+    found = p.shown(["access to calendars", "\u201cPromptLab\u201d"])
+    for name in ("locked", "unlocked"):
+        here = p.rows(name)
+        same = [row["id"] for row in here] == [row["id"] for row in found]
+        s.notes.append(f"{name}: {len(here)} entries{', the same' if same else ''}, {p.rings(name, 'shown')} new notifications")
+    said = [[line["data"].get(key) for key in ("watcher", "complete", "reason")] for line in p.lines("snapshots-1.jsonl", ("data",))]
+    s.notes.append("the server said (watcher, complete, reason): " + json.dumps([one for n, one in enumerate(said) if one not in said[:n]]))
+    s.notes.append(f"after the answer: {len(p.rows('gone'))} entries, {p.rings('gone', 'shown')} new notifications")
+
+
+def prompts_switch(s):
+    p = Prompts(s)
+    found = p.shown(["access to the keychain", "a program named \u201c"])
+    p.same("away", found)
+    s.check("away-never-gone", [len(state) for state in p.between("shown", "away") if len(state) != 1], [])
+    back = s.load("back.json")
+    if back.get("back") is not True:
+        raise Unreadable("the guest's session could not be brought back to the front, so the way back wasn't tested")
+    if back.get("open") is True:
+        p.same("back", found)
+        s.check("back-never-gone", [len(state) for state in p.between("away", "back") if len(state) != 1], [])
+    else:
+        s.notes.append("macOS had ended the prompt by the time the session was back")
+        s.check("back-entries", len(p.rows("back")), 0)
+    p.gone()
+
+
+# Only when named, and not among those that a run of everything leaves out.
+PROMPTS = {"prompts-app": prompts_app, "prompts-terminal": prompts_terminal, "prompts-two": prompts_two, "prompts-restart": prompts_restart,
+           "prompts-off": prompts_off, "prompts-lock": prompts_lock, "prompts-switch": prompts_switch}
 STAND_IN = {"servers": servers, "list": list_, "refused": refused, "attach": attach, "observe": observe, "detach": detach, "off": off}
 REAL = {"create": create, "drop": drop, "half-open": half_open, "half-open-path": half_open_path, "relaunch": relaunch, "relaunch-quick": relaunch_quick, "requests": requests, "changes": changes,
         "no-client": no_client, "close-keeps": close_keeps, "child-request": child_request,
@@ -2302,7 +2473,7 @@ SLOW = {"unshown-many", "needs-you-alone", "server-back"}
 BY_NAME = {"server-restart"}
 TYPES = {"project-commands", "project-server-restart"}  # into a login shell, whose history keeps it
 SAVES = {name for name in REAL if name.startswith("project-")} - TYPES
-RESTARTS = {"off", "control-named", "project-relaunch", "project-relaunch-elsewhere", "project-relaunch-closed", "project-relaunch-ended", "project-relaunch-away", "project-twice", "project-elsewhere", "project-ended-tab", "project-detach", "project-arranged-both", "project-arranged-away", "project-added", "project-end", "project-commands", "server-restart", "project-server-restart", "relaunch", "relaunch-quick", "unshown", "unshown-elsewhere", "unshown-ended", "unshown-many", "view-only"}
+RESTARTS = {"prompts-off", "off", "control-named", "project-relaunch", "project-relaunch-elsewhere", "project-relaunch-closed", "project-relaunch-ended", "project-relaunch-away", "project-twice", "project-elsewhere", "project-ended-tab", "project-detach", "project-arranged-both", "project-arranged-away", "project-added", "project-end", "project-commands", "server-restart", "project-server-restart", "relaunch", "relaunch-quick", "unshown", "unshown-elsewhere", "unshown-ended", "unshown-many", "view-only"}
 
 
 # `only_reads` in remote-loop-scenarios.zsh: calls that may be asked again though nothing says whether they were done.
@@ -2349,7 +2520,7 @@ def judge(root, name, overrides, step_error, pid, level="vm"):
         elif (root / name / "recovered.json").is_file():
             pid = s.load("recovered.json").get("pid") or pid
         display_waits(s)
-        SCENARIOS[name](s)
+        {**SCENARIOS, **PROMPTS}[name](s)
     except Stop:
         pass
     except Unreadable as problem:
@@ -2411,7 +2582,7 @@ def main(argv):
     args = p.parse_args(argv)
 
     asked = [n for n in args.scenarios.split(",") if n]
-    unknown = [n for n in asked if n not in SCENARIOS]
+    unknown = [n for n in asked if n not in SCENARIOS and n not in PROMPTS]
     if unknown or not asked:
         p.error(f"unknown scenarios: {unknown}")
     overrides = {}
@@ -2439,7 +2610,7 @@ def main(argv):
         not_run = [{"name": n, "why": "the run stopped before it"} for n in asked] + not_run
     else:
         # Each group starts with a launch of its own, which says the app's pid.
-        for step, group in (("launch", STAND_IN), ("server", REAL)):
+        for step, group in (("launch", STAND_IN), ("server", {**REAL, **PROMPTS})):
             names = [n for n in group if n in asked]
             if not names:
                 continue

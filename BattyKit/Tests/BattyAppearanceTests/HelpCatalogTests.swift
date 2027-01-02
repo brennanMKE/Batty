@@ -116,7 +116,7 @@ struct HelpCatalogTests {
         func listed(_ variant: ServiceNames.Variant) -> [String] {
             HelpCatalog.sections(flags: .resolved(bundleIdentifier: variant.appBundleIdentifier, environment: [:])).map(\.id)
         }
-        #expect(listed(.beta).suffix(3) == ["15-remote-views", "16-running-projects", "09-third-party-licenses"])
+        #expect(listed(.beta).suffix(4) == ["15-remote-views", "16-running-projects", "17-permission-prompts", "09-third-party-licenses"])
         #expect(!listed(.prod).contains("16-running-projects"))
         for section in HelpCatalog.sections where section.id != "16-running-projects" {
             let file = Self.helpFolder().appending(path: "\(section.resourceName).md", directoryHint: .notDirectory)
@@ -132,6 +132,21 @@ struct HelpCatalogTests {
         }
         let sentence = RemoteTabStatusText.commandNotRun(server: "*server*")
         #expect(page.contains(String(sentence.prefix { $0 != "." }) + "."))
+    }
+
+    @Test func permissionPromptsArePageSeventeenOnlyWithTheirFlag() throws {
+        for isOn in [true, false] {
+            let flags = FeatureFlags(sharedProjectImages: !isOn, remoteTerminals: true, projectRuns: true, promptAlerts: isOn)
+            #expect(HelpCatalog.sections(flags: flags).map(\.id).contains("17-permission-prompts") == isOn)
+        }
+        for section in HelpCatalog.sections where section.id != "17-permission-prompts" {
+            let text = try String(contentsOf: Self.helpFolder().appending(path: "\(section.resourceName).md", directoryHint: .notDirectory), encoding: .utf8)
+            #expect(!text.contains("17-permission-prompts") && !text.contains("promptwatch"), "\(section.id) describes what Batty doesn't have")
+        }
+        let page = try String(contentsOf: Self.helpFolder().appending(path: "17-permission-prompts.md", directoryHint: .notDirectory), encoding: .utf8)
+        for text in ["This page is about Batty Beta.", "**Show permission prompts of servers in the Bell Feed**", "`belfry prompts on`", "Nothing in Batty answers one."] {
+            #expect(page.contains(text), "\(text)")
+        }
     }
 
     /// ⌥⌘W is Disconnect (#1331). It ends a terminal only for a user who gave it to End.

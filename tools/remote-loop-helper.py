@@ -10,6 +10,7 @@
     remote-loop-helper.py session-tabs <batty-list-json> <session>
     remote-loop-helper.py session-of <batty-list-json> <tab>
     remote-loop-helper.py retry-after <saved-answer>
+    remote-loop-helper.py bells <batty> <file>
     remote-loop-helper.py settings save|back <defaults-domain> <file>
     remote-loop-helper.py files save|back <folder> <file>...
     remote-loop-helper.py projects save <folder> <projects.json>
@@ -54,6 +55,9 @@ and `session-of` the Session that has a Tab.
 
 `display-wait` exits 0 when a `sample` of the app shows its main thread waiting for the
 window server to show a frame, and 1 for anything else.
+
+`bells` asks `batty bell list` over and over until it is ended, and adds a line to <file>
+each time the rows of permission prompts changed (#1354), or that there was no answer.
 
 `retry-after` prints the seconds to wait when a saved `belfry create`, `batty pane split` or `tab new` was refused by the
 server's create rate limit, and nothing for any other answer.
@@ -382,6 +386,30 @@ RATE_LIMIT = re.compile(r"[\w-]+: create rate limit; retry in (\d+) s\n?"
                         r"|batty: Too many new terminals; try again in (\d+) s\. Nothing was opened\.\n?")
 
 
+def prompt_rows(reply):
+    """The Bell Feed's permission prompts, whose text is Batty's own and begins like this."""
+    keys = ("id", "tabID", "path", "title", "seen", "repeatCount")
+    return [{key: row.get(key) for key in keys} for row in reply["entries"] if (row.get("title") or "").startswith("macOS ")]
+
+
+def bells(cli, file, every=0.3, times=None):
+    last = None
+    while times is None or times > 0:
+        times = None if times is None else times - 1
+        try:
+            reply = subprocess.run([cli, "bell", "list", "--json"], stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=20)
+            now = {"entries": prompt_rows(json.loads(reply.stdout))} if reply.returncode == 0 else {"error": f"exit {reply.returncode}"}
+        except subprocess.TimeoutExpired:
+            now = {"error": "no answer in 20 s"}
+        except (ValueError, KeyError, TypeError, AttributeError):
+            now = {"error": "unreadable"}
+        if now != last:
+            last = now
+            with open(file, "a") as out:
+                out.write(json.dumps({"at": round(time.time(), 3), **now}) + "\n")
+        time.sleep(every)
+
+
 def retry_after(path):
     """`tell` saves one document with the exit code and stderr, `save` a file for each."""
     path = Path(path)
@@ -561,6 +589,8 @@ if __name__ == "__main__":
         print(next((s["id"] for s in sessions(json.loads(Path(rest[0]).read_text())) if rest[1] in tab_ids(s["root"])), ""))
     elif what == "retry-after":
         print(retry_after(rest[0]) or "")
+    elif what == "bells":
+        bells(*rest)
     elif what == "display-wait":
         sys.exit(0 if display_wait(rest[0]) else 1)
     elif what == "settings":

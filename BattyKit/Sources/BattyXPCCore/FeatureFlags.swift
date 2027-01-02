@@ -27,14 +27,19 @@ public nonisolated struct FeatureFlags: Sendable, Equatable {
     /// #1009: the Storage Pane. Batty Beta only, until the release that ships
     /// the view of this Mac deletes the flag.
     public var storageView: Bool
+    /// #1354: macOS permission prompts of paired servers in the Bell Feed.
+    /// Batty Beta only, until the release that ships them deletes the flag.
+    /// Still needs its opt-in, see `SettingsPreference.promptAlertsEnabled`.
+    public var promptAlerts: Bool
 
     public init(sharedProjectImages: Bool, remoteTerminals: Bool = false, remoteViews: Bool = false, projectRuns: Bool = false,
-                storageView: Bool = false) {
+                storageView: Bool = false, promptAlerts: Bool = false) {
         self.sharedProjectImages = sharedProjectImages
         self.remoteTerminals = remoteTerminals
         self.remoteViews = remoteViews
         self.projectRuns = projectRuns
         self.storageView = storageView
+        self.promptAlerts = promptAlerts
     }
 
     /// Whether the `batty remote` verbs and their MCP tools are listed. Listing
@@ -72,7 +77,7 @@ public nonisolated struct FeatureFlags: Sendable, Equatable {
     /// The flags each variant ships with, before the UI-test override.
     public static func shipping(_ variant: ServiceNames.Variant) -> FeatureFlags {
         FeatureFlags(sharedProjectImages: variant == .beta, remoteTerminals: true, remoteViews: true, projectRuns: variant == .beta,
-                     storageView: variant == .beta)
+                     storageView: variant == .beta, promptAlerts: variant == .beta)
     }
 
     /// For the `batty` CLI, a bare Mach-O with no `Info.plist`: derived from

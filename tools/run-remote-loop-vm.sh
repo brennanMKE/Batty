@@ -27,7 +27,7 @@
 #
 # Usage:
 #   tools/run-remote-loop-vm.sh [--scenario <list>] [--ref <commit-ish>] \
-#       [--belfry <commit-ish>] [--if-needed] [--dry-run] \
+#       [--belfry <commit-ish>] [--prompt-tools <folder>] [--if-needed] [--dry-run] \
 #       [--expect <check-id>=<json>]...
 #
 #   tools/run-remote-loop-vm.sh                       # all scenarios, HEAD
@@ -44,6 +44,14 @@
 # can restart its test server: 0.4.4 or later), server-gone, view-only (real server,
 # --belfry, default its main). They always run in that order. Nothing is clicked. Commit first:
 # `git archive` of the ref is what is tested.
+#
+# Real macOS permission prompts in the Bell Feed (#1354), only when named and never
+# with others: prompts-app, prompts-terminal, prompts-two, prompts-restart, prompts-off,
+# prompts-lock, prompts-switch, or `prompts` for all of them. They need
+# --prompt-tools <folder> from tools/remote-loop-prompts.sh, and the guest restarts once
+# with SIP on.
+#   tools/run-remote-loop-vm.sh --scenario prompts --belfry <commit-ish> --prompt-tools <folder>
+#
 # Results: build/remote-loop/<run-id>/ (result.json, summary.txt, one folder
 # per scenario). See docs/ui-testing-vm.md, "Remote loop runner (#1251)".
 
@@ -94,17 +102,21 @@ GUEST_TOOL="/bin/zsh '/Volumes/My Shared Files/run/tools/vm-guest-remote.sh'"
 STAND_IN=(servers list refused attach observe detach off)
 REAL=(create drop half-open half-open-path relaunch relaunch-quick requests changes no-client close-keeps child-request show terminal-show-front split split-wait tab-new view focus dev-servers session-new closes bells unshown unshown-elsewhere unshown-ended unshown-many child modes-late control-named needs-you needs-you-alone ended server-back project-save project-open project-start project-again project-relaunch project-relaunch-elsewhere project-relaunch-closed project-relaunch-ended project-relaunch-away project-ended project-frozen project-dropped project-twice project-elsewhere project-ended-tab project-detach project-arranged project-arranged-both project-arranged-away project-added project-reconnect-held project-end project-end-frozen project-commands server-restart project-server-restart server-gone view-only)
 ALL_SCENARIOS=("${STAND_IN[@]}" "${REAL[@]}")
+# In this order: the last one leaves the guest's own session, and may not come back.
+PROMPTS=(prompts-app prompts-terminal prompts-two prompts-restart prompts-off prompts-lock prompts-switch)
 typeset -A SCENARIO_SECS
 SCENARIO_SECS=(servers 60 list 60 refused 60 attach 100 observe 60 detach 130 off 160
   create 180 drop 240 half-open 300 half-open-path 300 relaunch 300 relaunch-quick 360 requests 240 changes 240 no-client 240 close-keeps 240 child-request 240 show 300 terminal-show-front 300 split 240 split-wait 240 tab-new 240 view 240 focus 300 dev-servers 300 session-new 240 closes 300 bells 240 unshown 300 unshown-elsewhere 300 unshown-ended 300 unshown-many 420 child 240 modes-late 300 control-named 300 needs-you 240 needs-you-alone 300 ended 240 server-back 360 project-save 240 project-open 300 project-start 180 project-again 240 project-relaunch 300 project-relaunch-elsewhere 360 project-relaunch-closed 300 project-relaunch-ended 300 project-relaunch-away 600 project-ended 240 project-frozen 240 project-dropped 300 project-twice 300 project-elsewhere 300 project-ended-tab 300 project-detach 300 project-arranged 300 project-arranged-both 360 project-arranged-away 660 project-added 540 project-reconnect-held 240 project-end 360 project-end-frozen 300 project-commands 300 server-restart 400 project-server-restart 420 server-gone 300 view-only 300)
+SCENARIO_SECS+=(prompts-app 300 prompts-terminal 300 prompts-two 360 prompts-restart 600 prompts-off 480 prompts-lock 360 prompts-switch 420)
 COLLECT_SECS=150
 
-REF="HEAD"; BELFRY_REF="main"; IF_NEEDED=0; DRY=0; SCENARIO_ARG=""; EXPECTS=()
+REF="HEAD"; BELFRY_REF="main"; PROMPT_TOOLS=""; IF_NEEDED=0; DRY=0; SCENARIO_ARG=""; EXPECTS=()
 while (( $# )); do
   case "$1" in
     --scenario) SCENARIO_ARG="${2:?--scenario needs a value}"; shift 2 ;;
     --ref) REF="${2:?--ref needs a value}"; shift 2 ;;
     --belfry) BELFRY_REF="${2:?--belfry needs a value}"; shift 2 ;;
+    --prompt-tools) PROMPT_TOOLS="${2:?--prompt-tools needs a folder}"; shift 2 ;;
     --if-needed) IF_NEEDED=1; shift ;;
     --dry-run) DRY=1; shift ;;
     --expect) [[ "${2:-}" == */*=* ]] || fail "--expect needs <scenario>/<check>=<json>"; EXPECTS+=(--expect "$2"); shift 2 ;;
@@ -113,6 +125,17 @@ while (( $# )); do
   esac
 done
 asked=( ${(s:,:)SCENARIO_ARG} )
+[[ "$SCENARIO_ARG" != prompts ]] || asked=( "${PROMPTS[@]}" )
+WITH_PROMPTS=( ${PROMPTS:*asked} )
+if (( ${#WITH_PROMPTS} )); then
+  (( ${#WITH_PROMPTS} == ${#asked} )) || fail "the prompts scenarios run without others"
+  for f in windows.tar commit.txt bin/promptwatch bin/windows bin/prompt-ui bin/vm-screen bin/login-type bin/PromptLab.app; do
+    [[ -e "$PROMPT_TOOLS/$f" ]] || fail "--prompt-tools needs a folder from tools/remote-loop-prompts.sh; it has no $f"
+  done
+  # Seven scenarios, and a second boot.
+  BUDGET_SECS=$(( 75 * 60 ))
+  REAL=( "${PROMPTS[@]}" ); ALL_SCENARIOS=( "${PROMPTS[@]}" )
+fi
 for sc in "${asked[@]}"; do
   (( ${ALL_SCENARIOS[(Ie)$sc]} )) || fail "unknown scenario: $sc (known: ${ALL_SCENARIOS[*]})"
 done
@@ -162,7 +185,7 @@ GOLDEN="$(tart-golden require --xcode 27.0)" || fail "tart-golden require --xcod
 [[ -d "$SLIDINGTABS_REPO/.git" ]] || fail "SlidingTabs repo not found at $SLIDINGTABS_REPO"
 
 if (( DRY )); then
-  for f in run-remote-loop-vm.sh remote-loop-belfry.sh remote-loop-scenarios.zsh vm-guest-remote.sh exit-lib.zsh vm-lib.zsh vm-guest-broker.sh; do zsh -n "$REPO/tools/$f" || fail "zsh -n $f"; done
+  for f in run-remote-loop-vm.sh remote-loop-belfry.sh remote-loop-prompts.sh remote-loop-prompt-scenarios.zsh remote-loop-scenarios.zsh vm-guest-remote.sh exit-lib.zsh vm-lib.zsh vm-guest-broker.sh; do zsh -n "$REPO/tools/$f" || fail "zsh -n $f"; done
   python3 -I "$REPO/tools/remote-loop-check-selftest.py" >/dev/null || fail "remote-loop-check selftest"
   log "Preflight: zsh -n and the checker's self-test OK; golden $GOLDEN"
   CHECK_LINE="CHECK REMOTE: ERROR (dry run: nothing tested)"
@@ -232,11 +255,12 @@ dirty=""; [[ -z "$(git -C "$REPO" status --porcelain -- tools)" ]] || dirty=" (t
 # with other scripts than that commit's says nothing about them.
 own_tools=0
 git -C "$REPO" diff --quiet "$SHA" -- tools/run-remote-loop-vm.sh tools/remote-loop-check.py tools/{exit,vm}-lib.zsh \
-  tools/remote-loop-belfry.sh tools/remote-loop-holder tools/vm-guest-{remote,broker,cli-relay}.sh tools/remote-loop-{scenarios.zsh,helper.py} && own_tools=1
+  tools/remote-loop-belfry.sh tools/remote-loop-holder tools/vm-guest-{remote,broker,cli-relay}.sh tools/remote-loop-{scenarios.zsh,prompt-scenarios.zsh,helper.py} && own_tools=1
 {
   print -r -- "ref=$REF"; print -r -- "sha=$SHA"; print -r -- "tools=$(git -C "$REPO" rev-parse HEAD)$dirty"
   print -r -- "slidingtabs=$(git -C "$SLIDINGTABS_REPO" rev-parse HEAD)"
   print -r -- "belfry=$BELFRY_SHA"
+  (( ! ${#WITH_PROMPTS} )) || print -r -- "prompt-tools=$(<"$PROMPT_TOOLS/commit.txt")"
   print -r -- "golden=$GOLDEN"; print -r -- "scenarios=${SCENARIOS[*]}"; print -r -- "expect=${EXPECTS[*]}"
 } > "$RESULTS_DIR/run.txt"
 log "Testing $SHA ($REF), scenarios ${SCENARIOS[*]}"
@@ -268,8 +292,12 @@ mkdir -p "$SHARE/tools"
 # Tar files, not trees: the read-only share doesn't pass symlinks through.
 git -C "$REPO" archive -o "$SHARE/batty.tar" "$SHA"
 git -C "$SLIDINGTABS_REPO" archive -o "$SHARE/slidingtabs.tar" HEAD
-cp "$REPO"/tools/vm-guest-{remote,broker,cli-relay}.sh "$REPO"/tools/remote-loop-{scenarios.zsh,helper.py} "$SHARE/tools/"
+cp "$REPO"/tools/vm-guest-{remote,broker,cli-relay}.sh "$REPO"/tools/remote-loop-{scenarios.zsh,prompt-scenarios.zsh,helper.py} "$SHARE/tools/"
 (( ${#WITH_BELFRY} )) && cp -R "$BELFRY_DIR" "$SHARE/belfry"
+if (( ${#WITH_PROMPTS} )); then
+  mkdir "$SHARE/prompts"
+  cp -R "$PROMPT_TOOLS/windows.tar" "$PROMPT_TOOLS/bin" "$SHARE/prompts/"
+fi
 
 vm_lease_acquire batty || fail "tart-lease gave no slot"
 CLONE="$PREFIX-$RUN_ID"
@@ -306,8 +334,32 @@ guest_step() {
   pull
 }
 
+# boot_again: shuts the guest down and boots the same clone, for SIP. Sets `detail`.
+boot_again() {
+  local deadline=$(( SECONDS + 120 ))
+  detail=""
+  log "Restarting $CLONE with SIP on"
+  # The connection may drop before the command reports success.
+  tart exec "$CLONE" sudo -n /sbin/shutdown -h now > "$RESULTS_DIR/host/shutdown.out" 2>&1 &
+  TEST_PID=$!; vm_wait_bounded 30 "shutdown"
+  while kill -0 "$TART_RUN_PID" 2>/dev/null; do
+    (( SECONDS < deadline )) || { detail="the guest did not shut down"; return; }
+    sleep 1
+  done
+  wait "$TART_RUN_PID" 2>/dev/null; unset TART_RUN_PID
+  # Just after a shutdown macOS can still count the old VM against its limit of two.
+  sleep 10
+  vm_boot "$CLONE" "$SHARE" "$RESULTS_DIR/host/tart-run-again.log" "$BOOT_TIMEOUT_SECS" || detail="$VM_LIB_ERROR"
+}
+
 STEP_ERRORS=(); stopped=""; server_error=""
 set +e
+if (( ${#WITH_PROMPTS} )); then
+  for st in "prompts first:330" "prompts sip:120" restart "prompts again:280"; do
+    if [[ "$st" == restart ]]; then boot_again; else guest_step "${st##*:}" "${st%:*}"; fi
+    [[ -z "$detail" ]] || { stopped="${st%:*}: $detail"; STEPS=(); break; }
+  done
+fi
 for st in "${STEPS[@]}"; do
   cmd="${st%:*}"; secs="${st##*:}"
   if [[ -n "$server_error" && "$cmd" == scenario\ * ]]; then continue; fi
@@ -363,7 +415,9 @@ lines=( "${(@f)judged}" )
 CHECK_LINE="${lines[-1]}"
 log "Results: $RESULTS_DIR"
 
-if (( rc == 0 && ${#SCENARIOS} == ${#ALL_SCENARIOS} )) && ! python3 -I -c 'import json, sys
+if (( ${#WITH_PROMPTS} )); then
+  :  # Says nothing about the other scenarios.
+elif (( rc == 0 && ${#SCENARIOS} == ${#ALL_SCENARIOS} )) && ! python3 -I -c 'import json, sys
 sys.exit(any(one.get("asked") for one in json.load(open(sys.argv[1]))["notRun"]))' "$RESULTS_DIR/result.json"; then
   log "Not recorded as green: this Belfry couldn't run every scenario"
 elif (( rc == 0 && ${#SCENARIOS} == ${#ALL_SCENARIOS} && ! own_tools )); then

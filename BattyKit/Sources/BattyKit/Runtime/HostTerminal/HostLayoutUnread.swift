@@ -79,7 +79,9 @@ extension HostLayoutSnapshot.Unread {
         var unread = Self()
         if let window = windows.first {
             let feed = window.bellFeed
-            unread.bells = feed.entries.filter { !$0.seen && $0.tabID != BellFeedEntry.systemID }
+            // A prompt may be gone after the relaunch, and nothing would take its
+            // row away. The server's next list makes the row again.
+            unread.bells = feed.entries.filter { !$0.seen && $0.tabID != BellFeedEntry.systemID && $0.prompt == nil }
                 .map(HostLayoutSnapshot.Bell.init)
             unread.reminders = window.firedReminders.items.filter { !$0.seen }.map(HostLayoutSnapshot.DueReminder.init)
         }

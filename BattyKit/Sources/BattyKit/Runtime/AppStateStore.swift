@@ -66,6 +66,16 @@ public final class AppStateStore {
     @ObservationIgnored var missedAlerts = MissedAlertIntake()
     /// The banner that stands for several rows, with those that still wait.
     @ObservationIgnored private var missedSummary: (id: UUID, rows: Set<UUID>)?
+    /// The same for the prompts of one snapshot, by the banner's id.
+    @ObservationIgnored private var promptSummaries: [UUID: Set<UUID>] = [:]
+    /// New permission prompts whose notification waits for their details.
+    @ObservationIgnored var promptBatches: [PromptBatch] = []
+    /// The entry ids of prompts that had their notification, or that a muted
+    /// Session listed silently. A server never uses a prompt's id
+    /// again, so one that goes and comes back, also by the switch, doesn't ring again.
+    @ObservationIgnored var settledPrompts: [UUID] = []
+    /// Tests pass a `TestClock` before the first use of `promptAlerts`.
+    @ObservationIgnored var promptClock: any SchedulingClock = SystemClock()
     /// Fires every Session's Reminder, across all windows (`AppStateStore
     /// +Reminders.swift`). Not started observing system events here: the
     /// app delegate calls `observeSystemEvents()`, so a store built in a
@@ -335,6 +345,9 @@ public final class AppStateStore {
     @ObservationIgnored var accountSignIn: AccountSignInStore = .shared
     /// The Remote Terminals toolbar item's registry; built on first use.
     @ObservationIgnored lazy var remoteTerminalRegistry: RemoteTerminalRegistry = makeRemoteTerminalRegistry()
+    /// Permission prompts on the paired servers; built on first use, never with
+    /// `FeatureFlags.promptAlerts` off (`updatePromptAlerts()`).
+    @ObservationIgnored lazy var promptAlerts: RemotePromptAlerts = makePromptAlerts()
     /// Which Projects run on the paired servers; built on first use, never with
     /// `FeatureFlags.projectRuns` off.
     @ObservationIgnored lazy var runningProjects: RunningProjects = makeRunningProjects()
@@ -3492,7 +3505,7 @@ public final class AppStateStore {
     /// soft-limit step. Records a Bell Feed entry stating the current
     /// footprint and Terminal Session count — so the user has something
     /// actionable to close — then asks `notifier` for the paired system
-    /// notification (`BellNotifier.postFootprintWarning` only fires it when
+    /// notification (`BellNotifier.postWithoutTab` only fires it when
     /// Batty isn't frontmost, since the Bell Feed's unseen dot already covers
     /// the frontmost case).
     ///
@@ -3516,7 +3529,7 @@ public final class AppStateStore {
             source: .system
         )
         bellFeed.record(entry)
-        notifier?.postFootprintWarning(
+        notifier?.postWithoutTab(
             title: String(localized: "Batty — Memory Usage"),
             body: message,
             identifier: entry.id.uuidString
@@ -4645,7 +4658,7 @@ public final class AppStateStore {
     /// session mute, the notifications setting, `BellNotifier`'s
     /// frontmost-and-seen check) with one `BellDecisionHistory` record.
     /// `recordFootprintWarning` (#0290's system entry) never calls this
-    /// method — it posts via `BellNotifier.postFootprintWarning` directly —
+    /// method — it posts via `BellNotifier.postWithoutTab` directly —
     /// so a system entry can never masquerade as a real-bell decision here.
     /// `routeRealTabBell` already drops a muted Session's bells before this
     /// runs (via `recordDroppedBell`), so the mute guard below is defensive.
@@ -4704,19 +4717,40 @@ public final class AppStateStore {
         notifier.postMissedSummary(Self.missedAlertsMessage(tabCount: Set(entries.map(\.tabID)).count), newest: newest, id: id)
     }
 
+    /// For a permission prompt whose terminal has no Tab here.
+    func postBannerWithoutTab(for entry: BellFeedEntry, title: String) {
+        guard let notifier, let message = entry.message else { return }
+        postedBannerIDs.insert(entry.id)
+        notifier.postWithoutTab(title: title, body: message, identifier: entry.id.uuidString)
+    }
+
+    /// One banner for several permission prompts. It leaves Notification Center
+    /// with the last of them.
+    func postPromptSummary(of entries: [BellFeedEntry], newest: BellFeedEntry, body: String, id: UUID) {
+        guard let notifier else { return }
+        promptSummaries[id] = Set(entries.map(\.id))
+        notifier.postMissedSummary(body, newest: newest, id: id)
+    }
+
     /// Takes back the banners of rows the user has dealt with, so Notification
     /// Center holds only what still waits. No call to macOS for a row without
     /// one: this runs on every click in a terminal. None during a quit that
     /// keeps the terminals: closing the last Window clears its rows too, but
     /// what rang still waits, and a click finds its Tab after the relaunch.
-    private func withdrawBanners(forEntryIDs ids: Set<UUID>) {
+    /// `evenIfForgotten` asks macOS also for rows that aren't known to have one.
+    func withdrawBanners(forEntryIDs ids: Set<UUID>, evenIfForgotten: Bool = false) {
         guard hostQuit.state == .running else { return }
         if let (id, rows) = missedSummary {
             let waiting = rows.subtracting(ids)
             missedSummary = waiting.isEmpty ? nil : (id, waiting)
             if waiting.isEmpty { notifier?.withdraw(entryIDs: [id]) }
         }
-        let posted = postedBannerIDs.intersection(ids)
+        for (id, rows) in promptSummaries where !rows.isDisjoint(with: ids) {
+            let waiting = rows.subtracting(ids)
+            promptSummaries[id] = waiting.isEmpty ? nil : waiting
+            if waiting.isEmpty { notifier?.withdraw(entryIDs: [id]) }
+        }
+        let posted = evenIfForgotten ? ids : postedBannerIDs.intersection(ids)
         guard !posted.isEmpty else { return }
         postedBannerIDs.subtract(posted)
         notifier?.withdraw(entryIDs: Array(posted))
@@ -4737,7 +4771,7 @@ public final class AppStateStore {
                 program = name
             }
         }
-        return BellText.banner(
+        var banner = BellText.banner(
             sessionTitle: location.session.title,
             paneIndex: paneIndex,
             paneCount: panes.count,
@@ -4745,6 +4779,9 @@ public final class AppStateStore {
             message: entry.message,
             source: entry.source,
             foregroundProgram: program)
+        // Cleaning would change the names in Batty's own sentence.
+        if entry.prompt != nil, let message = entry.message { banner.body = message }
+        return banner
     }
 
     /// Override → terminal title → "Tab N" fallback, shared by the real

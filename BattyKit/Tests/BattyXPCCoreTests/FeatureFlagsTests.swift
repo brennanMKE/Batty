@@ -39,6 +39,13 @@ struct FeatureFlagsTests {
         #expect(!FeatureFlags.current.storageView)
     }
 
+    @Test func promptAlertsOnInBetaOnly() {
+        #expect(FeatureFlags.resolved(bundleIdentifier: ServiceNames.Variant.beta.appBundleIdentifier, environment: [:]).promptAlerts)
+        #expect(!FeatureFlags.resolved(bundleIdentifier: ServiceNames.Variant.prod.appBundleIdentifier, environment: [:]).promptAlerts)
+        #expect(!FeatureFlags.resolved(bundleIdentifier: "com.example.other", environment: [:]).promptAlerts)
+        #expect(!FeatureFlags.current.promptAlerts)
+    }
+
     @Test func remoteTerminalsOnInBothVariants() {
         #expect(FeatureFlags.resolved(bundleIdentifier: ServiceNames.Variant.beta.appBundleIdentifier, environment: [:]).remoteTerminals)
         #expect(FeatureFlags.resolved(bundleIdentifier: ServiceNames.Variant.prod.appBundleIdentifier, environment: [:]).remoteTerminals)

@@ -1,6 +1,7 @@
 <!-- Held draft (website/.deploy-hold) with no version yet: only the user decides which
      release has it. It goes out only when FeatureFlags.projectRuns is on in Batty; until
-     then these entries are true in Batty Beta only. Then paste them into that release's
+     then these entries are true in Batty Beta only. The entry for #1354 waits for
+     FeatureFlags.promptAlerts instead. Then paste them into that release's
      article and delete this file ("Per-release workflow" step 3 in website/README.md). -->
         <article id="unscheduled">
             <h2>No version yet</h2>
@@ -45,6 +46,11 @@
                 <li><strong>See how full your disks are.</strong> The Storage view lists this Mac&rsquo;s internal and external
                     volumes with their free and used space, and marks one that is nearly full. Open it from Pane &gt; Open View
                     &gt; Storage, or with <code>batty pane split --view storage</code>.</li>
+                <li><strong>See in the Bell Feed when a server waits for a permission.</strong> When macOS asks for a permission on
+                a server&rsquo;s screen, a remote terminal can hang without saying why. Batty can now show such a prompt, on the
+                Pane it comes from when the server knows that, and takes it away when it is answered. Batty never answers one. It
+                is off until you turn it on in Settings &gt; Advanced &gt; Remote Terminals, and on the server with
+                <code>belfry prompts on</code>. The server needs a Belfry that supports it, and <code>promptwatch</code>. (#1354)</li>
             </ul>
             <h3>Changed</h3>
             <ul>

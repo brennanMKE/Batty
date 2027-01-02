@@ -467,6 +467,32 @@ struct RemoteTerminalRegistryTests {
         registry.stop()
     }
 
+    /// Whoever follows the servers of `pollablePins()` hears when they may have changed.
+    @Test func pinsAreCheckedWhenATabOpensAndWhenThePollEnds() async throws {
+        let f = F()
+        defer { f.tearDown() }
+        f.device()
+        f.terminals([])
+        let registry = f.registry()
+        var checked: [[String]] = []
+        registry.onPinsChecked = { [unowned registry] in checked.append(registry.pollablePins()) }
+        f.openTabs = [OpenRemoteTab(pin: "aa11", terminalID: "t1", tabID: UUID(), isController: true)]
+        registry.startPollIfNeeded()
+        #expect(checked == [["aa11"]])
+        guard await f.clock.waitForSleepers(1) else {
+            Issue.record("the poll never waited")
+            return registry.stop()
+        }
+        let poll = try #require(registry.pollTask)
+        f.openTabs = []
+        #expect(await f.clock.advance(by: .seconds(60)) == 1)
+        #expect(await awaitTaskBounded(poll))
+        #expect(checked.last == [] && checked.count > 1)
+        let count = checked.count
+        registry.stop()
+        #expect(checked.count == count + 1, "the gate closed")
+    }
+
     @Test func pollStopsWhenOwnTerminalEnds() async throws {
         let f = F()
         defer { f.tearDown() }

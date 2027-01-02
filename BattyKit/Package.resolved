@@ -1,13 +1,13 @@
 {
-  "originHash" : "0eb615aa91e443135f2297e025d96951f2679b3500c2c01cf735c627d4bb65de",
+  "originHash" : "3f8352152810639a3bd6535f3ae53f06839205b32a56ad26bb1828bb339315c6",
   "pins" : [
     {
       "identity" : "belfry",
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/brennanMKE/Belfry",
       "state" : {
-        "revision" : "b75f9efd83d78e3bb202316c9ab492d6b3bac0e2",
-        "version" : "0.4.5"
+        "revision" : "8763fe7779071d1bcf78617c2c97d6269c88cac1",
+        "version" : "0.5.0"
       }
     },
     {
@@ -32,8 +32,8 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/brennanMKE/PhotonHTTP.git",
       "state" : {
-        "revision" : "bffa85ba14b0f6fb984c8d8d9e8fdded49d286a2",
-        "version" : "0.1.2"
+        "revision" : "fa884cc52654220851a5b3026749531c6c3f75c1",
+        "version" : "0.1.3"
       }
     },
     {

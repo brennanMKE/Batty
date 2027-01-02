@@ -197,6 +197,8 @@ final class RemoteTerminalRegistry {
     /// Pin → the question whether the server pushes its list by now, for tests to await.
     @ObservationIgnored private(set) var infoTasks: [String: Task<Void, Never>] = [:]
     @ObservationIgnored private var infoAskedAt: [String: TimeInterval] = [:]
+    /// Pin → when it was asked because it had reconnected (`askForNews`).
+    @ObservationIgnored private var newsAskedAt: [String: TimeInterval] = [:]
     /// Called after each refresh lands, with the pins it asked about, and at
     /// most once a minute (`pace`) for lists nobody asked for. Whatever got no
     /// answer may ask again.
@@ -207,6 +209,13 @@ final class RemoteTerminalRegistry {
     /// says, and before slower servers have; for lists nobody asked for with
     /// `onRefreshed`'s pace. Tabs that gave up on it try again.
     @ObservationIgnored var onAnswered: (@MainActor (String) -> Void)?
+    /// Called when the pins of `pollablePins()`, the open Tabs or a server's
+    /// capabilities may have changed. A closed Tab can take one poll. May write
+    /// observed state, so never from `updateFeeds()`.
+    @ObservationIgnored var onPinsChecked: (@MainActor () -> Void)?
+    /// Whether a server is asked for its capabilities though it pushes its list,
+    /// because it lacks one that a newer Belfry has.
+    @ObservationIgnored var wantsInfo: (@MainActor (String) -> Bool)?
     /// Called when this Mac woke, before the servers are asked.
     @ObservationIgnored var onWake: (@MainActor () -> Void)?
     @ObservationIgnored private var wakeToken: NSObjectProtocol?
@@ -272,6 +281,8 @@ final class RemoteTerminalRegistry {
     /// paired server once, and starts the wake observer and the 60-second
     /// poll. Called when the server list loads; again is a fresh refresh.
     func start() {
+        // First: without the last server the gate is closed.
+        forgetUnpairedAsks()
         guard gateOpen() else { return }
         loadOwnIfNeeded()
         forgetUnpairedCreates()
@@ -287,9 +298,12 @@ final class RemoteTerminalRegistry {
 
     /// Starts the 60-second poll when the gate is open and some server has
     /// something of ours; the poll ends itself once nothing is left. Call it
-    /// whenever that may have changed: the feeds go by it too.
+    /// whenever that may have changed: the feeds go by it too. From events
+    /// only, since `onPinsChecked` may write observed state.
     func startPollIfNeeded() {
+        onPinsChecked?()
         updateFeeds()
+        askForUnknownCapabilities()
         guard pollTask == nil, gateOpen(), !pollablePins().isEmpty else { return }
         pollTask = Task { [weak self, clock] in
             while !Task.isCancelled {
@@ -301,10 +315,12 @@ final class RemoteTerminalRegistry {
                 }
                 self.forgetUnpairedCreates()
                 let pins = self.pollablePins()
+                self.askForUnknownCapabilities()
                 if !pins.isEmpty { await self.look(at: pins, isMinute: true) }
                 guard !Task.isCancelled else { return }
                 if self.pollablePins().isEmpty {
                     self.pollTask = nil
+                    self.onPinsChecked?()
                     return
                 }
             }
@@ -332,6 +348,7 @@ final class RemoteTerminalRegistry {
         if !snapshots.isEmpty { snapshots = [:] }
         endErrorSetAt = [:]
         if !endErrors.isEmpty { endErrors = [:] }
+        onPinsChecked?()
     }
 
     func noteWake() {
@@ -414,7 +431,8 @@ final class RemoteTerminalRegistry {
 
     /// Subscribes where the list is worth a connection: with the list open at
     /// every server that pushes it, otherwise only where a Tab is open anyway
-    /// or a terminal may ask for the user. Writes nothing observed.
+    /// or a terminal may ask for the user. Writes nothing observed: a view's
+    /// `task` calls it (`refreshWhileOpen`), and can begin inside a layout pass.
     private func updateFeeds() {
         guard let data, gateOpen() else { return }
         let servers = servers()
@@ -457,13 +475,15 @@ final class RemoteTerminalRegistry {
         for task in rightsTasks.values { task.cancel() }
         for task in infoTasks.values { task.cancel() }
         (returnTasks, rightsTasks, infoTasks) = ([:], [:], [:])
-        (rightsAskedAt, infoAskedAt, newestPushed) = ([:], [:], [:])
+        (rightsAskedAt, infoAskedAt, newsAskedAt, newestPushed) = ([:], [:], [:], [:])
     }
 
     private func receive(_ event: RemoteTerminalListFeed.Event, pin: String) {
         switch event {
         case .live:
             returnTasks.removeValue(forKey: pin)?.cancel()
+            // An update of the server ends the connection.
+            askForNews(of: pin)
             guard changedMeanwhile.remove(pin) != nil else { return askForRights(pin) }
             skipsNextList.insert(pin)
             refreshForEvent([pin])
@@ -538,21 +558,58 @@ final class RemoteTerminalRegistry {
     private func askWhetherPushing(_ pins: [String]) {
         guard data != nil else { return }
         let time = uptime()
-        for pin in pins where !pushesList(pin) && infoTasks[pin] == nil && Self.isDue(infoAskedAt[pin], every: Self.rarely, at: time) {
-            infoAskedAt[pin] = time
-            let calls = calls()
-            infoTasks[pin] = Task { [weak self] in
-                let info = await RemoteTerminalQuery.info(calls, GatewayServerTarget(pin: pin))
-                guard !Task.isCancelled, let self else { return }
-                infoTasks[pin] = nil
-                guard gateOpen(), serverRef(pin: pin) != nil else { return }
-                guard let info else {
-                    infoAskedAt[pin] = nil
-                    return
-                }
-                noteInfo(pin, info)
-                updateFeeds()
+        for pin in pins where !pushesList(pin) || wantsInfo?(pin) == true {
+            guard Self.isDue(infoAskedAt[pin], every: Self.rarely, at: time) else { continue }
+            askForInfo(pin)
+        }
+    }
+
+    /// A reconnected server may be a newer one, so it doesn't wait as long as the others. At most
+    /// once a minute, whatever it answers: a connection can come and go all the time.
+    private func askForNews(of pin: String) {
+        let time = uptime()
+        guard wantsInfo?(pin) == true, Self.isDue(newsAskedAt[pin], every: Self.pace, at: time) else { return }
+        newsAskedAt[pin] = time
+        askForInfo(pin)
+    }
+
+    /// The list of paired servers has no capabilities of one that was paired by another program, and
+    /// nothing else would bring them before the next wake or launch.
+    private func askForUnknownCapabilities() {
+        guard data != nil, gateOpen() else { return }
+        let time = uptime()
+        for pin in pollablePins() where capabilities(pin) == nil && Self.isDue(infoAskedAt[pin], every: Self.rarely, at: time) {
+            askForNews(of: pin)
+        }
+    }
+
+    /// One that is paired again is a new one: what it offers is unknown, however lately it was asked.
+    private func forgetUnpairedAsks() {
+        let paired = Set(servers().map(\.pin))
+        for (pin, task) in infoTasks where !paired.contains(pin) {
+            task.cancel()
+            infoTasks[pin] = nil
+        }
+        infoAskedAt = infoAskedAt.filter { paired.contains($0.key) }
+        newsAskedAt = newsAskedAt.filter { paired.contains($0.key) }
+    }
+
+    private func askForInfo(_ pin: String) {
+        guard infoTasks[pin] == nil else { return }
+        infoAskedAt[pin] = uptime()
+        let calls = calls()
+        infoTasks[pin] = Task { [weak self] in
+            let info = await RemoteTerminalQuery.info(calls, GatewayServerTarget(pin: pin))
+            guard !Task.isCancelled, let self else { return }
+            infoTasks[pin] = nil
+            guard gateOpen(), serverRef(pin: pin) != nil else { return }
+            guard let info else {
+                infoAskedAt[pin] = nil
+                return
             }
+            noteInfo(pin, info)
+            onPinsChecked?()
+            updateFeeds()
         }
     }
 

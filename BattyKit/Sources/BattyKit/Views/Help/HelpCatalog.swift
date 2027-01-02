@@ -23,6 +23,7 @@ enum HelpCatalog {
         .init(id: remoteTerminalsSectionID, title: String(localized: "Remote Terminals (Preview)"), resourceName: "14-remote-terminals", requiredFlag: \.remoteTerminals),
         .init(id: "15-remote-views", title: String(localized: "Remote Views"), resourceName: "15-remote-views", requiredFlag: \.remoteTerminals),
         .init(id: "16-running-projects", title: String(localized: "Running Projects (Batty Beta)"), resourceName: "16-running-projects", requiredFlag: \.projectRuns),
+        .init(id: "17-permission-prompts", title: String(localized: "Permission Prompts of Servers (Batty Beta)"), resourceName: "17-permission-prompts", requiredFlag: \.promptAlerts),
         .init(id: "09-third-party-licenses", title: String(localized: "Third-Party Licenses"), resourceName: "09-third-party-licenses"),
     ]
 

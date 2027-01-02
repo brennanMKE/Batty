@@ -341,6 +341,120 @@ struct RemoteTerminalPushTests {
         #expect(!s.data.subscribes.isEmpty && s.mode() == .closed)
     }
 
+    /// It pushed its list before, too, and what it lacks is something else.
+    @Test(arguments: [true, false])
+    func aServerUpdatedToMoreIsNoticedWhenItReconnects(isWanted: Bool) async {
+        let s = Servers()
+        defer { s.tearDown() }
+        let new = [RemoteTerminalListFeed.capability, "prompts/1"]
+        await s.start([Self.agent(asks: true)])
+        #expect(s.subscriptions().count == 1, "precondition")
+        s.registry.wantsInfo = { [f = s.f] pin in isWanted && f.capabilities[pin]?.contains("prompts/1") != true }
+        var isTold = false
+        s.registry.onPinsChecked = { [f = s.f] in
+            if f.capabilities[Self.gordon]?.contains("prompts/1") == true { isTold = true }
+        }
+        s.f.calls.answer("info", pin: Self.gordon, with: .success(.info(ServerInfo(name: "gordon", serverVersion: "0.5.0", keyHash: Self.gordon, capabilities: new))))
+        for _ in 0..<2 {
+            s.drop()
+            s.opened()
+            await s.push()
+            await awaitTaskBounded(s.registry.infoTasks[Self.gordon])
+            #expect(isTold == isWanted)
+        }
+        #expect(s.requests.filter { $0 == "info" }.count == (isWanted ? 1 : 0), "once it has all, never again")
+    }
+
+    /// Its connection comes and goes, and it never offers what is wanted or doesn't even answer.
+    @Test(arguments: [true, false])
+    func aFlappingServerIsAskedOnceAMinute(answers: Bool) async {
+        let s = Servers()
+        defer { s.tearDown() }
+        await s.start([Self.agent(asks: true)])
+        if answers {
+            s.f.calls.answer("info", pin: Self.gordon, with: .success(.info(ServerInfo(
+                name: "gordon", serverVersion: "0.4.5", keyHash: Self.gordon, capabilities: [RemoteTerminalListFeed.capability]))))
+        }
+        s.registry.wantsInfo = { _ in true }
+        func flap() async {
+            for _ in 0..<5 {
+                s.drop()
+                s.opened()
+                await s.push()
+                await awaitTaskBounded(s.registry.infoTasks[Self.gordon])
+            }
+        }
+        await flap()
+        #expect(s.requests.filter { $0 == "info" }.count == 1)
+        #expect(await s.minute())
+        await flap()
+        #expect(s.requests.filter { $0 == "info" }.count == 2)
+    }
+
+    /// Nobody wants more of it, so a reconnect asks nothing that it didn't ask before.
+    @Test func aReconnectAloneIsNoReasonToAskForCapabilities() async {
+        let s = Servers()
+        defer { s.tearDown() }
+        await s.start([Self.agent(asks: true)])
+        s.f.capabilities[Self.gordon] = []
+        s.drop()
+        s.opened()
+        await s.push()
+        #expect(s.registry.infoTasks.isEmpty && !s.requests.contains("info"))
+    }
+
+    /// Paired by another program, so the list of paired servers doesn't say what it offers.
+    @Test func aServerWithUnknownCapabilitiesIsAskedOnceItHasATab() async {
+        let s = Servers(pushing: false)
+        defer { s.tearDown() }
+        s.f.capabilities[Self.gordon] = nil
+        s.f.calls.answer("info", pin: Self.gordon, with: .failure(.noAddress(pin: Self.gordon)))
+        s.registry.wantsInfo = { _ in false }
+        await s.start([Self.agent()])
+        s.registry.startPollIfNeeded()
+        #expect(s.registry.infoTasks.isEmpty && !s.requests.contains("info"))
+
+        s.registry.wantsInfo = { _ in true }
+        s.registry.startPollIfNeeded()
+        await awaitTaskBounded(s.registry.infoTasks[Self.gordon])
+        s.registry.startPollIfNeeded()
+        #expect(s.requests.filter { $0 == "info" }.count == 1 && s.registry.infoTasks.isEmpty)
+
+        // No answer: the next minute asks again, and then it is known.
+        s.f.calls.answer("info", pin: Self.gordon, with: .success(.info(ServerInfo(
+            name: "gordon", serverVersion: "0.4.5", keyHash: Self.gordon, capabilities: [RemotePromptAlerts.capability]))))
+        var checks = 0
+        s.registry.onPinsChecked = { checks += 1 }
+        #expect(await s.minute())
+        await awaitTaskBounded(s.registry.infoTasks[Self.gordon])
+        #expect(s.f.capabilities[Self.gordon] == [RemotePromptAlerts.capability] && checks > 0)
+        #expect(await s.minute())
+        #expect(s.requests.filter { $0 == "info" }.count == 2)
+    }
+
+    @Test func aServerPairedAgainIsAskedAtOnce() async {
+        let s = Servers(pushing: false)
+        defer { s.tearDown() }
+        s.f.capabilities[Self.gordon] = nil
+        s.f.calls.answer("info", pin: Self.gordon, with: .success(.info(ServerInfo(
+            name: "gordon", serverVersion: "0.4.5", keyHash: Self.gordon, capabilities: [RemotePromptAlerts.capability]))))
+        s.registry.wantsInfo = { [f = s.f] pin in f.capabilities[pin] == nil }
+        await s.start([Self.agent()])
+        s.registry.startPollIfNeeded()
+        await awaitTaskBounded(s.registry.infoTasks[Self.gordon])
+        #expect(s.f.capabilities[Self.gordon] != nil, "precondition")
+
+        let paired = s.f.servers
+        s.f.servers = []
+        s.f.capabilities[Self.gordon] = nil
+        s.registry.start()
+        s.f.servers = paired
+        s.registry.startPollIfNeeded()
+        await awaitTaskBounded(s.registry.infoTasks[Self.gordon])
+        #expect(s.f.capabilities[Self.gordon] == [RemotePromptAlerts.capability])
+        #expect(s.requests.filter { $0 == "info" }.count == 2)
+    }
+
     @Test func anUpdatedServerIsNoticedWhenItComesBack() async {
         let s = Servers(pushing: false)
         defer { s.tearDown() }

@@ -9,6 +9,7 @@ import importlib.util
 import json
 import os
 import plistlib
+import re
 import signal
 import socket
 import subprocess
@@ -422,5 +423,97 @@ with tempfile.TemporaryDirectory() as folder:
         (root / "result/not-run.txt").unlink(missing_ok=True)
         assert (shell("restart_offered").returncode == 0) == offered and (root / "result/not-run.txt").exists() != offered
         assert "secret" not in (root / "result/ready-before.json").read_text()
+
+# The Bell Feed's permission prompts, one line for each change (#1354).
+with tempfile.TemporaryDirectory() as folder:
+    root = Path(folder)
+    answers = [(0, {"entries": [{"id": "B1", "title": "make finished", "seen": False}]}), (0, {"entries": []}), (13, {}),
+               *[(0, {"entries": [{"id": "B1", "title": None}, {"id": "E1", "title": "macOS on box shows a permission prompt or an ordinary alert.", "seen": False, "source": "remote"}]})] * 2, (0, "cut")]
+    for n, (code, answer) in enumerate(answers):
+        (root / f"{n}.json").write_text(json.dumps(answer) if code == 0 else "")
+        (root / f"{n}.rc").write_text(str(code))
+    cli = root / "batty"
+    cli.write_text(f"""#!/bin/zsh -f
+[[ "$*" == "bell list --json" ]] || exit 64
+n=$(cat {root}/n 2>/dev/null || print 0); print $(( n + 1 )) > {root}/n
+cat {root}/$n.json; exit $(<{root}/$n.rc)
+""")
+    cli.chmod(0o755)
+    subprocess.run([sys.executable, "-I", "-c", "import importlib.util, sys\nspec = importlib.util.spec_from_file_location('h', sys.argv[1]); h = importlib.util.module_from_spec(spec); spec.loader.exec_module(h)\nh.bells(sys.argv[2], sys.argv[3], every=0, times=6)",
+                    str(Path(__file__).with_name("remote-loop-helper.py")), str(cli), str(root / "bells.jsonl")], check=True, timeout=60)
+    told = [json.loads(line) for line in (root / "bells.jsonl").read_text().splitlines()]
+    assert all(one.pop("at") > 0 for one in told)
+    assert told == [{"entries": []}, {"error": "exit 13"}, {"entries": [{"id": "E1", "tabID": None, "path": None, "seen": False, "repeatCount": None,
+                    "title": "macOS on box shows a permission prompt or an ordinary alert."}]}, {"error": "unreadable"}], told
+
+# No program is ended by its name (AGENTS.md), also not in a guest (#1354). Where a pid is looked up
+# by name, nothing but `kill -0` may be there.
+BY_NAME = re.compile(r"\b(?:pkill|killall)\b")
+SIGNAL = re.compile(r"(?<![\w./-])(?:/bin/)?kill\b(?! +-0\b)|\bos\.kill\((?![^()]*, *0\))")
+LOOKED_UP = re.compile(r"\bpgrep\b")
+
+
+def ends_by_name(text):
+    code = "\n".join(line for line in text.splitlines() if not line.lstrip().startswith("#"))
+    return bool(BY_NAME.search(code) or LOOKED_UP.search(code) and SIGNAL.search(code))
+
+
+for bad in ("/usr/bin/pkill -x PromptLab", "x || killall Dock", 'old=$(/usr/bin/pgrep -x a | head -1)\nkill "$old"', "kill $(pgrep -f a)", 'p=$(pgrep a)\n/bin/kill -TERM "$p"', "pgrep a\nos.kill(pid, 9)"):
+    assert ends_by_name(bad), bad
+for good in ("# never pkill", 'kill "$!"', 'pid=$(pgrep -x a)\nkill -0 "$pid"', "pgrep a\nos.kill(owner, 0)"):
+    assert not ends_by_name(good), good
+TOOLS = Path(__file__).parent
+PROMPT_FILES = ["remote-loop-prompts.sh", "remote-loop-prompt-scenarios.zsh", "remote-loop-login.swift", "remote-loop-helper.py", "vm-guest-remote.sh", "run-remote-loop-vm.sh"]
+for name in PROMPT_FILES:
+    assert not ends_by_name((TOOLS / name).read_text()), f"{name} ends a program by its name"
+PROMPT_SCENARIOS = (TOOLS / "remote-loop-prompt-scenarios.zsh").read_text()
+# The Windows project's scripts that it runs: its scenario.sh ends Safari by name.
+assert set(re.findall(r"scripts/guest/([\w.-]+)", PROMPT_SCENARIOS)) == {"promptlab.sh", "test-lib.sh"}
+
+# What is ended instead: a script by its noted pid and what it waits for, and the server's own child.
+with tempfile.TemporaryDirectory() as folder:
+    root = Path(folder).resolve()
+    (root / "scripts/guest").mkdir(parents=True)
+    (root / "scripts/guest/promptlab.sh").write_text(f"trap 'echo over >> {root}/over' EXIT\ntrap 'exit 143' TERM\n: > {root}/waits-$1\n/bin/sleep 300\n")
+    (root / "promptwatch").symlink_to("/bin/sleep")
+    began = f"source '{TOOLS}/remote-loop-scenarios.zsh'; source '{TOOLS}/remote-loop-prompt-scenarios.zsh'; LAB='{root}' LABS='{root}/labs' STATE='{root}' D='{root}'\n"
+    shell = lambda script: subprocess.run(["/bin/zsh", "-f", "-c", began + script], capture_output=True, text=True, timeout=120)
+    one = shell(f"""
+lab_over || exit 10
+lab a; lab b
+until [[ -e '{root}/waits-a' && -e '{root}/waits-b' ]]; do sleep 0.1; done
+until [[ -n "$(children "${{$(head -1 $LABS)%% *}}")" && -n "$(children "${{$(tail -1 $LABS)%% *}}")" ]]; do sleep 0.1; done
+lab_over && exit 11
+end_labs; wait_over 20 || exit 12
+""")
+    assert one.returncode == 0 and (root / "over").read_text() == "over\nover\n", (one.returncode, one.stderr)
+    # A pid that another process has by now is left alone.
+    one = shell("""
+/bin/sleep 300 & other=$!
+print -r -- "$other Thu Jan  1 00:00:00 1970" > $LABS
+lab_over || exit 10
+end_labs; end_noted $other "Thu Jan  1 00:00:00 1970"; end_noted $other ""
+sleep 0.2; kill -0 $other || exit 11
+end_noted $other "$(started_at $other)"; wait $other; (( $? == 143 )) || exit 12
+""")
+    assert one.returncode == 0, (one.returncode, one.stderr)
+    # Of the server's children only promptwatch, and not one that somebody else started.
+    one = shell(f"""
+'{root}/promptwatch' 300 & foreign=$!
+/bin/sh -c "/bin/sleep 300 & echo \\$! > '{root}/a'; '{root}/promptwatch' 300 & echo \\$! > '{root}/b'; wait" & server=$!
+keep pid $server
+until [[ -s '{root}/b' && -n "$(watch_child)" ]]; do sleep 0.1; done
+found=$(watch_child)
+[[ "${{found%% *}}" == "$(<'{root}/b')" ]] || code=10
+new_watch "$found" && code=11
+new_watch "1 x" || code=12
+end_noted "${{found%% *}}" "${{found#* }}"
+until ! is_still "${{found%% *}}" "${{found#* }}"; do sleep 0.1; done
+[[ -z "$(watch_child)" ]] || code=13
+kill -0 $foreign && kill -0 $(<'{root}/a') || code=14
+kill $(<'{root}/a') $foreign; wait
+exit ${{code:-0}}
+""")
+    assert one.returncode == 0, (one.returncode, one.stderr)
 
 print("remote-loop-helper-selftest: passed")

@@ -1378,6 +1378,11 @@ extension AppStateStore {
             self?.noteListedRuns(afterRefreshOf: [pin], repeatsUnanswered: false)
             self?.checkForNewTabs(on: pin)
         }
+        registry.onPinsChecked = { [weak self] in self?.updatePromptAlerts() }
+        registry.wantsInfo = { [weak self] pin in
+            guard let self, featureFlags.promptAlerts else { return false }
+            return promptAlerts.lacksCapability(pin: pin)
+        }
         registry.onWake = { [weak self] in self?.expectRunChecks() }
         registry.onAnswered = { [weak self] pin in self?.remoteServerAnswered(pin: pin) }
         return registry
@@ -1400,11 +1405,14 @@ extension AppStateStore {
                 if featureFlags.projectRuns { runningProjects.dropUnpaired() }
             }
             self?.remoteTerminalRegistry.start()
+            // `start()` does nothing without a paired server.
+            self?.updatePromptAlerts()
             self?.dropStaleListedEnds()
             self?.listenToRestoredRemoteTabs()
         }
         directory.onCleared = { [weak self] in
             self?.remoteTerminalRegistry.stop()
+            self?.updatePromptAlerts()
             self?.expectRunChecks()
             if let self, featureFlags.projectRuns { runningProjects.clear() }
             self?.remoteControl.listens.close()
