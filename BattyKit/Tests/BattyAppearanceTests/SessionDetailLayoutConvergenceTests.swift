@@ -304,7 +304,7 @@ struct SessionDetailLayoutConvergenceTests {
         )
     }
 
-    /// The Sidebar outline's structure calls (reload, expand, collapse) run
+    /// The Sidebar outline's structure calls (reload, move, expand, collapse) run
     /// in its representable's update, inside the hosting tree's layout. Each
     /// structural change must still settle.
     @Test func sidebarStructureChangesConverge() async throws {
@@ -314,6 +314,11 @@ struct SessionDetailLayoutConvergenceTests {
         _ = await fixture.probe.settle()
         let first = await fixture.probe.settle()
         #expect(first.converged, "first settle: \(first)")
+
+        let outline = try #require(fixture.probe.allViews().compactMap { $0 as? SessionSidebarOutlineView }.first)
+        let coordinator = try #require(outline.delegate as? SessionSidebarCoordinator)
+        coordinator.reducesMotion = { false }
+        windowRuntime.sessionPromotionEnabled = { true }
 
         func step(_ label: String, _ change: () -> Void) async {
             change()
@@ -331,6 +336,11 @@ struct SessionDetailLayoutConvergenceTests {
         await step("split") { withoutAnimation { _ = fixture.store.splitPane(id: paneID, direction: .horizontal) } }
         #expect(selected.tree.visiblePanes.count == 2)
         await step("move") { windowRuntime.moveSessions(fromOffsets: IndexSet(integer: 0), toOffset: 3) }
+        await step("add Sessions") { for _ in 0..<3 { _ = windowRuntime.addSession() } }
+        let promoted = windowRuntime.sessions[7]
+        await step("promote") { windowRuntime.noteSessionWorked(id: promoted.id) }
+        #expect(windowRuntime.sessions.firstIndex { $0 === promoted } == SessionPromotion.topCount - 1)
+        #expect((0..<outline.numberOfRows).compactMap { (outline.item(atRow: $0) as? SessionRuntime)?.id } == windowRuntime.sessions.map(\.id))
         let addedID = try #require(added?.id)
         await step("remove Session") { windowRuntime.removeSession(id: addedID) }
     }

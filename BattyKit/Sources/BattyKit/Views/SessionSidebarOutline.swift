@@ -86,19 +86,24 @@ final class SessionSidebarCoordinator: NSObject, NSOutlineViewDataSource, NSOutl
     private static let paneCellID = NSUserInterfaceItemIdentifier("pane-cell")
     static let railCellID = NSUserInterfaceItemIdentifier("rail-cell")
     static let railRowHeight: CGFloat = 40
+    static let slideDuration: TimeInterval = 0.25
 
     let windowRuntime: WindowRuntime
     let store: AppStateStore
     private(set) var style: SidebarRowStyle
     private(set) var actions: SidebarRowActions
     /// What the outline shows: the Sessions and each Session's Panes as of
-    /// the last reload. The data source answers from these, never from the
+    /// the last reload or move. The data source answers from these, never from the
     /// live model, so the outline's row indices always match its own items.
     private var sessions: [SessionRuntime] = []
     private var panes: [ObjectIdentifier: [PaneRuntime]] = [:]
     /// Set while `apply` drives the outline, so the selection and expansion
     /// notifications AppKit posts for those calls are not read as the user's.
     private var applyingModelChange = false
+    /// Set by a drop, which already showed the user where the row goes, so
+    /// the next `apply` reorders without a slide.
+    private var reorderedByDrop = false
+    var reducesMotion: () -> Bool = { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
     /// The `WindowRuntime.sidebarStyle` the outline is configured for.
     private(set) var presentedStyle: SidebarStyle = .names
     /// The names layout's row metrics, kept while the rail replaces them.
@@ -122,10 +127,13 @@ final class SessionSidebarCoordinator: NSObject, NSOutlineViewDataSource, NSOutl
     /// no observed state and changes no responder, and calls AppKit only
     /// where the outline differs from the model: a Session switch is one
     /// `selectRowIndexes`. The structure calls run only when the Sessions or
-    /// a Session's Panes change.
+    /// a Session's Panes change. A new order of the same Sessions slides the
+    /// rows, unless it comes from a drop or Reduce Motion is on.
     func apply(outline: NSOutlineView, style newStyle: SidebarRowStyle? = nil) {
         applyingModelChange = true
         defer { applyingModelChange = false }
+        let isDrop = reorderedByDrop
+        reorderedByDrop = false
 
         let liveSessions = windowRuntime.sessions
         let livePanes = Dictionary(uniqueKeysWithValues: liveSessions.map {
@@ -138,6 +146,11 @@ final class SessionSidebarCoordinator: NSObject, NSOutlineViewDataSource, NSOutl
             sessions = liveSessions
             panes = livePanes
             outline.reloadData()
+        } else if !isDrop,
+                  let moves = SidebarReorder.moves(from: sessions.map(ObjectIdentifier.init), to: liveSessions.map(ObjectIdentifier.init)),
+                  livePanes.mapValues({ $0.map(ObjectIdentifier.init) }) == panes.mapValues({ $0.map(ObjectIdentifier.init) }),
+                  !reducesMotion() {
+            slideRows(of: outline, to: liveSessions, moves: moves)
         } else if liveSessions.map(ObjectIdentifier.init) != sessions.map(ObjectIdentifier.init) {
             sessions = liveSessions
             panes = livePanes
@@ -180,6 +193,21 @@ final class SessionSidebarCoordinator: NSObject, NSOutlineViewDataSource, NSOutl
             if row >= 0, outline.selectedRow != row {
                 outline.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
             }
+        }
+    }
+
+    /// The outline asks the data source for children only after `endUpdates`,
+    /// so `sessions` takes the final order inside the block. The duration is
+    /// set because SwiftUI's update can run in a context with another one.
+    private func slideRows(of outline: NSOutlineView, to liveSessions: [SessionRuntime], moves: [SidebarReorder.Move]) {
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = Self.slideDuration
+            outline.beginUpdates()
+            sessions = liveSessions
+            for move in moves {
+                outline.moveItem(at: move.from, inParent: nil, to: move.to, inParent: nil)
+            }
+            outline.endUpdates()
         }
     }
 
@@ -377,6 +405,7 @@ final class SessionSidebarCoordinator: NSObject, NSOutlineViewDataSource, NSOutl
     /// The root drop index counts positions before the dragged row is
     /// removed, as `moveSessions(fromOffsets:toOffset:)` does.
     func moveSession(from source: Int, toRootIndex destination: Int) {
+        reorderedByDrop = true
         windowRuntime.moveSessions(fromOffsets: IndexSet(integer: source), toOffset: destination)
     }
 
