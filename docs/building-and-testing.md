@@ -51,10 +51,11 @@ Any other action passes through to `xcodebuild` under the Beta scheme, so
 - Assume that an error is real. Don't run a clean, and don't delete `.build` or DerivedData. If you suspect a stale build,
   build in a second folder first; clean only if that build passes, and say so in your report.
 - Finish the related edits, then build once. Fix all reported errors before the next build.
-- While working, run only the suites you touched. `./build.sh unit <Suite>` builds just the test target that has the suite. Run
-  the whole suite once, before the merge.
+- While working, run only the suites you touched. `./build.sh unit <Suite>` builds just the test target that has the suite. The
+  whole suite runs only when a milestone is finished or before a release (user decision, 2027-01-01).
 - Put a new test into the target of the highest module that it uses. Ten targets test `BattyKit`, by area; `BattyKit/Package.swift`
-  says what each holds. Put the test beside the tests of the same area, and keep a target at about 120 files at most.
+  says what each holds. Put the test beside the tests of the same area, and keep a target small: the aim is at most 50 files,
+  for source targets too (user direction, 2027-01-01; #1390).
 - Three modules lie below `BattyKit` (#1377): `BattySystemSupport` (processes, ports, login agents, folders), `BattyPaneModel`
   (alerts, typed input) and `BattyHostTerminals` (the local terminals that BattyHost keeps running). New code for these goes
   there when it needs no settings, store, view or libghostty; what `BattyKit` uses of it is `package`, the rest stays internal.

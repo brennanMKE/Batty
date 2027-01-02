@@ -75,7 +75,7 @@ The main session runs on Opus at low effort (`.claude/settings.json`; user, 2027
 - **`./build.sh` is the single entry point**, and Beta is the variant you develop and test. Prod is for release builds only. **Never invoke `xcodebuild` directly for a build you intend to trust, and never override the scheme by hand:** it can silently build the other variant (#0280). In Xcode, open `Batty.xcworkspace`, not `Batty.xcodeproj`.
 - **Build little, and never clean to fix an error (user directive, 2026-12-30).** Assume that an error is real. Don't run a clean, and don't delete `.build` or DerivedData. If you suspect a stale build, build in a second folder first; clean only if that build passes, and say so in your report.
 - Finish the related edits, then build once. Fix all reported errors before the next build. One build at a time in a worktree. An agent that only reads doesn't build.
-- While working, run only the suites you touched. Run the whole suite once, before the merge. Confirm that `./build.sh` and the unit tests pass before committing code; an Xcode preview is not a build pass.
+- Run only the suites that cover the change, also before the merge. **The whole suite runs only when a milestone is finished or before a release** (user decision, 2027-01-01). Confirm that `./build.sh` and these suites pass before committing code; an Xcode preview is not a build pass.
 - **Act on the exit code (0 passed, 1 failed, 2 could not run), the last line `CHECK <STAGE>: PASSED|FAILED|ERROR` and the printed digest. Never read the full log** in `build/checks/`.
 - **`the test process stood still …; look for an open permission dialog`:** report it to the user, who answers the dialog. An agent never answers a permission dialog, never sends `SIGCONT` and never restarts system services (#1220).
 - `ERROR (only N GB free on the disk …)`: free space first instead of lowering the limit.
@@ -171,4 +171,4 @@ Don't modify these without explicit user confirmation:
   - `model` and `effort` are passed explicitly on every dispatch, except for `reader`, `mover` and `thinker`, whose files set them. Fable only when the user asks.
 - The **main session orchestrates only**: it dispatches, records `## Work log` rows (`tools/worklog.py`) and squash-merges. It does **not** file, plan, implement, or review inline, even for small follow-ups.
 - The branch is kept, never pushed or deleted. **Remove the worktree once the squash commit is on `main`** (user directive, 2026-10-27), after the checks in `issues/Issues.md`. If it has uncommitted changes that aren't on `main`, stop and ask; never `--force` them away. Worktrees for open, parked or bounced issues stay, and so do `release/X.Y` worktrees.
-- Per issue: build and unit tests, no VM run ("Verification tiers" in `issues/Issues.md`).
+- Per issue: build and the suites that cover the change; no whole suite, no VM run ("Verification tiers" in `issues/Issues.md`).

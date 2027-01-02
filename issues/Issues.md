@@ -227,11 +227,11 @@ You start with fresh context on the issue branch (`issue/NNNN`, in its worktree)
 2. **Set status to `in-progress`** and commit it on the branch (`#NNNN Claim`).
 3. **Make the changes the plan describes.** If you deviate, say why in `## Fix`. Commit checkpoints freely, messages prefixed `#NNNN`.
 4. **Build first:** `./build.sh`. Fix compile errors before any test run. If you changed `BattyUITests`, also run `./build.sh ui-typecheck`, which type-checks the UI tests on the host in seconds; a UI-test compile error must never reach a VM run. Both print only a short tail: act on the exit code and the final `CHECK …` line, and on FAILED fix from the printed summary or digest.
-5. **Run the fast tier** (see "Verification tiers"). Mandatory; cannot be shortcutted. `./build.sh unit` captures the log and prints a short tail; that tail is the output contract:
+5. **Run the fast tier** (see "Verification tiers"). Mandatory; cannot be shortcutted. `./build.sh unit <Suite> …` captures the log and prints a short tail; that tail is the output contract:
    - Exit **0** and `CHECK UNIT: PASSED (N tests)`; exit **1** and `CHECK UNIT: FAILED (…)`; exit **2** and `CHECK UNIT: ERROR (…)` (could not run).
    - **Never `cat`, `grep` or `tail` the full log under `build/checks/`.** On failure read the printed Haiku summary or raw digest, or `<log>.failures.txt` when the printed digest was cut off.
    - **Compilation is not verification.** Zero tests run is exit 2 and `CHECK UNIT: ERROR (no tests ran)`, enforced by the script.
-   - **Confirm tests you added or changed by name** with a filtered run, `./build.sh unit <Suite>` or `./build.sh unit <Suite>/<test>()`, which must print `PASSED (k tests)` with the expected `k`; then the full `./build.sh unit` for the count, which must have gone up.
+   - **Confirm tests you added or changed by name** with a filtered run, `./build.sh unit <Suite>` or `./build.sh unit <Suite>/<test>()`, which must print `PASSED (k tests)` with the expected `k`. Name in `## Verification` which suites you ran and why they cover the change. No whole suite per issue.
    - **If verification can't run** (a VM precondition fails on a UI confirmation issue, hardware, the user's Mac), you have not verified the change — bail per "When a phase can't finish", naming the step.
    - **If the build was already failing before you started**, note it and bail — don't fix unrelated breakage.
 6. **Commit the code** on the branch: `#NNNN <verb> <title>` — the verb that fits (`Fix`, `Add`, `Refactor`, `Update`, `Remove`, …). Discard expected `project.pbxproj` / `.xcscheme` residue (`git checkout --`); never commit it.
@@ -267,7 +267,8 @@ Builds and unit tests run on the host; **UI tests run only in the Tart VM** (`AG
 |---|---|---|
 | **Build** | Implementer, after editing, before any test run | `./build.sh` → `CHECK BUILD: PASSED`. Stops early on compile errors. Never counts as verification. |
 | **UI type-check** | Implementer and reviewer, whenever `BattyUITests` changed | `./build.sh ui-typecheck` → `CHECK UI-TYPECHECK: PASSED` — type-checks `BattyUITests` on the host in seconds without building or running it. Never counts as verification. |
-| **Fast tier** (every issue) | Every implementation and every review | `./build.sh unit` → `CHECK UNIT: PASSED (N tests)`. No VM run. |
+| **Fast tier** (every issue) | Every implementation and every review | `./build.sh unit <Suite> …` with the suites that cover the change, their callers' suites included → `CHECK UNIT: PASSED (N tests)`. No whole suite, no VM run. |
+| **Whole unit suite** (user decision, 2027-01-01) | When a milestone is finished, and before a release | `./build.sh unit` → `CHECK UNIT: PASSED (N tests)`. A failure is filed as an issue with the commits since the last whole run that passed. |
 | **Smoke** (user decision, 2026-12-26) | Once a day if `main` changed, 02:00 to 06:00, with an idle Mac; and at once after a risky merge | The smoke set in the VM, about 10 minutes. See "Smoke run and whole run". |
 | **Whole run** (user decision, 2026-12-26) | Once a week if `main` changed and no release run happened, in the same night window | The whole `BattyUITests` suite in the VM, in shards as for a release. |
 | **UI confirmation** | Only issues filed from a failed VM run (smoke, whole or release) | The fast tier, plus `tools/run-ui-tests-vm.sh` with only the failing `BattyUITests/<Class>/<test>` filters recorded in the issue. The issue isn't resolved until those tests pass in the VM. |
