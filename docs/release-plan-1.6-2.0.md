@@ -162,6 +162,9 @@ Superseded by M2, for the user to close or rewrite: #0695, #0727, #0728, #0729, 
 
 ## Milestone: Belfry remote terminals (2026-12-11)
 
+**Release order (user, 2027-01-01): 1.6.12, then 1.7.0, then 1.8.0.** 1.7.0 is stable remote terminals, on by default.
+1.8.0 brings the permission prompts of a server (#1354) and the Server Screen view (#1365 to #1370).
+
 Every open Batty issue about Belfry, remote terminals, paired servers or remote views carries
 `| **Milestone** | Belfry remote terminals |`. Find them with
 `grep -l 'Milestone\*\* | Belfry remote terminals' issues/*.md`. The issues keep their own Target. No issue targets 2.0.0 yet (user, 2026-12-11).
@@ -169,9 +172,9 @@ Every open Batty issue about Belfry, remote terminals, paired servers or remote 
 | Target | Issues |
 |---|---|
 | 1.6.x | #0850 (busy Tab stalls others), #0856 (New Remote Terminal keyboard bar), #0920 (Tailscale and LAN reconnect triggers), #0921 (half-open stream after wake), #0936 (PIN pairing; 1.6.0 if the user moves it) |
-| 1.7.0 | #0882 (remote views docs), #0883 (two-Mac remote-Project checklist), #0914 (`remote list` with output), #0915 (raw and screen output), #0916 (send and wait), #0917 (rename a Paired Server), #0918 (local agent limits), #0923 (observer Actual Size) |
+| 1.7.0 | #1001 (on by default), #0882 (remote views docs), #0883 (two-Mac remote-Project checklist), #0923 (observer Actual Size), #1262, #1263, #1381 (Open Project on Remote in the Projects menu). Also #0888 (hide the LM Studio Dashboard), which isn't about remote terminals |
 | 1.8.0 | #0825 (Batty serves its own Tabs), and the umbrellas the Belfry design replaced: #0695, #0727, #0728, #0729, #0730, #0731, #0732 |
-| later | #0887 (a view built on a server command) |
+| later | #0887 (a view built on a server command); moved out of 1.7.0 on 2027-01-01: #0914 to #0918 |
 
 Not in it: #0931 (TUI views, its own 1.8.0 track, which works on a server too), and the 1.6.0
 Prod packaging (#0837, #0838, #0839), already resolved.
