@@ -17,7 +17,7 @@ only shows: no clicks, no keys, no answer to any prompt.
 **Recommendation: capture in Belfry, in a small helper of its own. Don't use `shotd`, and don't
 let belfry-host take the picture.**
 
-- A new program inside Belfry.app, working name `belfry-screen`, holds the Screen Recording
+- A new program of Belfry's, working name `belfry-screen`, in a place of its own outside Belfry.app ("Results", E1), holds the Screen Recording
   permission and does nothing but take one reduced picture with ScreenCaptureKit. launchd starts
   it in the user's session, and it answers only a belfry-host with our signature. That doesn't protect
   the pictures from a program on the server that wants them ("Who may ask").
@@ -61,7 +61,7 @@ detector"). The `promptwatch` route fits only tools that need no permission.
 requirement. With an ad-hoc signature that is the hash of one build, so every new build loses it;
 with Developer ID it is identifier plus team (Windows `install.sh:42-51`, measured there). Belfry.app
 is released Developer ID signed and notarized, with its helpers signed one by one (Belfry
-`scripts/RELEASE.md`, "The scripts"; `scripts/check-signatures.sh:119-131`). A helper inside it gets
+`scripts/RELEASE.md`, "The scripts"; `scripts/check-signatures.sh:119-131`). A helper shipped in it gets
 a stable signature for free. A Belfry built from source (the Beta that the remote loop builds) is
 not: it is signed ad hoc and would lose the permission with every build. Screenshots are for
 builds signed with Developer ID, Belfry Beta's releases included.
@@ -70,8 +70,8 @@ builds signed with Developer ID, Belfry Beta's releases included.
 launchd starts is charged to itself; that is why `shotd` works and SSH can't
 (Windows `Sources/shotd/main.swift:9-11`). Belfry.app already registers belfry-host as an agent
 through `SMAppService`, from the bundle, with `AssociatedBundleIdentifiers`
-(Belfry `Sources/BelfryAppKit/AppLayout.swift:59-70`). A second agent for the helper goes the
-same way.
+(Belfry `Sources/BelfryAppKit/AppLayout.swift:59-70`). A second agent for the helper can't go the
+same way, because macOS would give its permission to the whole app ("Results", E1).
 
 ### The three ways
 
@@ -110,13 +110,15 @@ VM test bench with PromptLab for the experiments.
 
 ### The helper
 
-- **Bundle and start.** `Belfry.app/Contents/Helpers/belfry-screen` with an identifier of its own
-  (Belfry and Belfry Beta each have their own, with their own Mach service and their own grant),
-  and a LaunchAgent plist in the bundle next to belfry-host's: limited to the Aqua session
-  (`LimitLoadToSessionType`, as in `shotd`'s agent), a Mach service, started on demand, not kept
-  alive. Belfry.app registers it with `SMAppService` only when the user turns the switch on, and
-  unregisters it when they turn it off. Whether it should be a bare program or a tiny app bundle
-  (for a proper name in System Settings) is decided by E1.
+- **Bundle and start.** A small app of its own with its own identifier (Belfry and Belfry Beta each have
+  their own, with their own Mach service and their own grant). It is **shipped in Belfry.app and copied out of it**
+  when the user turns the switch on, because macOS gives Screen Recording to the outermost app around a program
+  ("Results", E1). A LaunchAgent in the user's `~/Library/LaunchAgents` starts the copy: limited to the Aqua session
+  (`LimitLoadToSessionType`, as in `shotd`'s agent), a Mach service, on demand, not kept alive. Turning the switch off
+  removes the copy and the LaunchAgent. Dragging Belfry.app to the Trash leaves both behind. Belfry 0285 has the details.
+- **Belfry itself never gets the permission.** Belfry.app and belfry-host never ask for Screen Recording, and Settings
+  never suggests allowing "Belfry", since every program in its terminals could then record too (E2). The switch
+  should warn when "Belfry" has it.
 - **Capture.** ScreenCaptureKit: `SCShareableContent` for the displays, `SCScreenshotManager` for
   one frame (macOS 14 and later, per Apple's documentation for the class), with the target size in
   the configuration, so the reduction happens during the capture. No `screencapture` process,
@@ -126,7 +128,7 @@ VM test bench with PromptLab for the experiments.
   picture goes back as bytes in the reply. Local builds are signed ad hoc and have no team, so this
   check can't pass there: testing B3 for real needs builds that the owner signs.
 - **Ending.** After an update of the app, the hand-off replaces only belfry-host in place (Belfry
-  `Sources/BelfryAppKit/UpdateHandoff.swift`). The helper must end by itself, when it is idle and
+  `Sources/BelfryAppKit/UpdateHandoff.swift`), and Belfry.app replaces the helper's copy. The helper must end by itself, when it is idle and
   when its program was replaced, so that launchd starts the new one. B3 decides how it notices.
 - **Permission.** The helper checks whether it has Screen Recording without asking
   (`CGPreflightScreenCaptureAccess`). It asks macOS only when the user clicks a button for that in
@@ -146,9 +148,9 @@ VM test bench with PromptLab for the experiments.
   disk or logs anything but sizes, times and results. It doesn't wake the display, unless the user says yes
   to question 6.
 
-If E1 shows that an agent in the bundle can't hold the permission cleanly, the fallback is
-Belfry.app itself (the menu bar app) as the one that captures, asked by belfry-host. It works
-only while the app runs, so it is second choice.
+An earlier version of this plan had Belfry.app itself as the fallback. That is out: belfry-host and every program in
+its terminals would share the permission. If the copy outside the app can't hold it over an update (E1, for a person),
+there is no fallback yet, and the gate says no.
 
 **Not planned: Apple's Persistent Content Capture entitlement.** It would end the reminders (see
 E6), but Apple gives it to VNC apps on request, and it has to be added to the app's provisioning
@@ -264,10 +266,13 @@ the local tier, nothing in MCP, nothing in the browser UI. `belfry screen` knows
 - **One message holds at most 2 MiB** (`Sources/BelfryProtocol/DataConnection.swift:41-43`), and a
   larger answer fails (`Sources/BelfryServer/DataSession.swift:440-443`). With base64 that leaves
   about 1.4 MiB for the picture. That is far too much on a slow line.
-- **The server aims at 150 KB for a picture, and never sends more than 300 KB.** It starts at quality 0.6
-  and encodes again at lower quality, a few times at most, to reach 150 KB. If even the lowest quality is
+- **The server aims at 150 KB for a picture up to 1600 × 1000, and never sends more than 300 KB.** Above that size the
+  target rises with the pixels, to 300 KB from 3.2 million pixels on (Belfry, 2027-01-01; KB is 1000 bytes before
+  base64). So a large Pane on a slow line gets the longer pause more often, about 13 seconds at 1 Mbps (estimate). It
+  starts at quality 0.6 and encodes again at lower quality, a few times at most, to reach the target. If even the lowest quality is
   larger, up to 300 KB is sent. Only above that is the picture made half as wide and high, since that
-  loses more text than a low quality does. If that doesn't help either, the answer is `failed`.
+  loses more text than a low quality does. If that doesn't help either, the answer is `failed`. JPEG at
+  3200 × 2000 comes out at 1600 × 1000, so Batty takes the size from the answer's `width` and `height`.
 - **Where the numbers come from.** The pacing rule
   below: pictures take a quarter of the line and the pause is 5 seconds, so one may take 5 ÷ 3 = 1.7
   seconds. At 1 Mbps that is about 210 KB, or 155 KB before base64.
@@ -558,7 +563,7 @@ only for macOS 26.6.2 with one display. If the user leaves a part of P1 out, it 
 
 | | Question | Who | If the result is bad |
 |---|---|---|---|
-| E1 | Can a launchd agent inside Belfry.app hold Screen Recording under its own name, keep it over an update of the app, and be started on demand? What does System Settings call it? What does `CGPreflightScreenCaptureAccess` say right after the grant and right after the update, does the helper need a new start, and does a try to capture without the permission raise a dialog? | **Person**, on a test Mac or in a VM: install two signed builds one after the other, grant once | A tiny app bundle as the helper; else Belfry.app itself captures (works only while it runs) |
+| E1 | (Inside Belfry.app: answered, no; see "Results".) Can a launchd agent outside Belfry.app hold Screen Recording under its own name, keep it over an update of the app, and be started on demand? What does System Settings call it? What does `CGPreflightScreenCaptureAccess` say right after the grant and right after the update, does the helper need a new start, and does a try to capture without the permission raise a dialog? | **Person**, on a test Mac or in a VM: install two signed builds one after the other, grant once | A tiny app bundle as the helper; else Belfry.app itself captures (works only while it runs) |
 | E2 | With Screen Recording given to a program, can the programs in its terminals record too? (Checked with the VM's granted guest agent and a child of it.) | Agent, VM | If children can't: capture in belfry-host becomes possible, and the helper's main advantage over it is gone. Compare again at the gate. If they can (expected): the helper is required, and Belfry's Settings must never suggest granting belfry-host |
 | E3 | Unlocked: does a picture of the whole display show each kind of prompt, the secure ones too (keychain, administrator password, the password field)? On macOS 26 and 27, with ScreenCaptureKit and not `screencapture`, which is what was seen so far (#1365, "Does a picture show the prompt?") | Agent, VM, for 26.6.2 with one display. **Person** for macOS 27 | Prompts that don't show are listed in Help; the view still serves the rest, and the words from `prompts/1` cover them |
 | E4 | Locked: what does the whole display show (lock screen, black, the desktop)? Does a picture of one prompt window work, for a prompt from before the lock and for one raised behind it? Does a 4 × 4 prompt grow at the unlock? | Agent, VM, for 26.6.2: locked by display sleep, with an unlock by waking; locked with a password, without the unlock. **Person** for the unlock with a password, and for macOS 27 | As expected for the whole display: layer 1 of "The locked screen" is the answer. For one prompt's window the answer is yes, so layer 2 is possible: questions 6 and 15 |
@@ -605,7 +610,8 @@ issues are built without them. Both can still be added later, because they are o
 ## 7. Questions for the user
 
 This is the only list; #1365 and its children point here. **On 2027-01-01** the user answered question 1:
-a helper inside Belfry. Work goes on with the recommended answers to 2, 4, 5 and 7 to 14, and the user can
+a helper inside Belfry. **Since then E1 showed that the helper must run outside Belfry.app, as a copy with a name of its own
+in System Settings. The user still has to confirm that.** Work goes on with the recommended answers to 2, 4, 5 and 7 to 14, and the user can
 still change any of them. **Open: 3, 6 and 15.** Question 3, (a) or (b), was never answered, and nothing may
 assume an answer. Questions 6 and 15 are open again, because the tests gave new recommendations. Until the
 user answers them, nothing wakes a display and nothing is shown from behind a lock.
@@ -617,7 +623,7 @@ the user: they change only how well small text can be read.
 Decided already (2026-12-29) and not asked again: a picture every 5 seconds, automatic stop,
 grayscale when not current, color with a new picture, a Refresh button with a symbol and a tooltip.
 
-1. **Where the picture is taken.** Recommended: a helper inside Belfry.app; `shotd` unchanged and unused.
+1. **Where the picture is taken.** Recommended: a small helper that Belfry.app brings along and puts in a place of its own, with its own entry in System Settings; `shotd` unchanged and unused.
 2. **How long a view stays live when no prompt is involved.** Recommended: 1 minute after opening or Refresh; with a prompt, until it is gone; never over 10 minutes.
 3. **Who may see a server's screen, and how well is that protected?** On both levels only Macs that you allowed one by one may see it, on top of a main switch in Belfry. Everything is off at first, and turning it off works anywhere.
    - **(a) Recommended: you turn it on in Belfry.app only,** not with the `belfry` command. This keeps out an agent that just runs commands. It doesn't keep out a program on that Mac that really wants to get around it: such a program could get pictures of the screen once you gave Belfry the Screen Recording permission.
@@ -648,7 +654,7 @@ tool, not by Belfry's helper**. Most cases were tried once. Not enough for the g
 
 | | State | Result |
 |---|---|---|
-| E1 | **Partly.** The rest is open, for the user (P1) | A capture without the permission raises macOS's dialog ("… would like to record this computer's screen and audio"). So the helper must not try |
+| E1 | **Partly.** The rest is open, for the user (P1) | A capture without the permission raises macOS's dialog ("… would like to record this computer's screen and audio"). So the helper must not try. **Inside Belfry.app the helper can't have the permission for itself** (Belfry, 2027-01-01, VM with macOS 26.6.2, tccd's log): macOS asks for and records the outermost app around it, whether the helper is a bare program or a small app, and however it is started. Outside the app it gets its own record and its own name in the dialog. What happens after Allow isn't tested yet. Belfry 0283 and 0285 |
 | E2 | **Answered** | A child and a grandchild of the program with the permission can record without a grant of their own. Started by an app without the grant, or by launchd, the same tool gets error -3801. So the helper is needed, and belfry-host must never get the permission |
 | E3 | **Answered** for 26.6.2. macOS 27 is open, for the user (P1) | Unlocked, a picture of the whole display showed all 14 prompts that were tried, also keychain items and the administrator password. A picture of only the prompt's window worked for all 14. macOS's own reminder about screen recording wasn't among them |
 | E4 | **Partly.** An unlock with a password and macOS 27 are open, for the user (P1) | Locked with the display on: the whole display shows only the lock screen. One prompt's window works at full size, for prompts from before the lock (4 tried: camera, keychain item, administrator password, Accessibility) and for prompts raised behind it (11 tried). Display off: no picture of a window either, error -3811. The windows of 4 × 4 points come from the display being off. They have their full size once it is on, with or without an unlock |
