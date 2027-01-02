@@ -27,6 +27,8 @@ struct RemoteTerminalsToolbarItem: View {
     @AppStorage(SettingsPreference.remoteTerminalsEnabledKey) private var optIn = false
     @AppStorage(SettingsPreference.alwaysShowRemoteTerminalsKey) private var alwaysShow = SettingsPreference.defaultAlwaysShowRemoteTerminals
 
+    private var reportedIsShown: Binding<Bool> { store.popoverIsShown(.remoteTerminals, $isShown, on: windowRuntime.id) }
+
     var body: some View {
         if let summary = Self.visibleSummary(
             flags: store.featureFlags, optIn: optIn, servers: store.remoteServerDirectory.servers,
@@ -42,8 +44,8 @@ struct RemoteTerminalsToolbarItem: View {
             .accessibilityLabel("Remote Terminals")
             .accessibilityValue(RemoteTerminalGroups.accessibilityValue(active: summary.active, needsYou: summary.needsYou,
                                                                     disconnected: summary.disconnected))
-            .popover(isPresented: $isShown, arrowEdge: .top) {
-                RemoteTerminalsPopover(store: store, windowRuntime: windowRuntime, onDismiss: { isShown = false })
+            .popover(isPresented: reportedIsShown, arrowEdge: .top) {
+                RemoteTerminalsPopover(store: store, windowRuntime: windowRuntime, onDismiss: { reportedIsShown.wrappedValue = false })
             }
         }
     }

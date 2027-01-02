@@ -645,6 +645,34 @@ struct RemoteTerminalsPopoverFilterTests {
         }
     }
 
+    /// Whatever window a key names and whoever gets it: here it goes straight to the list.
+    /// Bravo offers Open and End, cobalt Forget.
+    @Test func aListToldToCloseOpensAndRemovesNothing() async throws {
+        try await popover { shown in
+            let host = SessionPickerViewFixtures.KeyWindow(contentRect: CGRect(x: 0, y: 0, width: 300, height: 200), styleMask: [.titled], backing: .buffered, defer: false)
+            host.isReleasedWhenClosed = false
+            shown.f.store.terminateHandler = {}
+            shown.f.store.registerNSWindow(host, for: shown.f.window.id)
+            defer { shown.f.store.unregisterNSWindow(host) }
+            try await shown.goDown(2)
+            shown.typeAhead.popoverCloses(.remoteTerminals, on: host)
+            for (key, modifiers) in [(Key.delete, .command), (Key.returnKey, NSEvent.ModifierFlags()), (Key.escape, NSEvent.ModifierFlags())] {
+                let event = try #require(NSEvent.keyEvent(
+                    with: .keyDown, location: .zero, modifierFlags: modifiers, timestamp: 0, windowNumber: shown.window.windowNumber, context: nil,
+                    characters: key.0, charactersIgnoringModifiers: key.0, isARepeat: false, keyCode: key.1))
+                if modifiers.isEmpty || !shown.window.performKeyEquivalent(with: event) { shown.window.sendEvent(event) }
+            }
+            // It opens again, and its keys act.
+            shown.typeAhead.begin(on: host, for: .remoteTerminals, opener: nil, at: 10)
+            shown.typeAhead.end()
+            try await shown.goDown(3)
+            try shown.press(Key.delete)
+            await shown.snapshot.wait { !shown.removed.isEmpty }
+            #expect(shown.removed == ["forget cobalt"])
+            #expect(shown.opened.isEmpty && shown.dismissals() == 0)
+        }
+    }
+
     /// Tab went to the list, so Delete there is for the clicked row and not for the text.
     @Test func aClickDuringASearchLeavesTheKeyboardOnTheList() async throws {
         try await popover { shown in

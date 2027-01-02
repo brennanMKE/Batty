@@ -14,6 +14,7 @@ struct RemindersView: View {
     @State private var hovered: RemindersRowID?
     /// A second Return can come while the popover closes.
     @State private var isClosing = false
+    @Environment(\.pickerTypeAhead) private var typeAhead
 
     var body: some View {
         let list = RemindersListModel.current(in: store)
@@ -166,7 +167,7 @@ struct RemindersView: View {
     /// action closure from an earlier body evaluation, so rows captured in
     /// it were stale after Remind Again replaced a row.
     private func perform(_ key: RemindersListKey) -> Bool {
-        guard !isClosing else { return true }
+        guard !isClosing, !typeAhead.wasToldToClose(.reminders, on: store.nsWindow(for: windowRuntime.id)) else { return true }
         let list = RemindersListModel.current(in: store)
         guard let action = list.action(for: key, selection: selection) else { return false }
         switch action {

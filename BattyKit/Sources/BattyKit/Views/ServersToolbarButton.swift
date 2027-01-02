@@ -37,7 +37,7 @@ private struct ServersToolbarButton: View {
         .accessibilityIdentifier("toolbar.servers")
         .accessibilityLabel("Servers")
         .accessibilityValue(String(localized: "\(activeCount) running", comment: "Servers toolbar button: the number of running servers"))
-        .popover(isPresented: $isShown, arrowEdge: .top) {
+        .popover(isPresented: store.popoverIsShown(.servers, $isShown, on: windowID), arrowEdge: .top) {
             ServersListView(store: store, windowID: windowID)
         }
     }

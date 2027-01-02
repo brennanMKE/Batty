@@ -14,6 +14,7 @@ public struct BellFeedView: View {
     /// A second Return can come while the popover closes.
     @State private var isClosing = false
     @FocusState private var focusedRegion: BellFeedFocusRegion?
+    @Environment(\.pickerTypeAhead) private var typeAhead
 
     public init(
         store: AppStateStore,
@@ -180,7 +181,7 @@ public struct BellFeedView: View {
     }
 
     private func handleJump(to entry: BellFeedEntry) {
-        guard !isClosing else { return }
+        guard !isClosing, !typeAhead.wasToldToClose(.bellFeed, on: store.nsWindow(for: windowID)) else { return }
         store.markBellSeen(id: entry.id)
         isClosing = onJump != nil
         onJump?(entry)

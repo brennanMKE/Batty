@@ -673,6 +673,8 @@ private struct BellFeedToolbarButton: View {
     let windowID: WindowID
     @Binding var isShown: Bool
 
+    private var reportedIsShown: Binding<Bool> { store.popoverIsShown(.bellFeed, $isShown, on: windowID) }
+
     var body: some View {
         Button {
             isShown = store.togglePopover(.bellFeed, isShown: isShown, on: windowID)
@@ -685,15 +687,15 @@ private struct BellFeedToolbarButton: View {
         }
         .help(ToolbarHelpText.bellFeed(ShortcutsStore.shared))
         .accessibilityIdentifier("toolbar.bell-feed")
-        .popover(isPresented: $isShown, arrowEdge: .top) {
+        .popover(isPresented: reportedIsShown, arrowEdge: .top) {
             BellFeedView(
                 store: store,
                 windowID: windowID,
                 onJump: { entry in
-                    isShown = false
+                    reportedIsShown.wrappedValue = false
                     store.jumpToBellEntry(entry)
                 },
-                onDismiss: { isShown = false }
+                onDismiss: { reportedIsShown.wrappedValue = false }
             )
         }
     }

@@ -97,7 +97,7 @@ public enum CopyDispatcher {
 
     /// Test seam: proves the responder-chain fallback ran.
     static var forwardStandardCopy: () -> Bool = {
-        NSApp.sendAction(#selector(NSText.copy(_:)), to: nil, from: nil)
+        TextEditingResponder.send(#selector(NSText.copy(_:)))
     }
 
     /// Test seam: lets a test model a pasteboard write without touching the

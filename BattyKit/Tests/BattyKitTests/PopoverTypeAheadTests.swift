@@ -139,6 +139,106 @@ struct PopoverTypeAheadTests {
         #expect(got == [Self.down.1])
     }
 
+    // MARK: - Every way of closing
+
+    /// Escape, Return on a row, a click outside and SwiftUI itself all write the popover's binding.
+    @Test(arguments: [TypeAheadPopover.bellFeed, .reminders, .remoteTerminals, .servers])
+    func everyWayOfClosingTellsIt(popover: TypeAheadPopover) throws {
+        let store = AppStateStore(preferences: testDefaults.defaults)
+        let typeAhead = PickerTypeAhead()
+        store.typeAhead = typeAhead
+        typeAhead.clock = TestClock()
+        typeAhead.schedule = { $0() }
+        typeAhead.now = { 10 }
+        typeAhead.isOnScreen = { _ in true }
+        store.terminateHandler = {}
+        let host = makeWindow(), shown = makeWindow(), id = store.windows[0].id
+        store.registerNSWindow(host, for: id)
+        defer { store.unregisterNSWindow(host) }
+        var isShown = false
+        let plain = Binding(get: { isShown }, set: { isShown = $0 })
+        let returnEvent = try press(Self.returnKey.0, Self.returnKey.1, in: shown)
+        let binding = store.popoverIsShown(popover, plain, on: id, closer: { returnEvent })
+
+        isShown = store.togglePopover(popover, isShown: isShown, on: id, opener: nil)
+        typeAhead.popoverIsHere(popover, of: host, in: shown) { true }
+        #expect(binding.wrappedValue && typeAhead.popoverWithKeyboard != nil)
+        #expect(!typeAhead.hold(returnEvent))
+        binding.wrappedValue = true
+        #expect(!typeAhead.wasToldToClose(popover, on: host))
+
+        binding.wrappedValue = false
+        #expect(!isShown && typeAhead.wasToldToClose(popover, on: host) && typeAhead.popoverWithKeyboard == nil)
+        #expect(typeAhead.hold(try press(Self.returnKey.0, Self.returnKey.1, isARepeat: true, in: host)), "the Return that chose a row is still down")
+        #expect(typeAhead.hold(try press("\u{7f}", 51, in: shown)), "nothing acts in the list")
+
+        // SwiftUI says it once more, when the next one was asked for.
+        _ = store.togglePopover(popover, isShown: false, on: id, opener: nil)
+        binding.wrappedValue = false
+        #expect(typeAhead.isHolding && !typeAhead.wasToldToClose(popover, on: host))
+
+        // A click outside, reported once it is gone: a key held in the terminal goes on.
+        isShown = true
+        typeAhead.popoverIsHere(popover, of: host, in: shown) { true }
+        #expect(!typeAhead.hold(returnEvent))
+        typeAhead.isOnScreen = { _ in false }
+        binding.wrappedValue = false
+        #expect(typeAhead.wasToldToClose(popover, on: host))
+        #expect(!typeAhead.hold(try press(Self.returnKey.0, Self.returnKey.1, isARepeat: true, in: host)))
+    }
+
+    /// Shows `view` as `popover`, tells it to close or not, and sends the keys straight to its window.
+    private func send(_ keys: [(String, UInt16)], to popover: TypeAheadPopover, _ view: some View, in store: AppStateStore, isToldToClose: Bool) async throws {
+        let host = makeWindow(), id = store.windows[0].id
+        store.terminateHandler = {}
+        store.registerNSWindow(host, for: id)
+        defer { if store.nsWindow(for: id) != nil { store.unregisterNSWindow(host) } }
+        let typeAhead = PickerTypeAhead()
+        typeAhead.clock = TestClock()
+        let snapshot = HeaderSnapshot(view.environment(\.pickerTypeAhead, typeAhead), size: CGSize(width: 360, height: 420))
+        defer { snapshot.probe.tearDown() }
+        let shown = snapshot.probe.window
+        shown.actsAsKey = true
+        await snapshot.probe.settleConverged()
+        if isToldToClose { typeAhead.popoverCloses(popover, on: host) }
+        for (characters, code) in keys {
+            let event = try press(characters, code, in: shown)
+            if !shown.performKeyEquivalent(with: event) { shown.sendEvent(event) }
+        }
+    }
+
+    @Test(arguments: [true, false])
+    func aBellFeedToldToCloseDoesNothing(isToldToClose: Bool) async throws {
+        let store = AppStateStore(notifier: SpyBellNotifier(), preferences: testDefaults.defaults)
+        store.isBattyActiveProvider = { false }
+        let session = try #require(store.addSession(title: "Background"))
+        store.selectedSessionID = store.sessions[0].id
+        store.recordCLINotification(tabID: session.focusedPaneAnyKind.activeTabID, title: "one", body: nil, playSound: false)
+        var jumps = 0
+        let view = BellFeedView(store: store, windowID: store.windows[0].id, onJump: { _ in jumps += 1 })
+        try await send([Self.returnKey], to: .bellFeed, view, in: store, isToldToClose: isToldToClose)
+        #expect(jumps == (isToldToClose ? 0 : 1))
+        #expect(store.bellFeed.unseenCount == (isToldToClose ? 1 : 0))
+    }
+
+    @Test(arguments: [true, false])
+    func aRemindersListToldToCloseDoesNothing(isToldToClose: Bool) async throws {
+        let store = AppStateStore(
+            preferences: testDefaults.defaults, reminderClock: TestClock(now: ReminderFixture.anchor),
+            reminderCalendar: { ReminderFixture.calendar() })
+        let session = store.windows[0].sessions[0], anchor = ReminderFixture.anchor
+        store.firedReminders.record(FiredReminder(
+            id: UUID(), sessionID: session.id, windowID: store.windows[0].id.value, note: "x", createdAt: anchor, dueAt: anchor, firedAt: anchor))
+        var dismissals = 0
+        let view = RemindersView(store: store, windowRuntime: store.windows[0], onDismiss: { dismissals += 1 })
+        // Remind Again, and for one that closes also Delete and Return.
+        let keys = [("r", UInt16(15))] + (isToldToClose ? [("\u{7f}", 51), ("\u{8}", 51), Self.returnKey] : [])
+        try await send(keys, to: .reminders, view, in: store, isToldToClose: isToldToClose)
+        #expect((session.reminder == nil) == isToldToClose)
+        #expect(store.firedReminders.items.count == (isToldToClose ? 1 : 0))
+        #expect(dismissals == 0)
+    }
+
     // MARK: - Each popover takes them
 
     /// Types ↓ Return, or `keys`, which end with a Return, before `view` exists, and shows it in the popover of the store's first Window.

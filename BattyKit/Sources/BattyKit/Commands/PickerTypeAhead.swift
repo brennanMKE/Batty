@@ -45,6 +45,18 @@ final class TypeAheadSearch {
 /// Written only by events, a sheet's `onDismiss`, the time limit, and AppKit's
 /// focus callbacks, which write no observed state here.
 final class PickerTypeAhead {
+    /// A toolbar popover in its `window`, over the Window `host`.
+    struct OpenPopover {
+        let kind: TypeAheadPopover
+        let window: NSWindow
+        let host: NSWindow?
+    }
+
+    private struct PopoverOfWindow: Hashable {
+        let popover: TypeAheadPopover
+        let host: ObjectIdentifier
+    }
+
     static let shared = PickerTypeAhead()
 
     /// A sheet or popover that hasn't appeared by then isn't coming, and must
@@ -96,6 +108,9 @@ final class PickerTypeAhead {
     /// The window of a popover that was told to close. It can keep the keyboard
     /// for a moment, but what is typed now isn't for its list.
     private weak var closingPopover: NSWindow?
+    private weak var closingHost: NSWindow?
+    /// The popovers that were told to close, until they are asked for again.
+    private var toldToClose: Set<PopoverOfWindow> = []
     /// When the last popover took its keys.
     private var popoverTookKeysAt: TimeInterval = -.infinity
     private var closedAt: TimeInterval = 0
@@ -107,6 +122,7 @@ final class PickerTypeAhead {
 
     /// Test seams.
     var isOnScreen: @MainActor (NSWindow) -> Bool = { $0.isVisible }
+    var keyWindow: @MainActor () -> NSWindow? = { NSApp?.keyWindow }
     var schedule: (@escaping @MainActor () -> Void) -> Void = { work in DispatchQueue.main.async { work() } }
     var send: @MainActor (NSEvent, NSWindow) -> Void = PickerTypeAhead.send
     var now: () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }
@@ -120,6 +136,31 @@ final class PickerTypeAhead {
     /// Such a Return chooses blind; a later one is for what the popover shows.
     var isDeliveringUnseen: Bool { delivering.map { $0.timestamp <= popoverTookKeysAt } ?? false }
 
+    /// The popover that has the keyboard. None once it was told to close.
+    var popoverWithKeyboard: OpenPopover? {
+        guard let shown, let shownWindow, !wasToldToClose(shown, on: shownHost), hasKeyboard(shownWindow, over: shownHost) else { return nil }
+        return OpenPopover(kind: shown, window: shownWindow, host: shownHost)
+    }
+
+    /// On macOS 26 the application's key window is the popover's host, and a
+    /// popover says that it is key also after it has closed.
+    private func hasKeyboard(_ popover: NSWindow, over host: NSWindow?) -> Bool {
+        let key = keyWindow()
+        return popover.isKeyWindow && isOnScreen(popover) && (key == nil || key === popover || key === host)
+    }
+
+    /// Whether `event`, or the held key that is delivered now, is a key press
+    /// while a popover has the keyboard. A click in the menu bar isn't.
+    func isKeyPressInPopover(_ event: NSEvent?) -> Bool {
+        (delivering != nil || event?.type == .keyDown) && popoverWithKeyboard != nil
+    }
+
+    /// Whether `popover` is closing or closed on `host`. Its content can still get
+    /// keys then, and must do nothing with them.
+    func wasToldToClose(_ popover: TypeAheadPopover, on host: NSWindow?) -> Bool {
+        host.map { toldToClose.contains(PopoverOfWindow(popover: popover, host: ObjectIdentifier($0))) } ?? false
+    }
+
     /// A sheet opens on `host`, or will once the one that is up has closed
     /// (`afterSheet`). Over a sheet that stays, none opens and nothing is held.
     /// `time` is in the time of `NSEvent.timestamp`.
@@ -129,6 +170,7 @@ final class PickerTypeAhead {
 
     /// `popover` opens on `host`.
     func begin(on host: NSWindow?, for popover: TypeAheadPopover, opener: NSEvent? = NSApp?.currentEvent, at time: TimeInterval = ProcessInfo.processInfo.systemUptime) {
+        if let host { toldToClose.remove(PopoverOfWindow(popover: popover, host: ObjectIdentifier(host))) }
         start(on: host, for: popover, afterSheet: false, opener: opener, at: time)
     }
 
@@ -170,9 +212,20 @@ final class PickerTypeAhead {
     /// sheet or a popover that opens on the host, or once the popover was told to close.
     private func target(of event: NSEvent) -> NSWindow? {
         guard event.window == nil || event.window === shownHost, !isDelivering, !isHolding || isForSearch, shownSearch != nil,
-              let shownWindow, shownWindow !== closingPopover, shownWindow.isKeyWindow, isOnScreen(shownWindow),
-              shownHost.flatMap(terminalWithKeyboard) == nil else { return event.window }
-        return shownWindow
+              let open = popoverWithKeyboard, open.host.flatMap(terminalWithKeyboard) == nil else { return event.window }
+        return open.window
+    }
+
+    /// Whether `event` is for the popover that was told to close: it names it,
+    /// or its host while no terminal or text there has the keyboard yet. Not
+    /// once another popover has it, or while keys are held for what opens next:
+    /// a popover can report its close after the next one was asked for.
+    private func isForClosingPopover(_ event: NSEvent) -> Bool {
+        guard let closingPopover else { return false }
+        if event.window === closingPopover { return true }
+        guard !isHolding, !isDelivering, let closingHost, event.window == nil || event.window === closingHost else { return false }
+        return hasKeyboard(closingPopover, over: closingHost) && popoverWithKeyboard == nil
+            && terminalWithKeyboard(closingHost) == nil && !(closingHost.firstResponder is NSText)
     }
 
     /// ⌘F in `popover`: what is typed next is for its search field.
@@ -215,7 +268,8 @@ final class PickerTypeAhead {
     /// is there, it gets no more keys.
     func popoverCloses(_ popover: TypeAheadPopover, on host: NSWindow?) {
         guard let host else { return }
-        if shownHost === host, shown == popover { (closingPopover, closedAt) = (shownWindow, now()) }
+        toldToClose.insert(PopoverOfWindow(popover: popover, host: ObjectIdentifier(host)))
+        if shownHost === host, shown == popover { (closingPopover, closingHost, closedAt) = (shownWindow, host, now()) }
         if self.host === host, self.popover == popover { giveBack() }
     }
 
@@ -242,7 +296,7 @@ final class PickerTypeAhead {
             return true
         }
         // Other ⌘ chords are the menu bar's: one can open the popover again.
-        if let closingPopover, event.window === closingPopover, event.timestamp - closedAt <= Self.closingTime,
+        if isForClosingPopover(event), event.timestamp - closedAt <= Self.closingTime,
            !event.modifierFlags.contains(.command) || Self.buttonKeys.union(Self.deleteKeys).contains(event.keyCode) { return true }
         guard let startedAt else {
             guard !event.isARepeat, let window, Self.startsSearch(event) else { return false }
@@ -283,6 +337,8 @@ final class PickerTypeAhead {
     /// `popover` of the Window `host` is in `window`. Only the one that was
     /// asked for gets the keys, once it `takesKeys`. `search` isn't kept alive.
     func popoverIsHere(_ popover: TypeAheadPopover, of host: NSWindow?, in window: NSWindow, search: TypeAheadSearch? = nil, takesKeys: @escaping @MainActor () -> Bool) {
+        // One that closes can report after the next one.
+        guard !wasToldToClose(popover, on: host) else { return }
         (shown, shownHost, shownWindow, shownSearch) = (popover, host, window, search)
         if isForSearch {
             let hasField: @MainActor () -> Bool = { [weak window] in window.map { $0.isKeyWindow && Self.isInField($0) } ?? false }
@@ -488,6 +544,23 @@ extension AppStateStore {
             typeAhead.begin(on: nsWindow(for: id), for: popover, opener: opener)
         }
         return !isShown
+    }
+
+    /// `isShown` of `popover` on Window `id`, for the popover itself and for its
+    /// content: a change to false tells `typeAhead`, whether a key, a click
+    /// outside or SwiftUI made it. Opens go through `togglePopover`.
+    func popoverIsShown(_ popover: TypeAheadPopover, _ isShown: Binding<Bool>, on id: WindowID, closer: @escaping @MainActor () -> NSEvent? = { NSApp?.currentEvent }) -> Binding<Bool> {
+        Binding(
+            get: { isShown.wrappedValue },
+            set: { [weak self] isOpen in
+                let wasOpen = isShown.wrappedValue
+                isShown.wrappedValue = isOpen
+                guard let self, wasOpen, !isOpen else { return }
+                // SwiftUI can report a close late. The current key can be the terminal's by then.
+                let event = closer(), isPopoversKey = typeAhead.isKeyPressInPopover(event)
+                popoverCloses(popover, on: id)
+                if isPopoversKey { typeAhead.noteOpeningKey(event) }
+            })
     }
 
     /// Something else than its toggle closes `popover` on Window `id`.

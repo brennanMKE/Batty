@@ -358,6 +358,7 @@ struct RemoteTerminalsPopover: View {
     /// ⌘↩ Open in Split; ⌘⌫ End Remote Terminal; ⌫ Forget; Esc clears the search,
     /// then closes.
     private func perform(_ pressed: RemoteTerminalsKey) -> KeyPress.Result {
+        guard !typeAhead.wasToldToClose(.remoteTerminals, on: store.nsWindow(for: windowRuntime.id)) else { return .handled }
         switch pressed {
         case .escape:
             if filter.isEmpty { onDismiss() } else { setFilter("") }

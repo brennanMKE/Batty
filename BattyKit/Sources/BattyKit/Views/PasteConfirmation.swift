@@ -75,6 +75,12 @@ public enum PasteDispatcher {
     /// to deliver its content. The task ends once that was dealt with.
     @discardableResult
     public static func handlePasteRequest(store: AppStateStore?) -> Task<Void, Never>? {
+        // The responder chain would go on to the main window, whose first
+        // responder can be the terminal behind the popover.
+        if let store, store.typeAhead.popoverWithKeyboard != nil {
+            TextEditingResponder.send(#selector(NSText.paste(_:)), typeAhead: store.typeAhead)
+            return nil
+        }
         // Resolving through `store.focusedTerminalTab` directly (#0332 N3)
         // rather than a local passthrough — the passthrough existed only
         // to be re-inlined and re-drift from `ExitDispatcher`'s copy the
@@ -165,18 +171,28 @@ public enum PasteDispatcher {
     /// merely no-oping — swapping this in for a recording closure lets a
     /// test assert the fallback actually ran.
     static var forwardStandardPaste: () -> Void = {
-        NSApp.sendAction(#selector(NSText.paste(_:)), to: nil, from: nil)
+        TextEditingResponder.send(#selector(NSText.paste(_:)))
     }
 }
 
-/// Shared by Paste and Copy so both hand a text field its own pasteboard
-/// command under the same rule.
+/// Shared by the Edit menu's commands so that all hand a text field its own
+/// command under the same rule. While a toolbar popover has the keyboard, the
+/// text field is the popover's: on macOS 26 the key window is the one behind it.
 @MainActor
 enum TextEditingResponder {
     static var isKeyWindowEditingText: Bool {
-        guard let responder = NSApp.keyWindow?.firstResponder else { return false }
+        let window = PickerTypeAhead.shared.popoverWithKeyboard?.window ?? NSApp.keyWindow
+        guard let responder = window?.firstResponder else { return false }
         if responder is NSTextView { return true }
         if let textField = responder as? NSTextField, textField.isEditable { return true }
         return false
+    }
+
+    /// To the responder chain, but never past a popover that has the keyboard.
+    @discardableResult
+    static func send(_ action: Selector, typeAhead: PickerTypeAhead = .shared) -> Bool {
+        guard let popover = typeAhead.popoverWithKeyboard else { return NSApp.sendAction(action, to: nil, from: nil) }
+        guard let responder = popover.window.firstResponder, responder.responds(to: action) else { return false }
+        return NSApp.sendAction(action, to: responder, from: nil)
     }
 }

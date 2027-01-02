@@ -634,12 +634,12 @@ public struct BattyCommands: Commands {
             .keyboardShortcut("c", modifiers: .command)
 
             Button("Cut") {
-                NSApp.sendAction(#selector(NSText.cut(_:)), to: nil, from: nil)
+                TextEditingResponder.send(#selector(NSText.cut(_:)))
             }
             .keyboardShortcut("x", modifiers: .command)
 
             Button("Select All") {
-                NSApp.sendAction(#selector(NSText.selectAll(_:)), to: nil, from: nil)
+                TextEditingResponder.send(#selector(NSText.selectAll(_:)))
             }
             .keyboardShortcut("a", modifiers: .command)
         }

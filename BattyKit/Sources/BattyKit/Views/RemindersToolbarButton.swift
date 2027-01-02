@@ -9,6 +9,8 @@ struct RemindersToolbarButton: View {
     let windowRuntime: WindowRuntime
     @Binding var isShown: Bool
 
+    private var reportedIsShown: Binding<Bool> { store.popoverIsShown(.reminders, $isShown, on: windowRuntime.id) }
+
     var body: some View {
         let list = RemindersListModel.current(in: store)
         Button {
@@ -24,8 +26,8 @@ struct RemindersToolbarButton: View {
         .accessibilityIdentifier("toolbar.reminders")
         .accessibilityLabel("Reminders")
         .accessibilityValue(list.accessibilityValue)
-        .popover(isPresented: $isShown, arrowEdge: .top) {
-            RemindersView(store: store, windowRuntime: windowRuntime, onDismiss: { isShown = false })
+        .popover(isPresented: reportedIsShown, arrowEdge: .top) {
+            RemindersView(store: store, windowRuntime: windowRuntime, onDismiss: { reportedIsShown.wrappedValue = false })
         }
     }
 }

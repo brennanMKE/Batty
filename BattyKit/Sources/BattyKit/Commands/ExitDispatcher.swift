@@ -1,6 +1,6 @@
 // ExitDispatcher.swift
 
-import Foundation
+import AppKit
 import os
 
 nonisolated private let logger = Logger(subsystem: Logging.subsystem, category: "ExitDispatcher")
@@ -28,9 +28,10 @@ public enum ExitDispatcher {
     /// `AppStateStore.focusedTerminalTab` (#0332 — previously two
     /// independently hand-copied expressions, and they had already drifted
     /// out of sync once). Also no-ops while a sheet is attached to the
-    /// target Window (`AppStateStore.menuTargetWindow`).
-    public static func sendExit(store: AppStateStore?) {
-        guard let store, let tab = focusedTerminalTab(in: store) else { return }
+    /// target Window (`AppStateStore.menuTargetWindow`), and for a key pressed
+    /// in a toolbar popover.
+    public static func sendExit(store: AppStateStore?, chosenBy event: NSEvent? = NSApp?.currentEvent) {
+        guard let store, !store.typeAhead.isKeyPressInPopover(event), let tab = focusedTerminalTab(in: store) else { return }
         typeExit(into: tab)
     }
 
