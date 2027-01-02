@@ -37,3 +37,42 @@ groupings above:
 - If a file's concern is genuinely ambiguous, prefer `Util/`. If a new
   concern emerges that doesn't fit any folder, add a new PascalCase
   folder and update this table in the same commit.
+
+## The repository
+
+Moved from `AGENTS.md` (#1384).
+
+```
+Batty/
+├── Batty.xcodeproj/          # Xcode app project
+├── Batty/                    # main app target sources (file-system synchronized group)
+│   ├── BattyApp.swift
+│   ├── ContentView.swift
+│   └── Assets.xcassets/
+├── BattyTests/               # unit tests (Swift Testing — `import Testing`)
+├── BattyUITests/             # UI tests (XCTest)
+├── Configuration/
+│   └── Build.xcconfig        # all build settings (deployment target, swift version, etc.)
+├── Artwork/                  # source artwork; not in the app bundle
+├── scripts/                  # release / verification scripts
+├── issues/                   # markdown issue tracker (one file per issue)
+├── PRD.md                    # product requirements
+├── Concepts.md               # canonical vocabulary
+└── batty-getting-started.md  # external getting-started reference (libghostty, integration paths)
+```
+
+The `Batty/` source folder uses Xcode's **`PBXFileSystemSynchronizedRootGroup`** — files added to the folder are picked up automatically; you don't need to edit `project.pbxproj` to add new Swift files.
+
+## Logging
+
+Moved from `AGENTS.md` (#1384), which has the short version.
+
+Each `.swift` file that needs to emit logs declares a file-scoped logger at the top:
+
+```swift
+nonisolated private let logger = Logger(subsystem: Logging.subsystem, category: "<Filename>")
+```
+
+`Logging.subsystem` lives in `BattyKit/Sources/BattyKit/Util/Logging.swift` and is sourced from `Bundle.main.bundleIdentifier`. Use `nonisolated` so the logger doesn't inherit `@MainActor` from the package's default isolation. Use `private` to scope the logger to the file. Use the matching filename as the category so Console.app filters work cleanly.
+
+Do **not** use `print()` or `NSLog()` for diagnostics — they disappear in release.

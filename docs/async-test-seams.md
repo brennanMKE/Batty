@@ -571,3 +571,50 @@ A test process has a temporary folder of its own, `batty-ut-<pid>-<start time>` 
 - **Keep the name of a socket's folder short.** About 25 characters are left for the folder and the socket.
 - **A run of `build.sh unit` fails for what it leaves outside,** with the paths below "Left behind by the tests". It sees what the test process itself made in the user's temporary folder or in `/tmp`, not what a program made that it started.
 - **What the next run may remove** is decided in `BattyTestFolder.m` (`BattyIsFolderOfDeadRun`): the exact name, a mark on the folder with the same name, the same user, no running process with that pid and start time, and no lock (a process holds the lock of its own folder until it ends). Never widen it to an age or a pattern.
+
+## 14. The rule in full, and its one decided exception
+
+Moved from `AGENTS.md` (#1384), which keeps the short version. Binding.
+
+**Never make a unit test pass by waiting.** No `Task.sleep`, `Thread.sleep`, `usleep`,
+`DispatchQueue.asyncAfter`, or poll-until-deadline loops to "give async work time to finish",
+and no assertions on elapsed wall-clock time. They make tests slow and unreliable under load
+(#0423 is the record of what that costs).
+
+- Assert only once the code under test has **signalled** completion: `await` the async API
+  itself, await a `Task`/handle the code returns or exposes for testing, use a
+  continuation, `AsyncStream`, callback or event the production code emits, or
+  `confirmation(...)` in Swift Testing.
+- If the production code offers no completion signal, add one (a returned `Task`, a
+  completion callback, an event stream, an injected clock/scheduler) rather than waiting in
+  the test. A test-only seam must not change production behaviour.
+- Periodic work (samplers, pollers, backoff) is driven through an injected clock or
+  scheduler the test advances explicitly, not by letting real time pass.
+- External processes signal readiness through a pipe or file the test awaits as an event
+  (e.g. a `FileHandle` readability handler), not by sleeping until they're probably ready.
+- A test that blocks on a child process (`waitUntilExit`, synchronous `git`) must not do it on
+  the main actor, or it stalls every other test in the run: make the test and its fixtures
+  `nonisolated`, as in `ProcessGitStatusScannerTests`.
+- "Returns without blocking" is proven structurally — the work runs on a task or scheduler
+  the test controls — not by timing the call.
+- Every await in a test still has an upper bound so a regression fails instead of hanging,
+  but that bound is a failure guard, never the mechanism the test relies on.
+
+**Exception, decided (#0433 audit): `awaitTerminalStatePublish`.** `TerminalStatePublishing.swift`
+polls a predicate for up to `maxTurns` real `DispatchQueue.main.async` hops, checking the
+predicate after every hop and returning the instant it's true. It stays as-is rather than
+becoming an awaited event, because the thing it waits for — `TerminalViewState`'s `publishSoon`,
+which coalesces each `@Published` write made from a delegate callback per key (newest value wins;
+bell rings are summed) and schedules one flush per batch through `terminalRunOnMainNextTurn`,
+an unconditional `DispatchQueue.main.async` — lives in the `libghostty-spm`
+package (our fork, see `docs/libghostty-fork.md`), at
+`BattyKit/.build/checkouts/libghostty-spm/Sources/GhosttyTerminal/State/TerminalViewState+Delegate.swift`,
+not in BattyKit's own sources, and exposes no publish-completion callback to await instead. This
+is not a fixed-window wait: the main dispatch queue is FIFO, so a `publishSoon` flush already
+scheduled runs before this helper's own turn does (an intermediate value, X→Y→X on one key
+before the flush, is never observable, so a predicate must target the final value), the predicate is rechecked after every real
+turn (never assumed true after N), and `maxTurns` is a hang-guard on a regression, not the
+number of turns the test relies on. This is the pattern other turn-bounded main-queue hops in
+this codebase should copy when no completion event can be added (e.g. `PaneViewRenderTests.pump`)
+— it is deliberately distinct from a `Task.sleep`/`RunLoop.main.run(until:)` wait, which blocks
+for a duration regardless of whether the awaited write already landed.

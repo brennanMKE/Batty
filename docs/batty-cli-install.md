@@ -1130,7 +1130,7 @@ Unit tests (Swift Testing, in the test targets under `BattyKit/Tests/`):
   session with the right working directory.
 
 Run via the project's standard gate: `./build.sh unit` (runs
-the test targets of BattyKit, no UI; see `AGENTS.md` for timings).
+the test targets of BattyKit, no UI; see `docs/building-and-testing.md` for timings).
 
 **Running the CLI standalone**, with no Xcode/app bundle involved:
 

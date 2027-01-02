@@ -338,7 +338,7 @@ identical to supacode.
 > app-IPC client), which all live in BattyKit. A package `executableTarget` can
 > `import BattyKit` directly with zero duplication, and `swift run batty` keeps
 > the package self-contained (consistent with the "BattyKit must stand on its
-> own" convention in `AGENTS.md`). A standalone Xcode CLI target would have to
+> own" convention in `docs/building-and-testing.md`). A standalone Xcode CLI target would have to
 > link BattyKit as a library to get the same thing — more wiring, less of the
 > code in the package.
 

@@ -6,6 +6,12 @@ top-level project documents at the repo root (`PRD.md`, `Concepts.md`,
 
 ## Available
 
+- [`building-and-testing.md`](building-and-testing.md) (#1384), binding: the build and test commands in full, where a
+  test, fixture or module goes, how results are reported, time and disk limits, the test strategy, and Prod or Beta.
+- [`agent-authorizations.md`](agent-authorizations.md) (#1384), binding: what agents may run without asking (the VM,
+  Sparkle and remote loop runners), and the limits.
+- [`releasing.md`](releasing.md) (#1384), binding: release scripts, distribution, release branches and version numbers.
+- [`libghostty-fork.md`](libghostty-fork.md) (#1384), binding: how Batty pins and changes its libghostty-spm fork.
 - [`build-times.md`](build-times.md) (#1372) — what builds and tests cost, measured
 - [`design/moving-a-module.md`](design/moving-a-module.md): how an agent moves code out of `BattyKit` into a module of its own.
 - [`complexity-report-2026-12-31.md`](complexity-report-2026-12-31.md): complexity of each source file, by SwiftComplexity; a list to choose from when code is simplified.

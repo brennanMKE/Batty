@@ -50,7 +50,7 @@ it after a change to one of these scripts.
 
 Tests remote terminals on this Mac in about three minutes: the installed Batty Beta against a throwaway
 Belfry test server, never the user's servers or Prod. Ends in `CHECK REMOTE-BETA: PASSED|FAILED|ERROR`.
-See `docs/ui-testing-vm.md`, "The loop on this Mac", and `AGENTS.md` for who may run it.
+See `docs/ui-testing-vm.md`, "The loop on this Mac", and `docs/agent-authorizations.md` for who may run it.
 
 ## run-remote-loop-vm.sh (#1251)
 

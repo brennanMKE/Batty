@@ -308,7 +308,19 @@ shows up as `errSecInternalComponent` or `User interaction is not allowed`.
   replace a certificate, stop. Don't retry with more flags; diagnose with the
   read-only checks above.
 
-Why this is strict: #0265 records a $27.43 certificate-revocation incident
+### Binding rules for agents (user directive 2026-10-13)
+
+Moved from `AGENTS.md` (#1384), which also lists in full what an agent must never do.
+
+**The team's Developer ID Application certificate cannot be replaced.** Apple policy allows no new Developer ID for years. If the one working identity is lost, Batty cannot ship anything. This Mac's identity is "Developer ID Application: Brennan Stehling (XV8BAAVZ6V)", serial `5DAD92F9908AF699`, SHA-1 `B3D61A3414743127561307C4188B27B31BD0C4D1`. The account already holds several look-alike duplicates, created when agent-driven signed builds made Xcode drop and recreate the certificate (#0265). Only this one has a private key here.
+
+Developer ID signing happens in exactly two places (user decision, 2026-10-14). Both use **Manual** signing with the committed profiles in `Configuration/Profiles/`, which never contacts Apple:
+- `./build.sh package --sign`, to build the Beta the user installs. With `--notarize` (valid only together with `--sign`) it archives, exports and packages a notarized Beta DMG for installing on another Mac; it notarizes only with the user's go-ahead each time (`--no-submit` stops before the upload). `tools/run-sparkle-update-vm.sh` (#0715) calls this same site, without `--notarize`, for its two test packages; it is not a new site;
+- `scripts/release.sh`, only with the user's go-ahead each time. If a signing step fails, stop and report it. Never work around it.
+
+### Why this is strict
+
+#0265 records a $27.43 certificate-revocation incident
 caused by repeated *signed* local builds against an Automatic-signing project.
 The note in `scripts/build-beta.sh`, and later issues (#0279, #0306), describe
 it as the revocation of this project's Developer ID certificate. Revocation is

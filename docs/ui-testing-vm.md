@@ -895,7 +895,7 @@ the builds while iterating on guest steps.
 `tools/run-remote-loop-vm.sh` tests Batty Beta's remote terminals with no person: it builds the app in a
 disposable clone, drives the embedded CLI there and ends in one `result.json` and one `CHECK REMOTE:` line.
 It shares the golden, the `batty-uitest-<YYYYMMDD-HHMMSS>-<pid>` clone shape, the lease label `batty` and
-the memory protocol with the two runners above, through `tools/vm-lib.zsh`. `AGENTS.md`, "Remote loop
+the memory protocol with the two runners above, through `tools/vm-lib.zsh`. `docs/agent-authorizations.md`, "Remote loop
 runner", says what it may do. It uses no XCUITest so far.
 
 The first group of scenarios runs against the stand-in Paired Server (#0952), scenario `mixed`. The second
@@ -929,7 +929,7 @@ setting "Let agents open remote terminals as controller" is written with `defaul
 | `detach` | `tab close`, then `remote attach --last` | Listed as disconnected in between, then back in a new Tab |
 | `off` | Quits, reopens with the opt-in off | `feature-off` from `servers`, `list` and `attach --observe`, and no server named in any output |
 
-**With a real server.** `server` starts `belfry-beta test-server --json` (`AGENTS.md`: only a server that the
+**With a real server.** `server` starts `belfry-beta test-server --json` (`docs/agent-authorizations.md`: only a server that the
 run started itself), pairs with it through a TCP relay on loopback, starts BattyHost's and BattyGateway's
 agents, and opens the app as a user would: no test mode, Keep terminals running at its default. Only the
 gateway's plist differs from the embedded one: `BELFRY_CLIENT_HOME` points it at the run's own paired-hosts
@@ -1134,7 +1134,7 @@ it before they clone, so the session that starts runs still puts them in order.
 `tools/run-remote-loop-beta.sh` runs the scenarios with a real server directly on this Mac, against the
 installed Batty Beta. It takes about three minutes instead of ten, so it comes first; the VM is for the UI tests
 of a batch, and for the scenarios with the stand-in. Both runners share `tools/remote-loop-scenarios.zsh` and
-the checker, so a check means the same in both. `AGENTS.md` says who may run it.
+the checker, so a check means the same in both. `docs/agent-authorizations.md` says who may run it.
 
 ```bash
 tools/run-remote-loop-beta.sh                       # all scenarios but the slow ones and those with Projects
@@ -1168,7 +1168,7 @@ minutes; a server makes only six new terminals a minute. `notRun` says that it w
 types commands into a login shell.
 
 **The `project-…` scenarios run in the VM, not here.** They save Projects in Batty Beta and bring it to the front, and
-the user's authorization for this Mac (`AGENTS.md`) doesn't cover that. `--full` leaves them out, and one asked for by
+the user's authorization for this Mac (`docs/agent-authorizations.md`) doesn't cover that. `--full` leaves them out, and one asked for by
 name is refused. Only when the user has said yes to it:
 
 ```bash

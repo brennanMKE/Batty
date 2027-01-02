@@ -4,7 +4,7 @@
 #
 # Why a VM: the test installs a Beta into /Applications, registers launchd
 # agents, disables Gatekeeper and lets Sparkle replace the app. None of that
-# may happen on this host (AGENTS.md, "UI test automation"). Why the builds
+# may happen on this host (docs/agent-authorizations.md). Why the builds
 # happen on the host: the reproduction needs team-signed packages
 # (OutgoingCodeSigningEnforcement skips the requirement for an unsigned app,
 # so an unsigned build would pass for the wrong reason), and only this host
