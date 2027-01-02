@@ -476,7 +476,13 @@ see "Results"). **Whether the display is on decides, and not the lock:**
 - `shotd` gets past a lock only by waking the display, and only on a Mac that asks for no
   password then (Windows `Sources/shotd/main.swift:48-52`).
 
-**Not known:** all of this on macOS 27, without a display or with two, with another user's session in
+- **Prompts behind a lock reach the client** (Belfry 0.5.0 with `promptwatch` 1.2.0, macOS 26.6.2, display off, lock with
+  a password; Windows `issues/0024.md`). A prompt from before the lock kept its id. Two raised behind it came after 1.3 and
+  2.2 seconds, their details about a second later. Prompts that ended left the list within a second.
+- **`prompts/1` doesn't say that the screen is locked.** A lock alone leaves the list complete; only a `promptwatch` that
+  starts behind the lock reports `screen-locked`. So the view takes the lock only from the picture's own `state`.
+
+**Not known:** all of this on macOS 15 and 27, without a display or with two, with another user's session in
 front, and after an unlock with a password. Only a person can find out (P1).
 
 ### The solution, in layers
@@ -485,7 +491,7 @@ front, and after an unlock with a password. Only a person can find out (P1).
    "<server>'s display is off", and under it what `prompts/1` knows, in #1354's sentences: which program
    waits for which permission, from which terminal. That needs no picture. It needs `promptwatch` on the
    server, so macOS 26 (Windows `Package.swift:8`) and prompt alerts on there, and Batty's own
-   setting from #1354. Behind a lock its list can be incomplete. Without all that, the line is only that
+   setting from #1354. Behind a lock that works too; the list can be incomplete when `promptwatch` started there. Without all that, the line is only that
    sentence and "Unlock it at the Mac or with Screen Sharing."
 2. **Possible, E4 says yes: the prompt's own window** (question 15). With the screen locked, the view shows a
    picture of only the prompt. Since the display is usually off by then, this is worth little without
