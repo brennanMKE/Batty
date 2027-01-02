@@ -104,7 +104,8 @@ public struct BattyCommands: Commands {
     /// behind it (the picker's Cmd-N and Cmd-E are New Session and Pane >
     /// Open View > System Metrics). Also nil while a sheet or sheet-style
     /// dialog is attached to the target Window, so a chord the sheet did not
-    /// consume does not act behind it. Read only inside action closures.
+    /// consume does not act behind it, and for a shortcut pressed in a toolbar
+    /// popover. Read only inside action closures.
     /// Enablement and labels come from `keyContentWindow` through the
     /// snapshot, not this: a snapshot can be made while one of those windows
     /// is key, and nothing observed changes when focus returns to the same
@@ -120,6 +121,7 @@ public struct BattyCommands: Commands {
     /// `ShortcutsStoreTests.remoteSplitAlternateChordsAreFree`.
     private func createRemoteTerminalButton(server: RemoteServerRef?, title: String, subtitle: String? = nil, keyed: Bool) -> some View {
         Button {
+            guard !store.isShortcutInPopover() else { return }
             logger.notice("File → New Remote Terminal")
             store.createRemoteTerminal(on: server, in: actionWindow)
         } label: {
@@ -131,12 +133,14 @@ public struct BattyCommands: Commands {
         .keyboardShortcut(keyed ? snapshot.shortcut(for: .createRemoteTerminal) : nil)
         .modifierKeyAlternate(.option) {
             Button(String(localized: "\(title) in Split Right", comment: "File menu: the Option alternate of New Remote Terminal; the title is New Remote Terminal or a server's short name")) {
+                guard !store.isShortcutInPopover() else { return }
                 logger.notice("File → New Remote Terminal in Split Right")
                 store.createRemoteTerminal(on: server, placement: .split(.horizontal), in: actionWindow)
             }
         }
         .modifierKeyAlternate([.option, .shift]) {
             Button(String(localized: "\(title) in Split Down", comment: "File menu: the Option-Shift alternate of New Remote Terminal; the title is New Remote Terminal or a server's short name")) {
+                guard !store.isShortcutInPopover() else { return }
                 logger.notice("File → New Remote Terminal in Split Down")
                 store.createRemoteTerminal(on: server, placement: .split(.vertical), in: actionWindow)
             }
@@ -477,6 +481,7 @@ public struct BattyCommands: Commands {
                     }
 
                     Button {
+                        guard !store.isShortcutInPopover() else { return }
                         logger.notice("File → New Remote Terminal…")
                         store.presentNewRemoteTerminal(paneID: nil, in: actionWindow)
                     } label: {
@@ -653,6 +658,7 @@ public struct BattyCommands: Commands {
             .keyboardShortcut(snapshot.shortcut(for: .toggleBellFeed))
 
             Button {
+                guard !store.isShortcutInPopover() else { return }
                 BellJumpAction.run(store: store)
             } label: {
                 Label("Jump to Latest Unread Bell", systemImage: "bell.badge")
@@ -1078,12 +1084,14 @@ public struct BattyCommands: Commands {
         }
     }
 
-    /// The toggles the content windows observe. Dropped while the Project
+    /// The toggles the content windows observe. Dropped for a shortcut pressed
+    /// in a toolbar popover (`BattyShortcuts.handleInPopover` takes those that
+    /// work there), and while the Project
     /// Editor or another auxiliary window is key, so they do not act on the
     /// window behind it. (Each receiver also requires its own window to be
     /// key, so with no content window key they are inert either way.)
-    private func postToContentWindow(_ name: Notification.Name) {
-        guard !store.projectEditorIsKey, !store.auxiliaryWindowIsKey else { return }
+    func postToContentWindow(_ name: Notification.Name, event: NSEvent? = NSApp?.currentEvent) {
+        guard !store.isShortcutInPopover(event), !store.projectEditorIsKey, !store.auxiliaryWindowIsKey else { return }
         NotificationCenter.default.post(name: name, object: nil)
     }
 

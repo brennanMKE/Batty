@@ -30,7 +30,7 @@ struct RemindersView: View {
         .frame(width: 360, height: 420)
         // Escape from the empty state, where no List holds focus.
         .onExitCommand { close() }
-        .takesTypeAhead(popover: .reminders, in: { store.nsWindow(for: windowRuntime.id) })
+        .takesTypeAhead(popover: .reminders, in: { store.nsWindow(for: windowRuntime.id) }, close: { onDismiss() })
         .onAppear {
             isClosing = false
             // Only this view's own selection, never store state.

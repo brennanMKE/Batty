@@ -69,7 +69,7 @@ generated directly from `ShortcutAction.defaultBinding`:
 | Action | Default | Notes |
 |---|---|---|
 | New Session | `Cmd-N` | Was `Cmd-Option-N`; rebound per `#0063` |
-| Close Tab | `Cmd-W` | Closes focused tab; collapses pane when last tab closes. Asks first when a program runs in a local tab |
+| Close Tab | `Cmd-W` | Closes focused tab; collapses pane when last tab closes. Asks first when a program runs in a local tab. With a toolbar popover open it closes only that (#1363) |
 | New Tab | `Cmd-T` | Inherits CWD from active tab |
 | Split Horizontally | `Cmd-D` | New pane to the right |
 | Split Vertically | `Cmd-Shift-D` | New pane below |
@@ -258,7 +258,8 @@ fire in normal use.
                      v
    +--------------------------------------------+
    | NSEvent.addLocalMonitorForEvents(.keyDown) |   installed in
-   |   -> BattyShortcuts.handle(event)          |   BattyAppDelegate
+   |   -> AppKeyMonitor.route(event)            |   BattyAppDelegate
+   |   -> BattyShortcuts.handle(event)          |
    +--------------------------------------------+
             |                          |
        consumed? yes               consumed? no
@@ -293,7 +294,7 @@ inside `BattyAppDelegate.applicationDidFinishLaunching`:
 
 ```swift
 keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
-    BattyShortcuts.handle(event) ? nil : event
+    AppKeyMonitor.route(event)
 }
 ```
 
@@ -305,7 +306,8 @@ On each key-down event it:
    responder is a `RecorderView`, the user is binding a shortcut —
    return `false` so the keystroke reaches the recorder rather than
    firing the existing action.
-2. **Gates on the key window being a registered content window.** The
+2. **Gives a key in an open toolbar popover to `handleInPopover`**, and then
+   **gates on the key window being a registered content window.** The
    monitor is global, so without this check `Cmd-W` typed in Settings
    would fire `closeTab` against the background main window — closing
    its last tab, cascading to session removal, and terminating the
@@ -366,6 +368,42 @@ is unchanged, for the same reason as above. The paste confirmation sheet and
 the Command Palette run while their own sheet is attached, so they name
 their target explicitly (the Tab in `PasteDispatcher.confirm(_:store:)`, the
 Window in `ExitDispatcher.sendExit(in:)`) and are unaffected.
+
+**When a toolbar popover has the keyboard (#1363).** With the Bell Feed,
+Reminders, Remote Terminals or Servers open, `BattyShortcuts.handle(_:)` asks
+`PickerTypeAhead.popover(for:)` first in step 2, because on macOS 26 the key
+window is the popover's host, a content window. `handleInPopover` then decides:
+
+| Chord of | With a popover open |
+|---|---|
+| Close Tab, and ⌘W when the user moved Close Tab to another key | closes the popover and nothing else; its repeats do nothing. So ⌘W never reaches File › Close |
+| Disconnect, and ⌥⌘W also while Remote Terminals is off | nothing; consumed, so it never reaches File › Close All |
+| Jump to Latest Unread Bell, in the Bell Feed only | jumps and closes the feed (#0699) |
+| Toggle Bell Feed, Show Reminders, Show Remote Terminals | closes its own popover; another one's closes and this one opens |
+| Open Command Palette | opens it |
+| every other action, and ⌘1…9 and ⌥⌘1…9 | not handled: the popover gets the chord, then the menu bar |
+
+In the menu bar the items for Sessions, Panes, Tabs, the Sidebar and the other
+pickers do nothing for such a chord: `menuTargetWindow()` is nil,
+`postToContentWindow` posts nothing, and New Remote Terminal (both items) and
+Jump to Latest Unread Bell (behind the other three popovers) ask `AppStateStore.isShortcutInPopover()`
+themselves, because they don't need a target. A new menu item with a chord
+needs one of the three. A choice in an open menu, by click or Return, works as
+ever. What isn't about the Window behind keeps its chord: New Window, Settings,
+Help, Quit, Hide, Minimize, and Cut, Copy, Paste and Select All in the
+popover's text. ⌘W and ⌥⌘W that the user gave to an action that works in a
+popover do that instead.
+
+"A popover is open" is asked of the windows for each key and stored nowhere:
+its content must still be in its window, and that window on the screen and key.
+A chord pressed before the popover was there is held with the other keys and
+goes through the same rule when it is delivered.
+
+While a popover that was told to close fades out, `PickerTypeAhead.hold` takes
+Close Tab's shortcut and ⌘W, so a second quick ⌘W doesn't close the Tab. That
+ends when the popover is off the screen or no longer key, when a terminal has
+the keyboard, and after one second at the latest. Every other ⌘ chord but those
+with Return, Escape or Delete works at once.
 
 File > Open Project > a Project name has no chord, so it is not blocked: it
 brings the content window forward and opens there (#0485), including the

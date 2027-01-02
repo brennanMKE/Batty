@@ -65,8 +65,8 @@ public struct SessionDetailView: View {
             if remoteTerminalsShown { remoteTerminalsShown = false }
             store.popoverCloses(.remoteTerminals, on: windowRuntime.id)
         }
-        .onReceive(NotificationCenter.default.publisher(for: .battyToggleCommandPalette)) { _ in
-            guard isKeyWindow else { return }
+        .onReceive(NotificationCenter.default.publisher(for: .battyToggleCommandPalette)) { note in
+            guard accepts(note, isKey: isKeyWindow) else { return }
             toggleSheet($commandPaletteShown)
         }
         .onReceive(NotificationCenter.default.publisher(for: .battyToggleOpenQuickly)) { note in

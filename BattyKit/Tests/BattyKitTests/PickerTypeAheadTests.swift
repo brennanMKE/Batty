@@ -778,6 +778,22 @@ struct PickerTypeAheadTests {
         #expect(!typeAhead.hold(try key("\r", naming: host, keyCode: 36)), "the next one's, while the first still fades")
     }
 
+    /// From one popover to the next, on macOS 27: the first one's window still has the keyboard.
+    @Test func keysThatNameThePopoverBeforeAreForTheNextOne() throws {
+        _ = try searched()
+        let next = HostWindow()
+        var got: [UInt16] = []
+        typeAhead.send = { event, window in
+            #expect(window === next)
+            got.append(event.keyCode)
+        }
+        typeAhead.popoverCloses(.remoteTerminals, on: host)
+        typeAhead.begin(on: host, for: .bellFeed, opener: nil, at: 10)
+        #expect(typeAhead.hold(try key(Self.down.0, naming: sheet, keyCode: Self.down.1)))
+        typeAhead.popoverIsHere(.bellFeed, of: host, in: next) { true }
+        #expect(got == [Self.down.1])
+    }
+
     /// Also beside a terminal that is the host's first responder, as on macOS 27.
     @Test func thePopoverWithTheKeyboardIsKnown() throws {
         #expect(typeAhead.popoverWithKeyboard == nil)

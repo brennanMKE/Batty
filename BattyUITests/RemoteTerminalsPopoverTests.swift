@@ -171,6 +171,38 @@ nonisolated final class RemoteTerminalsPopoverTests: XCTestCase {
         assertALetterIsNotForThePopover(in: app, "after Escape and a letter")
     }
 
+    /// The trace says who was the Window's first responder, and which popover had the keyboard.
+    @MainActor
+    func testKeysBehindAnOpenOrClosingPopoverDoNothing() throws {
+        let app = launchAndOpen(scenario: "disconnected")
+        defer { app.terminate() }
+        let list = element("remote-terminals.list", in: app), row = element("remote-terminals.row.uitest-disconnected", in: app)
+        let chips = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'tab-chip.'"))
+        XCTAssertTrue(row.waitForExistence(timeout: 10))
+        let tabs = chips.count
+
+        let before = tracedKeys().count
+        app.typeKey("t", modifierFlags: .command)
+        XCTAssertTrue(waitFor({ self.tracedKeys().count > before }, timeout: 5), "the app got the key")
+        XCTAssertFalse(waitFor({ chips.count != tabs }, timeout: 2), "\u{2318}T made a Tab behind the popover")
+        XCTAssertTrue(list.exists, "\u{2318}T leaves the popover open")
+
+        app.typeKey("w", modifierFlags: .command)
+        XCTAssertTrue(waitFor({ !list.exists }, timeout: 5), "\u{2318}W closes the popover")
+        XCTAssertEqual(chips.count, tabs, "\u{2318}W closed a Tab behind the popover")
+
+        // In one go, so the second key comes while the popover fades out.
+        for (name, key) in [("Delete", XCUIKeyboardKey.delete), ("Return", .return)] {
+            XCTAssertTrue(BattyUITestHarness.openRemoteTerminals(app).exists, "the popover opens again")
+            XCTAssertTrue(row.waitForExistence(timeout: 10), "the terminal is listed before \(name)")
+            app.typeText(XCUIKeyboardKey.downArrow.rawValue + XCUIKeyboardKey.escape.rawValue + key.rawValue)
+            XCTAssertTrue(waitFor({ !list.exists }, timeout: 5), "Escape closes the popover")
+            XCTAssertEqual(chips.count, tabs, "\(name) opened a Tab")
+        }
+        XCTAssertTrue(BattyUITestHarness.openRemoteTerminals(app).exists, "the popover opens again")
+        XCTAssertTrue(row.waitForExistence(timeout: 10), "the terminal is still listed")
+    }
+
     private func tracedKeys() -> [Substring] {
         ((try? String(contentsOf: trace, encoding: .utf8)) ?? "").split(separator: "\n").filter { $0.contains(" key: ") }
     }

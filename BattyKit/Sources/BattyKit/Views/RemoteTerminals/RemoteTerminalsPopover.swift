@@ -64,7 +64,7 @@ struct RemoteTerminalsPopover: View {
         .frame(width: 420)
         .background(filterShortcut)
         .takesTypeAhead(popover: .remoteTerminals, in: { store.nsWindow(for: windowRuntime.id) }, when: focus == Self.openingFocus,
-                        search: TypeAheadSearch(isOffered: { offersFilter(model.content()) }, focus: { focus = .filter }))
+                        search: TypeAheadSearch(isOffered: { offersFilter(model.content()) }, focus: { focus = .filter }), close: { onDismiss() })
         .onAppear { focus = Self.openingFocus }
         .onChange(of: selected, initial: true) { drawn.selection = selected }
         .task { await model.registry.refreshWhileOpen() }

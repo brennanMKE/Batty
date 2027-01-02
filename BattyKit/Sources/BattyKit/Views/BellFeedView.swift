@@ -87,7 +87,7 @@ public struct BellFeedView: View {
             }
         }
         .frame(width: 360, height: 420)
-        .takesTypeAhead(popover: .bellFeed, in: { store.nsWindow(for: windowID) })
+        .takesTypeAhead(popover: .bellFeed, in: { store.nsWindow(for: windowID) }, close: { onDismiss?() })
         .onAppear {
             isClosing = false
             selectedEntryID = ReadStateHeaderActions.selection(

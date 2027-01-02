@@ -797,7 +797,7 @@ button can be hidden or in the overflow menu) and because a key can delete somet
 - Every command goes through `AppStateStore.togglePopover(_:isShown:on:)`, which begins the hold when the
   popover opens and none when it closes. What else closes one calls `popoverCloses(_:on:)`. Escape, Return on a
   row, a click outside and SwiftUI itself set the binding from `popoverIsShown(_:_:on:)`, which calls it too (#1363). The content has
-  `.takesTypeAhead(popover:in:)`; only the popover that was asked for, on that Window, gets the keys.
+  `.takesTypeAhead(popover:in:close:)`, whose `close` is for ⌘W; only the popover that was asked for, on that Window, gets the keys.
 - On macOS 26 a key for a popover names the popover's Window, and that is also `NSApp.keyWindow`; the
   popover's own `isKeyWindow` is true, also after it has closed (#1361). So `target(of:)` also checks that the
   popover is visible and that no terminal of the Window has the keyboard. On macOS 27 the key names the popover. `target(of:)` knows both ways.
@@ -811,6 +811,8 @@ button can be hidden or in the overflow menu) and because a key can delete somet
   `wasToldToClose(_:on:)` themselves, so it doesn't matter which window the key names. A key that names the
   Window is swallowed only while no terminal or text field there has the keyboard, and never while keys are held
   for the next popover or once that has the keyboard: the first one can report its close later.
+- A chord that was held is looked at as a shortcut first (`takesShortcut`): ⌘W closes the popover, and ⌘T does
+  nothing. What was typed after a ⌘W is dropped. See "When a toolbar popover has the keyboard" in `shortcuts.md`.
 - When no popover comes, the terminal gets its text back, up to the first Return, Enter, Delete, Escape,
   arrow, Tab, or ⌃, ⌥ or ⌘ chord. So text stands at the prompt and nothing runs. ⌥ counts because a terminal
   can take it for Alt, and Alt-A runs the command in zsh. This happens at once when the popover is closed

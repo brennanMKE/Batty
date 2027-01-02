@@ -36,7 +36,7 @@ From a terminal: `batty bell list --unread` shows what rang, `batty bell clear` 
 
 ## The bell feed
 
-Press `Cmd-Shift-B` (or click the toolbar bell button) to open the bell feed popover. It lists the bells you didn't see when they rang, newest first. Press `Cmd-Option-J` (**Window > Jump to Latest Unread Bell**) to go straight to the newest unread bell; press it again for the next one.
+Press `Cmd-Shift-B` (or click the toolbar bell button) to open the bell feed popover. It lists the bells you didn't see when they rang, newest first. Press `Cmd-Option-J` (**Window > Jump to Latest Unread Bell**) to go straight to the newest unread bell; press it again for the next one. While the feed is open, that shortcut also closes it. `Cmd-W` only closes the feed.
 
 - Click a row to jump to the tab — selection and focus follow automatically.
 - Bells of closed tabs, panes, or sessions disappear on their own. You won't see a stale row pointing at something that's gone.

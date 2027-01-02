@@ -50,6 +50,8 @@ final class PickerTypeAhead {
         let kind: TypeAheadPopover
         let window: NSWindow
         let host: NSWindow?
+        /// As its own ways of closing do.
+        let close: @MainActor () -> Void
     }
 
     private struct PopoverOfWindow: Hashable {
@@ -72,7 +74,7 @@ final class PickerTypeAhead {
 
     private var startedAt: TimeInterval?
     private weak var host: NSWindow?
-    /// The sheet that is closing to make room. Its field still has the keyboard.
+    /// The sheet or popover that is closing to make room. It still has the keyboard.
     private weak var closing: NSWindow?
     /// The key that chose the command, or the last one that was dropped, which
     /// can still be down. Kept after the keys were delivered, until another
@@ -103,6 +105,9 @@ final class PickerTypeAhead {
     private weak var shownHost: NSWindow?
     private weak var shownWindow: NSWindow?
     private weak var shownSearch: TypeAheadSearch?
+    private var closeShown: @MainActor () -> Void = {}
+    /// Whether the popover's content is still in its window.
+    private var shownHasContent: @MainActor () -> Bool = { false }
     /// The keys are held for the search field of the popover that is there.
     private var isForSearch = false
     /// The window of a popover that was told to close. It can keep the keyboard
@@ -127,6 +132,10 @@ final class PickerTypeAhead {
     var send: @MainActor (NSEvent, NSWindow) -> Void = PickerTypeAhead.send
     var now: () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }
     var clock: any SchedulingClock = SystemClock()
+    /// Set when a popover opens. A chord that was held for it comes here first.
+    var takesShortcut: @MainActor (NSEvent) -> Bool = { _ in false }
+    var isCloseChord: @MainActor (NSEvent) -> Bool = { BattyShortcuts.isCloseChord($0) }
+    var isShortcut: @MainActor (NSEvent?) -> Bool = { MenuTracking.shared.isShortcut($0) }
     var terminalWithKeyboard: @MainActor (NSWindow) -> NSView? = { $0.firstResponder as? AppTerminalView }
     var sendBack: @MainActor (NSEvent, NSView) -> Void = PickerTypeAhead.sendBack
 
@@ -136,10 +145,20 @@ final class PickerTypeAhead {
     /// Such a Return chooses blind; a later one is for what the popover shows.
     var isDeliveringUnseen: Bool { delivering.map { $0.timestamp <= popoverTookKeysAt } ?? false }
 
-    /// The popover that has the keyboard. None once it was told to close.
+    /// The popover that has the keyboard. None once it was told to close. Asked
+    /// of the windows each time, never remembered: shortcuts do nothing while
+    /// there is one, so it must end with the popover, however that goes.
     var popoverWithKeyboard: OpenPopover? {
-        guard let shown, let shownWindow, !wasToldToClose(shown, on: shownHost), hasKeyboard(shownWindow, over: shownHost) else { return nil }
-        return OpenPopover(kind: shown, window: shownWindow, host: shownHost)
+        guard let shown, let shownWindow, shownHasContent(), !wasToldToClose(shown, on: shownHost), hasKeyboard(shownWindow, over: shownHost) else { return nil }
+        return OpenPopover(kind: shown, window: shownWindow, host: shownHost, close: closeShown)
+    }
+
+    /// The popover that the key press `event` is for: it names the popover, on
+    /// macOS 26 its host, or no window.
+    func popover(for event: NSEvent) -> OpenPopover? {
+        guard let open = popoverWithKeyboard,
+              delivering === event || event.window == nil || event.window === open.window || event.window === open.host else { return nil }
+        return open
     }
 
     /// On macOS 26 the application's key window is the popover's host, and a
@@ -150,9 +169,10 @@ final class PickerTypeAhead {
     }
 
     /// Whether `event`, or the held key that is delivered now, is a key press
-    /// while a popover has the keyboard. A click in the menu bar isn't.
+    /// while a popover has the keyboard. A choice in an open menu isn't, by a
+    /// click or by Return.
     func isKeyPressInPopover(_ event: NSEvent?) -> Bool {
-        (delivering != nil || event?.type == .keyDown) && popoverWithKeyboard != nil
+        (delivering != nil || isShortcut(event)) && popoverWithKeyboard != nil
     }
 
     /// Whether `popover` is closing or closed on `host`. Its content can still get
@@ -187,11 +207,12 @@ final class PickerTypeAhead {
         self.popover = popover
         isForSearch = false
         popoverWindow = nil
+        // From one popover to the next: a key can still name the first one.
+        closing = afterSheet ? host.attachedSheet : popover != nil && closingHost === host ? closingPopover : nil
         closingPopover = nil
         terminal = popover == nil ? nil : terminalWithKeyboard(host)
         terminalKeysStart = 0
         startTimer(isNeeded: popover != nil)
-        closing = afterSheet ? host.attachedSheet : nil
         waitsForClose = afterSheet
         startedAt = time
         opensAnother = true
@@ -296,8 +317,14 @@ final class PickerTypeAhead {
             return true
         }
         // Other ⌘ chords are the menu bar's: one can open the popover again.
-        if isForClosingPopover(event), event.timestamp - closedAt <= Self.closingTime,
-           !event.modifierFlags.contains(.command) || Self.buttonKeys.union(Self.deleteKeys).contains(event.keyCode) { return true }
+        if isForClosingPopover(event), event.timestamp - closedAt <= Self.closingTime {
+            // The Tab behind would close, and its repeats can outlast the popover.
+            if isCloseChord(event) {
+                openingKey = event.keyCode
+                return true
+            }
+            if !event.modifierFlags.contains(.command) || Self.buttonKeys.union(Self.deleteKeys).contains(event.keyCode) { return true }
+        }
         guard let startedAt else {
             guard !event.isARepeat, let window, Self.startsSearch(event) else { return false }
             return startSearch(in: window, with: [event])
@@ -336,10 +363,14 @@ final class PickerTypeAhead {
 
     /// `popover` of the Window `host` is in `window`. Only the one that was
     /// asked for gets the keys, once it `takesKeys`. `search` isn't kept alive.
-    func popoverIsHere(_ popover: TypeAheadPopover, of host: NSWindow?, in window: NSWindow, search: TypeAheadSearch? = nil, takesKeys: @escaping @MainActor () -> Bool) {
+    /// `close` and `hasContent` are kept until the next popover, so they must not
+    /// keep this one's window or content alive: that holds the Window's Sessions.
+    func popoverIsHere(_ popover: TypeAheadPopover, of host: NSWindow?, in window: NSWindow, search: TypeAheadSearch? = nil, close: @escaping @MainActor () -> Void = {},
+                       hasContent: @escaping @MainActor () -> Bool = { true }, takesKeys: @escaping @MainActor () -> Bool) {
         // One that closes can report after the next one.
         guard !wasToldToClose(popover, on: host) else { return }
         (shown, shownHost, shownWindow, shownSearch) = (popover, host, window, search)
+        (closeShown, shownHasContent) = (close, hasContent)
         if isForSearch {
             let hasField: @MainActor () -> Bool = { [weak window] in window.map { $0.isKeyWindow && Self.isInField($0) } ?? false }
             if window === popoverWindow, hasField() { getsKeys(window, isStillReady: hasField) }
@@ -389,7 +420,8 @@ final class PickerTypeAhead {
                 isDone = !Self.isPlainArrow(event)
             }
             delivering = event
-            send(event, window)
+            // What follows a shortcut wasn't typed for this popover.
+            if (isSearch || isPopover), takesShortcut(event) { isDone = true } else { send(event, window) }
             delivering = nil
             // ⌘F
             if isPopover, isForSearch {
@@ -441,13 +473,14 @@ final class PickerTypeAhead {
         guard UITestDriver.tracesTypeAhead else { return }
         func name(_ window: NSWindow?) -> String {
             guard let window else { return "none" }
-            return window === shownWindow ? "popover" : window === host || window === shownHost ? "host" : "\(type(of: window))"
+            return window === shownWindow ? shown.map { "popover(\($0))" } ?? "popover" : window === host || window === shownHost ? "host" : "\(type(of: window))"
         }
         UITestDriver.noteTypeAhead("""
             key: window=\(name(event.window)) target=\(name(window)) key=\(name(NSApp.keyWindow)) popoverIsKey=\(shownWindow?.isKeyWindow == true) \
             popoverIsVisible=\(shownWindow?.isVisible == true) hostIsKey=\(shownHost?.isKeyWindow == true) hostHasTerminal=\(shownHost.flatMap(terminalWithKeyboard) != nil) \
             startsSearch=\(Self.startsSearch(event)) isARepeat=\(event.isARepeat) hasSearch=\(shownSearch != nil) isHolding=\(isHolding) isForSearch=\(isForSearch) \
-            isInField=\(shownWindow.map(Self.isInField) == true)
+            isInField=\(shownWindow.map(Self.isInField) == true) wasToldToClose=\(shown.map { wasToldToClose($0, on: shownHost) } == true) \
+            hostResponder=\(shownHost?.firstResponder.map { "\(type(of: $0))" } ?? "none")
             """)
     }
 
@@ -541,6 +574,9 @@ extension AppStateStore {
             // A click leaves the key that was dropped just now.
             if opener?.type == .keyDown { typeAhead.noteOpeningKey(opener) }
         } else {
+            typeAhead.takesShortcut = { [weak self] event in
+                self.map { BattyShortcuts.handleInPopover(event, store: $0) } ?? false
+            }
             typeAhead.begin(on: nsWindow(for: id), for: popover, opener: opener)
         }
         return !isShown
@@ -583,9 +619,10 @@ extension View {
 
     /// The same for the content of a toolbar popover of the Window `host`:
     /// once it is key and `isReady`. With `search`, a letter typed on its list goes to that field.
-    func takesTypeAhead(popover: TypeAheadPopover, in host: @escaping @MainActor () -> NSWindow?, when isReady: Bool = true, search: TypeAheadSearch? = nil) -> some View {
+    /// The Close Tab shortcut calls `close`.
+    func takesTypeAhead(popover: TypeAheadPopover, in host: @escaping @MainActor () -> NSWindow?, when isReady: Bool = true, search: TypeAheadSearch? = nil, close: @escaping @MainActor () -> Void) -> some View {
         background {
-            SheetKeyboardWatcher(isReady: isReady, inField: false, popover: popover, host: host, search: search)
+            SheetKeyboardWatcher(isReady: isReady, inField: false, popover: popover, host: host, search: search, close: close)
                 .frame(width: 0, height: 0)
                 .accessibilityHidden(true)
         }
@@ -604,6 +641,7 @@ struct SheetKeyboardWatcher: NSViewRepresentable {
     var popover: TypeAheadPopover?
     var host: @MainActor () -> NSWindow? = { nil }
     var search: TypeAheadSearch?
+    var close: @MainActor () -> Void = {}
 
     func makeNSView(context: Context) -> WatcherView {
         let view = WatcherView()
@@ -623,6 +661,7 @@ struct SheetKeyboardWatcher: NSViewRepresentable {
         view.popover = popover
         view.host = host
         view.search = search
+        view.close = close
     }
 
     final class WatcherView: NSView {
@@ -632,6 +671,7 @@ struct SheetKeyboardWatcher: NSViewRepresentable {
         var popover: TypeAheadPopover?
         var host: @MainActor () -> NSWindow? = { nil }
         var search: TypeAheadSearch?
+        var close: @MainActor () -> Void = {}
         private var responder: NSKeyValueObservation?
 
         override func viewDidMoveToWindow() {
@@ -649,7 +689,9 @@ struct SheetKeyboardWatcher: NSViewRepresentable {
         @objc func check() {
             guard let window else { return }
             if let popover {
-                typeAhead.popoverIsHere(popover, of: host(), in: window, search: search) { [weak self] in self?.canTakeKeys == true }
+                typeAhead.popoverIsHere(popover, of: host(), in: window, search: search, close: { [weak self] in self?.close() }, hasContent: { [weak self, weak window] in
+                    window != nil && self?.window === window
+                }) { [weak self] in self?.canTakeKeys == true }
                 return
             }
             guard canTakeKeys else { return }

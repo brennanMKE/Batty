@@ -1853,18 +1853,29 @@ public final class AppStateStore {
     /// one Window does not block a menu action aimed at another. `attachedSheet`
     /// is not observed, so this is for action closures only; enablement stays
     /// on `keyContentWindow`.
+    ///
+    /// Also nil for a shortcut pressed in a toolbar popover, which must not act
+    /// behind it. A choice in an open menu still works.
     public func menuTargetWindow(
         projectEditorIsKey: Bool? = nil,
         projectPickerIsKey: Bool? = nil,
         auxiliaryWindowIsKey: Bool? = nil,
-        targetHasAttachedSheet: Bool? = nil
+        targetHasAttachedSheet: Bool? = nil,
+        isPressedInPopover: Bool? = nil
     ) -> WindowRuntime? {
+        if isPressedInPopover ?? isShortcutInPopover() { return nil }
         let editorKey = projectEditorIsKey ?? self.projectEditorIsKey
         let pickerKey = projectPickerIsKey ?? self.projectPickerIsKey
         let auxiliaryKey = auxiliaryWindowIsKey ?? self.auxiliaryWindowIsKey
         if editorKey || pickerKey || auxiliaryKey { return nil }
         guard let candidate = defaultTargetWindow() else { return nil }
         return targetHasAttachedSheet ?? windowHasAttachedSheet(candidate.id) ? nil : candidate
+    }
+
+    /// Whether a menu item runs for a shortcut that was pressed in a toolbar
+    /// popover. For items that don't ask `menuTargetWindow`.
+    func isShortcutInPopover(_ event: NSEvent? = NSApp?.currentEvent) -> Bool {
+        typeAhead.isKeyPressInPopover(event)
     }
 
     public enum NewItemRoute: Equatable {

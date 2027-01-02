@@ -7,6 +7,7 @@ struct ServersListView: View {
     let store: AppStateStore
     /// The Window that shows the popover.
     let windowID: WindowID
+    var onDismiss: () -> Void = {}
 
     var body: some View {
         // A popover sizes to its ideal height under an unspecified proposal, so the cap must be
@@ -15,7 +16,7 @@ struct ServersListView: View {
             .scrollBounceBehavior(.basedOnSize)
             .frame(maxHeight: 480)
             .frame(width: 460)
-            .takesTypeAhead(popover: .servers, in: { store.nsWindow(for: windowID) })
+            .takesTypeAhead(popover: .servers, in: { store.nsWindow(for: windowID) }, close: { onDismiss() })
     }
 
     private var rows: some View {

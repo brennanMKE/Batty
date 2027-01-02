@@ -91,17 +91,7 @@ final class BattyAppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         GhosttyConfigSweeper.sweepInBackground()
-        keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
-            CopyDiagnostics.noteKeyDown(event)
-            if BattyShortcuts.handle(event) {
-                CopyDiagnostics.noteShortcutConsumed()
-                return nil
-            }
-            RemoteInputCue.noteKeyDown(event)
-            SessionWorkCue.noteKeyDown(event)
-            let key = PlainShellKeyRewrite.rewrite(event)
-            return PasteDispatcher.holdKey(key) ? nil : key
-        }
+        keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { AppKeyMonitor.route($0) }
         CloseAllAlternateGuard.install(store: AppStateStore.shared)
         TerminalClickFocusMonitor.start()
         CopyDiagnostics.start()

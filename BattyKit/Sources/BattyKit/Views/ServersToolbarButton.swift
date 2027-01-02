@@ -25,6 +25,8 @@ private struct ServersToolbarButton: View {
     let activeCount: Int
     @State private var isShown = false
 
+    private var reportedIsShown: Binding<Bool> { store.popoverIsShown(.servers, $isShown, on: windowID) }
+
     var body: some View {
         Button {
             isShown = store.togglePopover(.servers, isShown: isShown, on: windowID)
@@ -37,8 +39,8 @@ private struct ServersToolbarButton: View {
         .accessibilityIdentifier("toolbar.servers")
         .accessibilityLabel("Servers")
         .accessibilityValue(String(localized: "\(activeCount) running", comment: "Servers toolbar button: the number of running servers"))
-        .popover(isPresented: store.popoverIsShown(.servers, $isShown, on: windowID), arrowEdge: .top) {
-            ServersListView(store: store, windowID: windowID)
+        .popover(isPresented: reportedIsShown, arrowEdge: .top) {
+            ServersListView(store: store, windowID: windowID, onDismiss: { reportedIsShown.wrappedValue = false })
         }
     }
 }
